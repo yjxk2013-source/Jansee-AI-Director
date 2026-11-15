@@ -12,7 +12,10 @@ const IMAGE_LIMIT = 20 * 1024 * 1024, VIDEO_LIMIT = 200 * 1024 * 1024, REQUEST_L
 let activeUploads = 0;
 const MAX_CONCURRENT_UPLOADS = 2;
 export interface AssetRecord { id: string; originalName: string; mediaType: "image" | "video"; mimeType: string; sizeBytes: number; sha256: string; storageKey: string }
-export interface AssetStore { createAssets(userId: string, assets: AssetRecord[]): Promise<void> }
+export interface AssetStore {
+  createAssets(userId: string, assets: AssetRecord[]): Promise<void>;
+  findUserAssets?(userId: string, assetIds: string[]): Promise<AssetRecord[]>;
+}
 export interface UploadOptions { authStore: AuthStore; assetStore: AssetStore; storage: LocalObjectStorage; allowedOrigins: string[] }
 type Detected = { mediaType: "image" | "video"; mimeType: string };
 function detectFile(bytes: Buffer): Detected | null {
@@ -27,7 +30,7 @@ function detectFile(bytes: Buffer): Detected | null {
  return null;
 }
 function safeName(value: string): string { const name = basename(value.replace(/\\/g,"/")).replace(/[\u0000-\u001f\u007f]/g,"").trim(); return (name || "upload").slice(0,255); }
-async function authenticatedUser(request: FastifyRequest, store: AuthStore): Promise<AuthUser | null> {
+export async function authenticatedUser(request: FastifyRequest, store: AuthStore): Promise<AuthUser | null> {
  const header = request.headers.cookie; if (!header) return null; let token: string | null = null;
  for (const part of header.split(";")) { const i = part.indexOf("="); if (i >= 0 && part.slice(0,i).trim() === "jansee_session") { const value = part.slice(i+1).trim(); if (/^[A-Za-z0-9_-]{40,100}$/.test(value)) token = value; break; } }
  if (!token) return null; const hash = createHash("sha256").update(token).digest("hex"); const session = await store.findSession(hash); return session && session.expiresAt > new Date() ? session.user : null;

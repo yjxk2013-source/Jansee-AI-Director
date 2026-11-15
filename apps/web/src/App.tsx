@@ -207,8 +207,15 @@ export default function App() {
       }));
       const response = await fetch("/api/v1/director/plan", {
         method: "POST",
+        credentials: "include",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode, prompt: trimmed, aspectRatio: "9:16", assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })) }),
+        body: JSON.stringify({
+          mode,
+          prompt: trimmed,
+          aspectRatio: "9:16",
+          assetIds: uploadPayload.assets.map((asset) => asset.assetId),
+          assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })),
+        }),
       });
       const payload = await response.json() as { plan?: { title: string; concept: string; durationSeconds: number; scenes: Array<{ order: number; description: string; durationSeconds: number }>; style: string; soundtrack: string }; error?: { message?: string } };
       if (!response.ok || !payload.plan) throw new Error(payload.error?.message || "导演服务暂时不可用，请稍后重试。");

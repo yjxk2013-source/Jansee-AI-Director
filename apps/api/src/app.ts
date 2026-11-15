@@ -6,7 +6,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { DirectorPlanRequestSchema, type DirectorPlanner } from "./director.js";
 import { registerAuthRoutes, type AuthStore } from "./auth.js";
-import { registerAssetRoutes, type AssetStore } from "./assets.js";
+import { registerAssetRoutes, authenticatedUser, type AssetStore } from "./assets.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 
 export interface AppConfig {
@@ -44,12 +44,58 @@ export function buildApp(config: AppConfig): FastifyInstance {
     registerAssetRoutes(app,{authStore:config.authStore,assetStore:config.assetStore,storage:config.mediaStorage,allowedOrigins:config.allowedOrigins});
   }
   app.get("/api/v1/capabilities",async()=>({capabilities:CAPABILITIES}));
-  app.post("/api/v1/director/plan",async(request,reply)=>{
-    if(!config.directorPlanner) return reply.code(503).send({error:{code:"DIRECTOR_NOT_CONFIGURED",message:"AI 导演服务尚未配置，请稍后再试",requestId:request.id}});
-    const parsed=DirectorPlanRequestSchema.safeParse(request.body);
-    if(!parsed.success) return reply.code(400).send({error:{code:"INVALID_DIRECTOR_REQUEST",message:"创作需求或素材信息不符合要求",requestId:request.id}});
-    try { const plan=await config.directorPlanner.createPlan(parsed.data); return reply.send({plan}); }
-    catch(error){request.log.error({err:error},"director planning failed");return reply.code(502).send({error:{code:"DIRECTOR_PROVIDER_ERROR",message:"导演方案暂时生成失败，请稍后重试",requestId:request.id}});}
+  app.post("/api/v1/director/plan", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
+    if (!config.directorPlanner) return reply.code(503).send({ error: { code: "DIRECTOR_NOT_CONFIGURED", message: "AI 导演服务尚未配置，请稍后再试", requestId: request.id } });
+    let user = null;
+    if (config.authStore) {
+      user = await authenticatedUser(request, config.authStore);
+      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录后再进行创作规划", requestId: request.id } });
+    }
+    const parsed = DirectorPlanRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: { code: "INVALID_DIRECTOR_REQUEST", message: "创作需求或素材信息不符合要求", requestId: request.id } });
+
+    let resolvedAssets = parsed.data.assets ?? [];
+    if (parsed.data.assetIds && parsed.data.assetIds.length > 0) {
+      if (!config.assetStore?.findUserAssets || !user) {
+        return reply.code(400).send({ error: { code: "ASSET_STORE_UNAVAILABLE", message: "资产服务不可用", requestId: request.id } });
+      }
+      const ownedAssets = await config.assetStore.findUserAssets(user.id, parsed.data.assetIds);
+      if (ownedAssets.length !== parsed.data.assetIds.length) {
+        return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "部分素材不存在或不属于当前账号", requestId: request.id } });
+      }
+      const kinds = new Set(ownedAssets.map((a) => a.mediaType));
+      if (kinds.size !== 1) {
+        return reply.code(400).send({ error: { code: "INVALID_DIRECTOR_REQUEST", message: "一次创作只能使用同一类素材", requestId: request.id } });
+      }
+      if (parsed.data.mode === "image-film" && ownedAssets.some((a) => a.mediaType !== "image")) {
+        return reply.code(400).send({ error: { code: "INVALID_DIRECTOR_REQUEST", message: "图片成片只接受图片素材", requestId: request.id } });
+      }
+      if (parsed.data.mode !== "image-film" && ownedAssets.some((a) => a.mediaType !== "video")) {
+        return reply.code(400).send({ error: { code: "INVALID_DIRECTOR_REQUEST", message: "视频创作只接受视频素材", requestId: request.id } });
+      }
+      const assetMap = new Map(ownedAssets.map((a) => [a.id, a]));
+      resolvedAssets = parsed.data.assetIds.map((id) => {
+        const item = assetMap.get(id)!;
+        return { name: item.originalName, kind: item.mediaType, size: item.sizeBytes };
+      });
+    }
+
+    if (resolvedAssets.length === 0) {
+      return reply.code(400).send({ error: { code: "INVALID_DIRECTOR_REQUEST", message: "未提供有效的素材信息", requestId: request.id } });
+    }
+
+    try {
+      const plan = await config.directorPlanner.createPlan({
+        mode: parsed.data.mode,
+        prompt: parsed.data.prompt,
+        aspectRatio: parsed.data.aspectRatio,
+        assets: resolvedAssets,
+      });
+      return reply.send({ plan });
+    } catch (error) {
+      request.log.error({ err: error }, "director planning failed");
+      return reply.code(502).send({ error: { code: "DIRECTOR_PROVIDER_ERROR", message: "导演方案暂时生成失败，请稍后重试", requestId: request.id } });
+    }
   });
   app.setErrorHandler((error,request,reply)=>{
     request.log.error({err:error},"request failed");

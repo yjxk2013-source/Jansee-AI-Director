@@ -1,33 +1,58 @@
 import { z } from "zod";
 import type { CreationMode } from "@jansee/contracts";
 
+export const AssetInputSchema = z.object({
+  name: z.string().trim().min(1).max(180),
+  kind: z.enum(["image", "video"]),
+  size: z.number().int().positive().max(200 * 1024 * 1024),
+}).strict();
+export type AssetInput = z.infer<typeof AssetInputSchema>;
+
 export const DirectorPlanRequestSchema = z.object({
   mode: z.enum(["image-film", "video-dub", "storyboard"]),
   prompt: z.string().trim().min(1).max(2_000),
   aspectRatio: z.enum(["9:16", "16:9", "1:1", "4:3"]).default("9:16"),
-  assets: z.array(z.object({
-    name: z.string().trim().min(1).max(180),
-    kind: z.enum(["image", "video"]),
-    size: z.number().int().positive().max(200 * 1024 * 1024),
-  }).strict()).min(1).max(9),
+  assetIds: z.array(z.string().uuid()).min(1).max(9)
+    .refine((ids) => new Set(ids).size === ids.length, "素材不能重复")
+    .optional(),
+  assets: z.array(AssetInputSchema).min(1).max(9).optional(),
 }).strict().superRefine((value, context) => {
-  const kinds = new Set(value.assets.map((asset) => asset.kind));
-  if (kinds.size !== 1) context.addIssue({ code: "custom", path: ["assets"], message: "一次创作只能使用同一类素材" });
-  if (value.mode === "image-film" && value.assets.some((asset) => asset.kind !== "image")) {
-    context.addIssue({ code: "custom", path: ["assets"], message: "图片成片只接受图片素材" });
+  if (!value.assetIds && !value.assets) {
+    context.addIssue({ code: "custom", message: "必须提供 assetIds 或 assets 素材信息" });
+    return;
   }
-  if (value.mode !== "image-film" && value.assets.some((asset) => asset.kind !== "video")) {
-    context.addIssue({ code: "custom", path: ["assets"], message: "视频创作只接受视频素材" });
+  const count = value.assetIds ? value.assetIds.length : value.assets!.length;
+  if (value.mode === "video-dub" && count !== 1) {
+    context.addIssue({ code: "custom", path: [value.assetIds ? "assetIds" : "assets"], message: "视频配音只接受一个视频" });
   }
-  if (value.mode === "video-dub" && value.assets.length !== 1) {
-    context.addIssue({ code: "custom", path: ["assets"], message: "视频配音只接受一个视频" });
+  if (value.mode === "storyboard" && count < 2) {
+    context.addIssue({ code: "custom", path: [value.assetIds ? "assetIds" : "assets"], message: "分镜成片至少需要两个视频" });
   }
-  if (value.mode === "storyboard" && value.assets.length < 2) {
-    context.addIssue({ code: "custom", path: ["assets"], message: "分镜成片至少需要两个视频" });
+  if (value.assets) {
+    const kinds = new Set(value.assets.map((asset) => asset.kind));
+    if (kinds.size !== 1) context.addIssue({ code: "custom", path: ["assets"], message: "一次创作只能使用同一类素材" });
+    if (value.mode === "image-film" && value.assets.some((asset) => asset.kind !== "image")) {
+      context.addIssue({ code: "custom", path: ["assets"], message: "图片成片只接受图片素材" });
+    }
+    if (value.mode !== "image-film" && value.assets.some((asset) => asset.kind !== "video")) {
+      context.addIssue({ code: "custom", path: ["assets"], message: "视频创作只接受视频素材" });
+    }
   }
 });
 
 export type DirectorPlanRequest = z.infer<typeof DirectorPlanRequestSchema>;
+
+export interface DirectorPlanResolvedInput {
+  mode: CreationMode;
+  prompt: string;
+  aspectRatio: "9:16" | "16:9" | "1:1" | "4:3";
+  assets: Array<{
+    name: string;
+    kind: "image" | "video";
+    size: number;
+  }>;
+}
+
 export const DirectorPlanSchema = z.object({
   title: z.string().trim().min(2).max(60),
   concept: z.string().trim().min(10).max(500),
@@ -43,7 +68,7 @@ export const DirectorPlanSchema = z.object({
 export type DirectorPlan = z.infer<typeof DirectorPlanSchema>;
 
 export interface DirectorPlanner {
-  createPlan(input: DirectorPlanRequest): Promise<DirectorPlan>;
+  createPlan(input: DirectorPlanResolvedInput): Promise<DirectorPlan>;
 }
 
 export function createOpenAICompatiblePlanner(config: {
