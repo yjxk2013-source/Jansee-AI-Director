@@ -1,4 +1,4 @@
-﻿import type { Pool } from "pg";
+import type { Pool } from "pg";
 import type { AssetRecord, AssetStore } from "./assets.js";
 
 export function createPgAssetStore(pool: Pool): AssetStore {
@@ -44,6 +44,54 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         sha256: r.sha256,
         storageKey: r.storage_key,
       }));
+    },
+    async listUserAssets(userId) {
+      const result = await pool.query<{
+        id: string;
+        original_name: string;
+        media_type: "image" | "video";
+        mime_type: string;
+        size_bytes: string | number;
+        sha256: string;
+        storage_key: string;
+        status: string;
+        created_at: Date;
+        expires_at: Date | null;
+      }>(
+        "SELECT id, original_name, media_type, mime_type, size_bytes, sha256, storage_key, status, created_at, expires_at FROM assets WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC",
+        [userId],
+      );
+      return result.rows.map((r) => ({
+        id: r.id,
+        originalName: r.original_name,
+        mediaType: r.media_type,
+        mimeType: r.mime_type,
+        sizeBytes: Number(r.size_bytes),
+        sha256: r.sha256,
+        storageKey: r.storage_key,
+        status: r.status,
+        createdAt: r.created_at,
+        expiresAt: r.expires_at,
+      }));
+    },
+    async deleteAsset(userId, assetId) {
+      const result = await pool.query<{ storage_key: string }>(
+        "UPDATE assets SET status = 'deleted', deleted_at = now() WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL RETURNING storage_key",
+        [userId, assetId],
+      );
+      const row = result.rows[0];
+      return row ? { storageKey: row.storage_key } : null;
+    },
+    async findExpiredAssets(cutoff, limit = 100) {
+      const result = await pool.query<{ id: string; user_id: string; storage_key: string }>(
+        "SELECT id, user_id, storage_key FROM assets WHERE ((expires_at IS NOT NULL AND expires_at <= $1) OR (status = 'deleted' AND deleted_at <= $1)) AND status != 'expired' LIMIT $2",
+        [cutoff, limit],
+      );
+      return result.rows.map((r) => ({ id: r.id, userId: r.user_id, storageKey: r.storage_key }));
+    },
+    async markAssetsExpired(ids) {
+      if (ids.length === 0) return;
+      await pool.query("UPDATE assets SET status = 'expired', deleted_at = coalesce(deleted_at, now()) WHERE id = ANY($1::uuid[])", [ids]);
     },
   };
 }

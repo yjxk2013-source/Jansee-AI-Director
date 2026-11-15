@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import Fastify from "fastify";
-import { registerAssetRoutes, type AssetRecord, type AssetStore } from "../apps/api/src/assets.js";
+import { registerAssetRoutes, cleanupExpiredAssets, type AssetRecord, type AssetStore } from "../apps/api/src/assets.js";
 import type { AuthStore, AuthUser } from "../apps/api/src/auth.js";
 import type { LocalObjectStorage } from "../apps/api/src/storage-local.js";
 
@@ -23,7 +23,20 @@ function stores() {
   async deleteObject(key){saved.delete(key);},
   async deleteExpired(){return 0;},
  };
- const assetStore:AssetStore={async createAssets(_userId,assets){inserted=assets;}};
+ const assetStore:AssetStore={
+   async createAssets(_userId,assets){inserted=[...inserted,...assets];},
+   async listUserAssets(userId){return userId===user.id?inserted:[];},
+   async deleteAsset(userId,assetId){
+     if(userId!==user.id) return null;
+     const index=inserted.findIndex(a=>a.id===assetId);
+     if(index===-1) return null;
+     const rec=inserted[index]!;
+     inserted.splice(index,1);
+     return {storageKey:rec.storageKey};
+   },
+   async findExpiredAssets(){return inserted.map(a=>({id:a.id,userId:user.id,storageKey:a.storageKey}));},
+   async markAssetsExpired(ids){inserted=inserted.filter(a=>!ids.includes(a.id));},
+ };
  return {auth,storage,assetStore,saved,get inserted(){return inserted;}};
 }
 function multipart(file:Buffer,filename="sample.png",mime="image/png") {
@@ -83,4 +96,84 @@ test("storage objects are rolled back when the asset database transaction fails"
   assert.equal(response.statusCode,500);
   assert.equal(s.saved.size,0);
  } finally {await app.close();}
+});
+
+test("authenticated user can list own assets and delete an owned asset", async () => {
+  const s = stores(), app = Fastify();
+  registerAssetRoutes(app, { authStore: s.auth, assetStore: s.assetStore, storage: s.storage, allowedOrigins: [origin], production: false });
+  try {
+    const form = multipart(pngHeader(), "photo.png", "image/png");
+    const uploadRes = await app.inject({
+      method: "POST", url: "/api/v1/assets",
+      headers: { origin, cookie: `jansee_session=${token}`, "content-type": `multipart/form-data; boundary=${form.boundary}` },
+      payload: form.payload,
+    });
+    assert.equal(uploadRes.statusCode, 201);
+    const assetId = uploadRes.json().assets[0].assetId;
+    assert.equal(s.saved.size, 1);
+
+    // 查询列表
+    const listRes = await app.inject({
+      method: "GET", url: "/api/v1/assets",
+      headers: { cookie: `jansee_session=${token}` },
+    });
+    assert.equal(listRes.statusCode, 200);
+    assert.equal(listRes.json().assets.length, 1);
+    assert.equal(listRes.json().assets[0].assetId, assetId);
+
+    // 删除该资产
+    const deleteRes = await app.inject({
+      method: "DELETE", url: `/api/v1/assets/${assetId}`,
+      headers: { origin, cookie: `jansee_session=${token}` },
+    });
+    assert.equal(deleteRes.statusCode, 204);
+    assert.equal(s.saved.size, 0); // 物理文件被删除
+    assert.equal(s.inserted.length, 0); // 数据库记录已清除
+
+    // 再次删除返回 404
+    const deleteAgainRes = await app.inject({
+      method: "DELETE", url: `/api/v1/assets/${assetId}`,
+      headers: { origin, cookie: `jansee_session=${token}` },
+    });
+    assert.equal(deleteAgainRes.statusCode, 404);
+  } finally { await app.close(); }
+});
+
+test("delete rejects invalid asset id format and unauthenticated requests", async () => {
+  const s = stores(), app = Fastify();
+  registerAssetRoutes(app, { authStore: s.auth, assetStore: s.assetStore, storage: s.storage, allowedOrigins: [origin], production: false });
+  try {
+    const unauthRes = await app.inject({ method: "DELETE", url: "/api/v1/assets/not-a-uuid" });
+    assert.equal(unauthRes.statusCode, 401);
+
+    const badIdRes = await app.inject({
+      method: "DELETE", url: "/api/v1/assets/not-a-uuid",
+      headers: { origin, cookie: `jansee_session=${token}` },
+    });
+    assert.equal(badIdRes.statusCode, 400);
+  } finally { await app.close(); }
+});
+
+test("cleanupExpiredAssets removes storage files and marks database assets", async () => {
+  const s = stores();
+  const assetId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const storageKey = `users/user-123/${assetId}`;
+  s.saved.set(storageKey, Buffer.from("test"));
+  await s.assetStore.createAssets("user-123", [{
+    id: assetId,
+    originalName: "expired.png",
+    mediaType: "image",
+    mimeType: "image/png",
+    sizeBytes: 4,
+    sha256: "dummy",
+    storageKey,
+  }]);
+  assert.equal(s.saved.size, 1);
+  assert.equal(s.inserted.length, 1);
+
+  const res = await cleanupExpiredAssets(s.assetStore, s.storage);
+  assert.equal(res.databaseMarked, 1);
+  assert.equal(res.storageDeleted, 1);
+  assert.equal(s.saved.size, 0);
+  assert.equal(s.inserted.length, 0);
 });

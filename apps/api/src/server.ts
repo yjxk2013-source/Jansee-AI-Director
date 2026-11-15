@@ -5,6 +5,7 @@ import { checkDatabase, createDatabasePool } from "./database.js";
 import { createPgAuthStore } from "./auth-store.js";
 import { createPgAssetStore } from "./asset-store.js";
 import { createLocalObjectStorage } from "./storage-local.js";
+import { cleanupExpiredAssets } from "./assets.js";
 
 const port=Number(process.env.API_PORT??4100);
 const host=process.env.API_HOST??"127.0.0.1";
@@ -22,12 +23,28 @@ const mediaRoot=process.env.MEDIA_STORAGE_ROOT;
 if(mediaRoot&&!isAbsolute(mediaRoot)) throw new Error("MEDIA_STORAGE_ROOT must be an absolute dedicated V4 path");
 if(production&&databasePool&&!mediaRoot) throw new Error("MEDIA_STORAGE_ROOT must be configured for authenticated media uploads");
 const mediaStorage=mediaRoot?createLocalObjectStorage({rootDir:mediaRoot,maxObjectBytes:200*1024*1024,minFreeBytes:Number(process.env.MEDIA_MIN_FREE_BYTES??(1024*1024*1024))}):undefined;
+const authStore=databasePool?createPgAuthStore(databasePool):undefined;
+const assetStore=databasePool?createPgAssetStore(databasePool):undefined;
 const app=buildApp({
  allowedOrigins:origins,logLevel:process.env.LOG_LEVEL??"info",production,
  ...(directorPlanner?{directorPlanner}:{}),...(database?{database}:{}),
- ...(databasePool?{authStore:createPgAuthStore(databasePool),assetStore:createPgAssetStore(databasePool)}:{}),
+ ...(authStore?{authStore}:{}),...(assetStore?{assetStore}:{}),
  ...(mediaStorage?{mediaStorage}:{}),
 });
+let cleanupTimer: NodeJS.Timeout | undefined;
+if (assetStore && mediaStorage) {
+  cleanupTimer = setInterval(() => {
+    cleanupExpiredAssets(assetStore, mediaStorage, new Date(Date.now() - 24 * 60 * 60 * 1000)).catch((err) => {
+      app.log.error({ err }, "Periodic asset cleanup failed");
+    });
+  }, 60 * 60 * 1000);
+  cleanupTimer.unref?.();
+}
 try { await app.listen({port,host}); }
 catch(error){app.log.error(error,"API startup failed");process.exitCode=1;}
-for(const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,async()=>{app.log.info({signal},"shutting down");await app.close();process.exit(0);});
+for(const signal of ["SIGINT","SIGTERM"] as const) process.on(signal,async()=>{
+  if (cleanupTimer) clearInterval(cleanupTimer);
+  app.log.info({signal},"shutting down");
+  await app.close();
+  process.exit(0);
+});
