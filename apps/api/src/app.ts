@@ -11,6 +11,8 @@ export interface AppConfig {
   logLevel: string;
   production: boolean;
   directorPlanner?: DirectorPlanner;
+  database?: { isHealthy(): Promise<boolean>; close(): Promise<void> };
+  workerReady?: boolean;
 }
 
 export function buildApp(config: AppConfig): FastifyInstance {
@@ -70,11 +72,17 @@ export function buildApp(config: AppConfig): FastifyInstance {
   }));
 
   app.get("/health/ready", async (_request, reply) => {
-    reply.code(503);
+    const databaseReady = config.database ? await config.database.isHealthy() : false;
+    const workerReady = config.workerReady === true;
+    if (!databaseReady || !workerReady) reply.code(503);
     return {
-      status: "not-ready",
-      reason: "persistence-and-worker-adapters-not-configured",
+      status: databaseReady && workerReady ? "ready" : "not-ready",
+      checks: { database: databaseReady, worker: workerReady },
     };
+  });
+
+  app.addHook("onClose", async () => {
+    await config.database?.close();
   });
 
   app.get("/api/v1/capabilities", async () => ({

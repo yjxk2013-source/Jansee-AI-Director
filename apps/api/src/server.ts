@@ -1,5 +1,6 @@
 import { buildApp } from "./app.js";
 import { createOpenAICompatiblePlanner } from "./director.js";
+import { checkDatabase, createDatabasePool } from "./database.js";
 
 const port = Number(process.env.API_PORT ?? 4100);
 const host = process.env.API_HOST ?? "127.0.0.1";
@@ -20,11 +21,24 @@ const directorPlanner = directorBaseUrl && directorApiKey && directorModel
     })
   : undefined;
 
+const databaseUrl = process.env.DATABASE_URL;
+const production = process.env.NODE_ENV === "production";
+if (production && databaseUrl && process.env.DATABASE_SSL !== "true") {
+  throw new Error("DATABASE_SSL=true is required for production database connections");
+}
+const databasePool = databaseUrl
+  ? createDatabasePool({ connectionString: databaseUrl, ssl: process.env.DATABASE_SSL === "true" })
+  : undefined;
+const database = databasePool
+  ? { isHealthy: () => checkDatabase(databasePool), close: () => databasePool.end() }
+  : undefined;
+
 const app = buildApp({
   allowedOrigins: origins,
   logLevel: process.env.LOG_LEVEL ?? "info",
-  production: process.env.NODE_ENV === "production",
+  production,
   ...(directorPlanner ? { directorPlanner } : {}),
+  ...(database ? { database } : {}),
 });
 
 try {

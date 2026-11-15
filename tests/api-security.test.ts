@@ -56,3 +56,16 @@ test("production refuses to boot with an empty CORS allowlist", () => {
     /WEB_ORIGINS must be configured/,
   );
 });
+
+
+test("readiness reports database connectivity separately from worker readiness", async (t) => {
+  const app = buildApp({
+    allowedOrigins: [], logLevel: "silent", production: false,
+    database: { async isHealthy() { return true; }, async close() {} },
+    workerReady: false,
+  });
+  t.after(async () => app.close());
+  const response = await app.inject({ method: "GET", url: "/health/ready" });
+  assert.equal(response.statusCode, 503);
+  assert.deepEqual(response.json().checks, { database: true, worker: false });
+});
