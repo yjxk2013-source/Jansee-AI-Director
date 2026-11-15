@@ -1,50 +1,63 @@
-# JANSEE V4 — Tencent Cloud Mainland China Deployment Baseline
+﻿# JANSEE V4 — Tencent Cloud Mainland China Deployment Baseline
 
 ## Decision
 
-V4 targets users in mainland China. The production default is Tencent Cloud resources in a mainland China region. Do not use Supabase or another overseas database/object-storage service as the production data plane.
+V4 targets users in mainland China. Production dependencies must be reachable and supportable from a mainland Tencent Cloud region. V3 is production and remains untouched until V4 has passed release acceptance and the user explicitly approves the cutover.
 
-V3 is production and must remain untouched. V4 has its own database, bucket, credentials, application namespace, deployment directory, and release process. Reuse of the existing CVM is conditional on a read-only capacity and isolation review; do not assume spare CPU, memory, disk, bandwidth, or process capacity.
+The deployment target is a clean V4-only server after product completion. Do not format or repurpose the current server during development. Before cutover, inventory and back up any V3 data the user explicitly chooses to retain, confirm DNS/domain transition, and verify that V3 no longer depends on that machine.
 
 ## Target topology
 
-- Existing Tencent Cloud CVM: may host V4 API and worker only after capacity review; V4 runs under a separate OS user, directory, service unit/container, ports, log paths, and resource limits. No V3 database, uploads, secrets, or runtime paths are shared.
-- TencentDB for PostgreSQL: a dedicated V4 instance/database in the same region and VPC as the V4 CVM where practical. CVM-to-database traffic uses private networking; do not enable a public database endpoint for application traffic.
-- Tencent Cloud COS: a dedicated private V4 bucket in the same mainland region. Source media and rendered outputs are stored as private objects. Browser uploads/downloads use short-lived, object-scoped signed URLs. No permanent COS credentials are sent to clients.
-- CDN: optional later, only after private-origin authorization, custom domain, HTTPS, cache policy, and media access controls are validated. Never expose the private bucket by making it public.
-- AI providers: choose mainland-reachable providers with an appropriate mainland endpoint and data-processing terms. All model keys remain server-side. Do not assume an overseas OpenAI-compatible endpoint is reachable or compliant.
+- **V4 application server:** clean Tencent Cloud CVM running only V4 services, with a dedicated OS account, application directory, systemd service/container, ports, logs, resource limits and firewall rules.
+- **Database:** dedicated TencentDB for PostgreSQL in the same region/VPC, accessed over private networking. No V3 database sharing. Do not expose a public database endpoint to the application.
+- **Media storage — local-first ephemeral:** use a dedicated V4-only directory on the V4 server for short-lived source media, processing intermediates and generated MP4 files. Source uploads are removed after processing; outputs expire after 24 hours. This is the cost-conscious default, not a promise that any arbitrary disk size is sufficient.
+- **COS — optional overflow / durable exception:** retain the Tencent COS adapter for cases where disk pressure, file size, concurrency, backup/recovery requirements or future scale justify object storage. Do not route every upload through COS by default. Any production COS bucket must be private, V4-specific, least-privilege and in the selected mainland region.
+- **AI providers:** use mainland-reachable providers and endpoints appropriate for the product's data-processing requirements. Keep all API keys server-side.
+- **CDN:** optional later; only after private-origin authorization, custom domain, HTTPS, cache policy and media access controls are validated.
+
+## Local media storage safety requirements
+
+1. Store media only below a dedicated root such as `/srv/jansee-v4/media`; never share V3 paths, service accounts or cleanup jobs.
+2. Keep upload, processing, output and quarantine namespaces separate. Object keys are opaque and never accept arbitrary filesystem paths.
+3. Enforce per-file, per-user and per-job limits before accepting data. Reject uploads when free disk would fall below a configured safety reserve.
+4. Size capacity for peak simultaneous source + intermediate + output files, not just final MP4 size. Bound worker concurrency and queue admission by disk watermark.
+5. Write to a temporary file, verify the written size, then atomically rename into place. Do not serve arbitrary filesystem paths to clients.
+6. Run a V4-scoped TTL sweeper: source media after processing; generated output after 24 hours; abandoned temporary files after a short recovery window. Verify physical deletion and reconcile database state.
+7. Cleanup must never traverse outside the V4 media root. Skip symlinks and reject path traversal. Keep filesystem permissions restrictive.
+8. Monitor disk free bytes, storage growth, oldest queued job and cleanup failures. Stop accepting new jobs before the disk reaches a dangerous watermark.
+9. Keep database backups separate from ephemeral media. Do not back up temporary source media by default; define an explicit retention policy for outputs if product/legal requirements change.
 
 ## Data and network boundaries
 
-1. V4 data is never written to V3 databases or V3 object buckets.
+1. V4 data is never written to V3 databases, V3 object buckets or V3 runtime paths.
 2. V4 API derives owner IDs from the authenticated session; it never trusts client-supplied user IDs.
-3. Upload authorization binds user, asset ID, object key, MIME type, expected size, and expiry. After upload, the API verifies object existence/size and the worker inspects file signatures before marking the asset ready.
-4. All COS buckets are private. Signed URLs are short-lived and scoped to one object and one HTTP method.
-5. Database connections use the private VPC endpoint and TLS where supported. Security groups allow only the V4 application/worker security group and approved admin paths.
-6. Credentials are held in server environment/secret management, never in Git, frontend bundles, browser storage, logs, or chat.
-7. Backups, point-in-time recovery, restore drills, object lifecycle cleanup, and deletion verification are release gates.
+3. Upload authorization binds user, asset ID, storage key, MIME type, expected size and expiry. Inspect file signatures and media metadata before marking an asset ready.
+4. Browser clients never receive permanent storage credentials. For local storage, uploads pass through an authenticated API/streaming path; for COS, use short-lived object-scoped signed URLs.
+5. Database connections use private VPC networking and TLS where supported. Security groups allow only V4 application/worker and approved administration paths.
+6. Credentials are held in server environment/secret management, never in Git, frontend bundles, browser storage, logs or chat.
+7. Backups, point-in-time recovery, restore drills, deletion verification, monitoring and incident procedures are release gates.
 
 ## Cost and isolation policy
 
-- Do not create paid Tencent Cloud resources or change V3 security groups, DNS, firewall, or services without explicit user approval.
-- Before provisioning, inspect the existing CVM's region, VPC, OS, CPU, memory, disk, bandwidth, and utilization read-only.
-- Prefer managed TencentDB PostgreSQL for production durability; a PostgreSQL process on the V3 CVM is not the default because it creates a shared failure and resource domain.
-- Start with a dedicated V4 COS bucket and least-privilege sub-account/CAM policy.
-- If the current CVM cannot safely host both products, V4 requires a separate CVM rather than weakening V3 isolation.
+- Do not create paid Tencent Cloud resources or change V3 security groups, DNS, firewall or services without explicit user approval.
+- Do not assume the existing 4C4G / 40GB V3 server can host V4. It is not the final target if the user chooses a clean V4-only deployment.
+- Prefer a small, dedicated V4 CVM sized from measured concurrency and media peak-space tests. Prefer managed TencentDB PostgreSQL for durable production data; do not colocate an unbounded database and media workload on a tiny application disk without capacity evidence.
+- COS is an optional capacity/reliability tool, not a mandatory default. Compare storage, request, transfer and lifecycle costs before enabling it.
+- Never weaken V3 isolation to save initial cost.
 
 ## Current implementation status
 
-The repository contains the initial PostgreSQL schema, connection pool, readiness check, and migration runner. No live TencentDB instance is connected, no migration has been applied to a real database, and no COS bucket or credentials have been configured. The COS adapter and authenticated upload lifecycle remain implementation work. The system must not report production-ready until integration tests run against the actual Tencent Cloud resources and restore/security checks pass.
+The repository contains the initial PostgreSQL schema, connection pool, readiness check and migration runner. No live TencentDB instance is connected and no migration has been applied to a real database. A local ephemeral-storage adapter now exists with a dedicated root, path validation, symlink checks, size/free-space checks, atomic writes, file verification and deletion operations; it is not yet connected to authenticated upload routes or the generation worker. The Tencent COS adapter remains available as an optional backend but has no live bucket credentials or integration test. Do not report production readiness until authenticated media ingestion, signature inspection, worker lifecycle, expiry sweeper, real database integration and restore/security checks pass.
 
-## Provisioning checklist (user-operated console steps)
+## Clean V4 cutover checklist
 
-1. Confirm the V3 CVM region and VPC; do not change it.
-2. Review whether an existing V4-capable CVM is available. If not, compare a small separate CVM before buying.
-3. Create a dedicated V4 TencentDB for PostgreSQL instance in the selected mainland region/VPC, with private access only.
-4. Create a dedicated private COS bucket in the same region; enable versioning or an appropriate recovery policy if supported/needed, lifecycle rules, and server-side encryption.
-5. Create a least-privilege CAM sub-account/role for V4 COS access. Prefer temporary credentials via CAM role/STS when the runtime supports it; otherwise restrict the secret to the one V4 bucket and required object actions and rotate it.
-6. Store secrets on the V4 server only. Never paste secret values into chat.
-7. Provide non-secret metadata (region, bucket name, database host/port, VPC/subnet/security-group IDs) so deployment wiring can be completed.
+1. Finish V4 features, end-to-end tests, security review, load tests and operational runbooks locally/staging.
+2. Confirm V3 backup/retention requirements and export only the records/assets the user explicitly wants to keep.
+3. Provision or select a dedicated V4 mainland CVM and TencentDB PostgreSQL; create private networking and least-privilege access.
+4. Format/reinitialize the target server only after the user explicitly approves and confirms backups and V3 independence.
+5. Deploy V4 application, worker, database migrations and secrets; configure V4-only local media root and disk watermarks.
+6. Run smoke tests, payment sandbox tests, backup/restore drill, deletion checks, monitoring and alert tests.
+7. Switch DNS only after acceptance; keep a rollback plan and do not delete V3 backups prematurely.
 
 ## References
 
@@ -52,9 +65,3 @@ The repository contains the initial PostgreSQL schema, connection pool, readines
 - TencentDB PostgreSQL regions and availability zones: https://cloud.tencent.com/document/product/409/113656
 - COS Node.js signed URL guidance: https://cloud.tencent.com/document/product/436/36121
 - COS private pre-signed upload: https://cloud.tencent.com/document/product/436/14114
-
-## COS adapter implementation
-
-`apps/api/src/storage-cos.ts` now provides a server-side Tencent COS adapter for short-lived HTTPS signed PUT/GET URLs, object HEAD metadata, and deletion. It rejects unsafe object keys and limits supported image/video MIME types. The adapter uses the official `cos-nodejs-sdk-v5` package. This is an infrastructure adapter only: authenticated upload-intent routes, asset ownership persistence, post-upload size/signature inspection, and the worker quarantine lifecycle are not yet wired. Do not expose it as a completed user upload feature until those layers are implemented and tested against a real private bucket.
-
-The signed PUT URL binds the content-type header, but the API must still verify the uploaded object's actual size and content signature after upload. The browser must use the exact signed HTTP method and content-type header. Keep signed URL TTL short. Tencent's official Node.js guidance recommends short-lived, least-privilege signatures and notes that COS signed URLs operate on one object at a time: https://cloud.tencent.com/document/product/436/36121
