@@ -1,9 +1,10 @@
-﻿import { isAbsolute } from "node:path";
+import { isAbsolute } from "node:path";
 import { buildApp } from "./app.js";
 import { createOpenAICompatiblePlanner } from "./director.js";
 import { checkDatabase, createDatabasePool } from "./database.js";
 import { createPgAuthStore } from "./auth-store.js";
 import { createPgAssetStore } from "./asset-store.js";
+import { createPgJobStore } from "./job-store.js";
 import { createLocalObjectStorage } from "./storage-local.js";
 import { cleanupExpiredAssets } from "./assets.js";
 
@@ -25,10 +26,11 @@ if(production&&databasePool&&!mediaRoot) throw new Error("MEDIA_STORAGE_ROOT mus
 const mediaStorage=mediaRoot?createLocalObjectStorage({rootDir:mediaRoot,maxObjectBytes:200*1024*1024,minFreeBytes:Number(process.env.MEDIA_MIN_FREE_BYTES??(1024*1024*1024))}):undefined;
 const authStore=databasePool?createPgAuthStore(databasePool):undefined;
 const assetStore=databasePool?createPgAssetStore(databasePool):undefined;
+const jobStore=databasePool?createPgJobStore(databasePool):undefined;
 const app=buildApp({
  allowedOrigins:origins,logLevel:process.env.LOG_LEVEL??"info",production,
  ...(directorPlanner?{directorPlanner}:{}),...(database?{database}:{}),
- ...(authStore?{authStore}:{}),...(assetStore?{assetStore}:{}),
+ ...(authStore?{authStore}:{}),...(assetStore?{assetStore}:{}),...(jobStore?{jobStore}:{}),
  ...(mediaStorage?{mediaStorage}:{}),
 });
 let cleanupTimer: NodeJS.Timeout | undefined;

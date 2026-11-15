@@ -14,6 +14,15 @@ type ChatMessage = {
   text: string;
   attachments?: Attachment[];
   plan?: string[];
+  jobId?: string;
+  jobStatus?: string;
+  jobProgress?: number;
+  jobPayload?: {
+    mode: CreationMode;
+    prompt: string;
+    assetIds: string[];
+    plan: unknown;
+  };
 };
 
 type SpeechResult = { 0: { transcript: string }; isFinal: boolean };
@@ -230,6 +239,12 @@ export default function App() {
           "配乐方向：" + plan.soundtrack,
           "建议成片时长：" + plan.durationSeconds + " 秒",
         ],
+        jobPayload: {
+          mode,
+          prompt: trimmed,
+          assetIds: uploadPayload.assets.map((asset) => asset.assetId),
+          plan,
+        },
       };
       const nextMessages = [...messages, userMessage, directorMessage];
       const conversationId = activeConversationId ?? makeId();
@@ -240,6 +255,36 @@ export default function App() {
     } catch (error) {
       setFileError(error instanceof Error ? error.message : "导演方案生成失败，请稍后重试。");
     } finally { setIsDirectorThinking(false); }
+  }
+
+  async function confirmJob(messageId: string, payload: NonNullable<ChatMessage["jobPayload"]>) {
+    try {
+      const idempotencyKey = crypto.randomUUID();
+      const response = await fetch("/api/v1/jobs", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: payload.mode,
+          prompt: payload.prompt,
+          aspectRatio: "9:16",
+          assetIds: payload.assetIds,
+          directorPlan: payload.plan as Record<string, unknown>,
+          idempotencyKey,
+        }),
+      });
+      const data = await response.json() as { job?: { id: string; status: string; progress: number }; error?: { message?: string } };
+      if (!response.ok || !data.job) throw new Error(data.error?.message || "创建制作任务失败，请稍后重试。");
+      setConversations((current) => current.map((c) => {
+        if (c.id !== activeConversationId) return c;
+        return {
+          ...c,
+          messages: c.messages.map((m) => m.id === messageId ? { ...m, jobId: data.job!.id, jobStatus: data.job!.status, jobProgress: data.job!.progress } : m),
+        };
+      }));
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : "创建制作任务失败");
+    }
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -401,8 +446,22 @@ export default function App() {
                     )}
                     {message.plan && (
                       <div className="director-plan">
-                        <div className="plan-heading">导演构思 · 本地示例</div>
+                        <div className="plan-heading">导演构思 · 创作方案</div>
                         <ol>{message.plan.map((step) => <li key={step}>{step}</li>)}</ol>
+                        {message.jobId ? (
+                          <div className="job-badge" style={{ marginTop: "12px", padding: "8px 12px", background: "rgba(0,0,0,0.04)", borderRadius: "6px", fontSize: "13px" }}>
+                            <strong>生成任务已排队</strong> · 进度: {message.jobProgress ?? 0}%（任务号：{message.jobId.slice(0, 8)}...）
+                          </div>
+                        ) : message.jobPayload ? (
+                          <button
+                            type="button"
+                            className="panel-primary-action"
+                            style={{ marginTop: "12px", width: "auto", padding: "8px 16px", fontSize: "14px" }}
+                            onClick={() => confirmJob(message.id, message.jobPayload!)}
+                          >
+                            🎬 确认方案并开始制作
+                          </button>
+                        ) : null}
                       </div>
                     )}
                   </div>

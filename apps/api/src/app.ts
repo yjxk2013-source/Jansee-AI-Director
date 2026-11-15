@@ -7,6 +7,7 @@ import rateLimit from "@fastify/rate-limit";
 import { DirectorPlanRequestSchema, type DirectorPlanner } from "./director.js";
 import { registerAuthRoutes, type AuthStore } from "./auth.js";
 import { registerAssetRoutes, authenticatedUser, type AssetStore } from "./assets.js";
+import { registerJobRoutes, type JobStore } from "./jobs.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 
 export interface AppConfig {
@@ -17,6 +18,7 @@ export interface AppConfig {
   database?: { isHealthy(): Promise<boolean>; close(): Promise<void> };
   authStore?: AuthStore;
   assetStore?: AssetStore;
+  jobStore?: JobStore;
   mediaStorage?: LocalObjectStorage;
   workerReady?: boolean;
 }
@@ -42,6 +44,14 @@ export function buildApp(config: AppConfig): FastifyInstance {
   if(config.authStore) registerAuthRoutes(app,{store:config.authStore,allowedOrigins:config.allowedOrigins,production:config.production});
   if(config.authStore&&config.assetStore&&config.mediaStorage) {
     registerAssetRoutes(app,{authStore:config.authStore,assetStore:config.assetStore,storage:config.mediaStorage,allowedOrigins:config.allowedOrigins});
+  }
+  if (config.authStore && config.assetStore && config.jobStore) {
+    registerJobRoutes(app, {
+      authStore: config.authStore,
+      assetStore: config.assetStore,
+      jobStore: config.jobStore,
+      allowedOrigins: config.allowedOrigins,
+    });
   }
   app.get("/api/v1/capabilities",async()=>({capabilities:CAPABILITIES}));
   app.post("/api/v1/director/plan", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {

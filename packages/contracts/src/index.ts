@@ -3,6 +3,7 @@ import { z } from "zod";
 export const CreationModeSchema = z.enum(["image-film", "video-dub", "storyboard"]);
 export type CreationMode = z.infer<typeof CreationModeSchema>;
 export const AspectRatioSchema = z.enum(["9:16", "16:9", "1:1", "4:3"]);
+export type AspectRatio = z.infer<typeof AspectRatioSchema>;
 
 export const CreateDirectorRequestSchema = z.object({
   mode: CreationModeSchema,
