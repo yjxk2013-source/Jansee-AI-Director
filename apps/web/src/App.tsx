@@ -1,214 +1,334 @@
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { CAPABILITIES, type CreationMode } from "@jansee/contracts";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { getCapability, type CreationMode } from "@jansee/contracts";
 
-const modeIcons: Record<CreationMode, ReactNode> = {
-  "image-film": (
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3" /><circle cx="9" cy="9" r="1.5" /><path d="m4.5 17 5-5 3.5 3 2.5-2 4 4" /></svg>
-  ),
-  "video-dub": (
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="3" /><path d="m16 10 5-3v10l-5-3" /><path d="M8 9v6m3-4v2" /></svg>
-  ),
-  storyboard: (
-    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5" /><rect x="13" y="4" width="8" height="7" rx="1.5" /><rect x="3" y="13" width="8" height="7" rx="1.5" /><rect x="13" y="13" width="8" height="7" rx="1.5" /></svg>
-  ),
+type Attachment = {
+  name: string;
+  kind: "image" | "video";
+  size: number;
 };
 
+type ChatMessage = {
+  id: string;
+  role: "user" | "director";
+  text: string;
+  attachments?: Attachment[];
+  plan?: string[];
+  demo?: boolean;
+};
+
+function makeId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function mediaKind(file: File): Attachment["kind"] | null {
+  if (file.type.startsWith("image/")) return "image";
+  if (file.type.startsWith("video/")) return "video";
+  return null;
+}
+
+function resolveMode(files: File[]): CreationMode | null {
+  const first = files.at(0);
+  if (!first) return null;
+  const kind = mediaKind(first);
+  if (kind === "image") return "image-film";
+  if (kind === "video") return files.length === 1 ? "video-dub" : "storyboard";
+  return null;
+}
+
+function directorReply(prompt: string, files: File[], hasConversation: boolean): Omit<ChatMessage, "id" | "role"> {
+  if (!files.length) {
+    return {
+      text: hasConversation
+        ? `收到你的补充意见：${prompt.trim() || "继续沿用刚才的创作方向"}。在完整导演流程中，我会根据这条意见调整创作计划；当前版本仍是本地交互示例，尚未连接真实模型或成片任务。`
+        : "我先记下你的创作方向。要把想法变成一条完整视频，请把准备使用的图片或视频素材添加到这段对话里。你不需要选择制作模式，我会根据素材自动判断。",
+      demo: true,
+    };
+  }
+
+  const mode = resolveMode(files);
+  if (!mode) {
+    return {
+      text: "我暂时无法判断这组素材的制作方式。请只上传图片，或只上传视频，再把创作目标告诉我。",
+      demo: true,
+    };
+  }
+
+  const capability = getCapability(mode);
+  const brief = prompt.trim() || "根据素材判断最合适的宣传方向";
+  const plans: Record<CreationMode, string[]> = {
+    "image-film": [
+      "先提炼产品或场景最值得展示的视觉重点",
+      "设计有吸引力的开场，再组织主体细节与节奏",
+      "规划字幕、配乐、转场和完整收尾",
+    ],
+    "video-dub": [
+      "保留原视频的核心画面与有效信息",
+      "围绕表达重点组织旁白、字幕和声音节奏",
+      "补足音乐与收尾，让内容更完整",
+    ],
+    storyboard: [
+      "梳理多段视频的内容重点与可用镜头",
+      "规划叙事顺序、节奏变化与镜头衔接",
+      "统一字幕、声音氛围和整体收尾",
+    ],
+  };
+
+  return {
+    text: `我理解了：你希望“${brief}”。我会按「${capability.label}」的方向组织创作，重点是交付一条完整、连贯、可发布的视频，而不是只拼接素材。`,
+    plan: plans[mode],
+    demo: true,
+  };
+}
+
 export default function App() {
-  const [view, setView] = useState<"director" | "projects" | "assets">("director");
-  const [mode, setMode] = useState<CreationMode>("image-film");
-  const [prompt, setPrompt] = useState("");
-  const [assets, setAssets] = useState<File[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState("");
-  const [showNotice, setShowNotice] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const selected = useMemo(() => CAPABILITIES.find((item) => item.id === mode)!, [mode]);
-  const acceptedType = mode === "image-film" ? "image/*" : "video/*";
-  const assetsReady = assets.length >= selected.minAssets && assets.length <= selected.maxAssets;
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
 
-  function handleFiles(fileList: FileList | null) {
-    if (!fileList) return;
+  const isEmpty = messages.length === 0;
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages]);
+
+  function addFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
-    const expectedPrefix = mode === "image-film" ? "image/" : "video/";
-    const valid = incoming.filter((file) => file.type.startsWith(expectedPrefix));
-    const invalidCount = incoming.length - valid.length;
-    let next: File[];
+    if (!incoming.length) return;
 
-    if (mode === "video-dub") {
-      next = valid.slice(0, 1);
-      if (assets.length && valid.length) {
-        setFileError("视频配音只需要一段视频；新选择的素材已替换原素材。");
-      } else if (valid.length > 1) {
-        setFileError("视频配音只接受一段视频，已保留第一段。");
-      } else {
-        setFileError("");
-      }
+    const firstCurrent = files.at(0);
+    const currentKind = firstCurrent ? mediaKind(firstCurrent) : null;
+    const incomingKinds = new Set(incoming.map(mediaKind).filter(Boolean));
+    if (incomingKinds.size > 1 || (currentKind && incomingKinds.size && !incomingKinds.has(currentKind))) {
+      setFileError("一次创作请上传同一类素材：图片或视频。");
+      return;
+    }
+
+    const valid = incoming.filter((file) => mediaKind(file) !== null);
+    if (valid.length !== incoming.length) {
+      setFileError("目前只支持图片和视频文件，请移除其他类型的文件。");
     } else {
-      const combined = [...assets, ...valid];
-      const unique = Array.from(new Map(
-        combined.map((file) => [`${file.name}:${file.size}:${file.lastModified}`, file]),
-      ).values());
-      next = unique.slice(0, selected.maxAssets);
-      if (unique.length > selected.maxAssets) {
-        setFileError(`此模式最多选择 ${selected.maxAssets} 个素材。`);
-      } else {
-        setFileError("");
-      }
+      setFileError("");
     }
 
-    if (invalidCount > 0) {
-      setFileError(mode === "image-film" ? "图片成片只接受图片文件。" : "当前模式只接受视频文件。");
+    const merged = [...files, ...valid];
+    const unique = Array.from(new Map(
+      merged.map((file) => [`${file.name}:${file.size}:${file.lastModified}`, file]),
+    ).values());
+
+    if (unique.length > 9) {
+      setFileError("一轮创作最多添加 9 个素材。");
     }
-    setAssets(next);
-    setShowNotice(false);
-    if (inputRef.current) inputRef.current.value = "";
+    setFiles(unique.slice(0, 9));
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!assetsReady || !prompt.trim()) return;
-    setShowNotice(true);
-  }
-
-  function changeMode(nextMode: CreationMode) {
-    setMode(nextMode);
-    setAssets([]);
+  function removeFile(index: number) {
+    setFiles((current) => current.filter((_, itemIndex) => itemIndex !== index));
     setFileError("");
-    setShowNotice(false);
+  }
+
+  function submitMessage(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    const trimmed = draft.trim();
+    if (!trimmed && !files.length) return;
+
+    const attachments = files.map((file) => ({
+      name: file.name,
+      kind: mediaKind(file) ?? "image",
+      size: file.size,
+    }));
+    const userMessage: ChatMessage = {
+      id: makeId(),
+      role: "user",
+      text: trimmed || "请根据这些素材，判断最合适的创作方向。",
+      attachments,
+    };
+    const response = directorReply(trimmed, files, messages.length > 0);
+    const directorMessage: ChatMessage = {
+      id: makeId(),
+      role: "director",
+      ...response,
+    };
+
+    setMessages((current) => [...current, userMessage, directorMessage]);
+    setDraft("");
+    setFiles([]);
+    setFileError("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      submitMessage();
+    }
+  }
+
+  function handleDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    setIsDragging(false);
+    addFiles(event.dataTransfer.files);
+  }
+
+  function startNewConversation() {
+    setMessages([]);
+    setDraft("");
+    setFiles([]);
+    setFileError("");
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar" aria-label="主导航">
-        <a className="brand" href="/" aria-label="简兮 JANSEE 首页">
-          <span className="brand-mark"><span /></span>
-          <span className="brand-copy"><strong>JANSEE</strong><small>AI DIRECTOR</small></span>
+    <main
+      className={`app-shell ${isDragging ? "is-dragging" : ""}`}
+      onDragEnter={(event) => { event.preventDefault(); setIsDragging(true); }}
+      onDragOver={(event) => event.preventDefault()}
+      onDragLeave={(event) => {
+        const nextTarget = event.relatedTarget;
+        if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+          setIsDragging(false);
+        }
+      }}
+      onDrop={handleDrop}
+    >
+      <header className="app-header">
+        <a className="brand" href="/" aria-label="JANSEE 首页">
+          <span className="brand-mark" aria-hidden="true"><span /></span>
+          <span className="brand-name">JANSEE</span>
+          <span className="brand-divider" />
+          <span className="brand-subtitle">AI DIRECTOR</span>
         </a>
-        <div className="side-caption">工作空间</div>
-        <nav className="side-nav" aria-label="工作空间导航">
-          <button className={`nav-item ${view === "director" ? "active" : ""}`} type="button" aria-current={view === "director" ? "page" : undefined} onClick={() => setView("director")}><span className="nav-glyph grid-glyph" />导演工作台</button>
-          <button className={`nav-item ${view === "projects" ? "active" : ""}`} type="button" aria-current={view === "projects" ? "page" : undefined} onClick={() => setView("projects")}><span className="nav-glyph stack-glyph" />创作记录</button>
-          <button className={`nav-item ${view === "assets" ? "active" : ""}`} type="button" aria-current={view === "assets" ? "page" : undefined} onClick={() => setView("assets")}><span className="nav-glyph folder-glyph" />素材空间</button>
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="plan-card">
-            <span className="plan-dot" />
-            <div><strong>AI 导演系统</strong><small>让创作回归简单</small></div>
-          </div>
-          <div className="profile-row"><span className="avatar">J</span><span><strong>我的空间</strong><small>个人工作区</small></span><span className="more">···</span></div>
+        <div className="header-actions">
+          <span className="preview-label"><span /> V4 PREVIEW</span>
+          {messages.length > 0 && (
+            <button className="new-chat-button" type="button" onClick={startNewConversation}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+              <span>新对话</span>
+            </button>
+          )}
         </div>
-      </aside>
+      </header>
 
-      <main className="main-panel" id="director">
-        <header className="topbar">
-          <div className="breadcrumb"><span>工作空间</span><i>/</i><strong>{view === "director" ? "导演工作台" : view === "projects" ? "创作记录" : "素材空间"}</strong></div>
-          <div className="topbar-right"><span className="secure-dot" /> <span>V4 交互预览</span><button className="help-button" type="button" aria-label="帮助">?</button></div>
-        </header>
-
-        {view === "director" ? (
-        <section className="director-content">
-          <div className="eyebrow"><span className="eyebrow-line" /> YOUR CREATIVE DIRECTOR</div>
-          <h1>把想法交给导演。<br /><span>把好作品带给世界。</span></h1>
-          <p className="hero-description">上传素材，说出你的想法。剩下的交给简兮。</p>
-
-          <div className="section-heading">
-            <div><span className="section-index">01</span><h2>从这里开始创作</h2></div>
-            <span className="section-hint">选择一种创作方式</span>
-          </div>
-
-          <div className="mode-grid" role="group" aria-label="选择创作方式">
-            {CAPABILITIES.map((item, index) => (
-              <button
-                className={`mode-card ${mode === item.id ? "selected" : ""}`}
-                key={item.id}
-                type="button"
-                aria-pressed={mode === item.id}
-                onClick={() => changeMode(item.id)}
-              >
-                <span className="mode-topline"><span className="mode-icon">{modeIcons[item.id]}</span><span className="mode-number">0{index + 1}</span></span>
-                <strong>{item.label}</strong>
-                <span className="mode-description">{item.description}</span>
-                <span className="mode-arrow" aria-hidden="true">↗</span>
-              </button>
-            ))}
-          </div>
-
-          <section className="director-composer" aria-labelledby="composer-title">
-            <div className="composer-heading"><span className="section-index">02</span><div><h2 id="composer-title">把素材交给导演</h2><p>{selected.minAssets === selected.maxAssets ? `请选择 ${selected.maxAssets} 个素材` : `请选择 ${selected.minAssets}–${selected.maxAssets} 个素材`}，再用一句话描述你想要的效果。</p></div></div>
-            <div className="asset-picker">
-              <input
-                ref={inputRef}
-                className="sr-only"
-                type="file"
-                accept={acceptedType}
-                multiple={selected.maxAssets > 1}
-                onChange={(event) => handleFiles(event.currentTarget.files)}
-                aria-label="选择创作素材"
-              />
-              <button className="upload-button" type="button" onClick={() => inputRef.current?.click()}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-3" /></svg>
-                <span>选择素材</span>
-              </button>
-              <span className="asset-hint">{mode === "image-film" ? "支持 JPG、PNG、WEBP 等图片" : "支持 MP4、MOV 等视频"}</span>
-              <span className="asset-counter">{assets.length} / {selected.maxAssets}</span>
+      <section className={`chat-stage ${isEmpty ? "chat-stage-empty" : "chat-stage-active"}`} aria-label="简兮 AI 导演对话">
+        {isEmpty ? (
+          <div className="welcome-panel">
+            <div className="welcome-orb" aria-hidden="true"><span /><i /></div>
+            <p className="welcome-eyebrow">YOUR CREATIVE DIRECTOR</p>
+            <h1>今天，想拍一支<br /><span>什么样的作品？</span></h1>
+            <p className="welcome-copy">告诉我你的想法，或者把素材交给我。<br className="desktop-break" />我会理解你的目标，再决定如何导演。</p>
+            <div className="starter-prompts" aria-label="创作灵感">
+              {[
+                "帮我做一支有质感的新品宣传视频",
+                "把门店素材做成一条吸引顾客的短视频",
+                "让这段口播听起来更专业、更自然",
+              ].map((suggestion) => (
+                <button key={suggestion} type="button" onClick={() => {
+                  setDraft(suggestion);
+                  textareaRef.current?.focus();
+                }}>{suggestion}<span aria-hidden="true">↗</span></button>
+              ))}
             </div>
-            {assets.length > 0 && (
-              <ul className="asset-list" aria-label="已选择素材">
-                {assets.map((file, index) => (
-                  <li className="asset-chip" key={`${file.name}:${file.size}:${file.lastModified}`}>
-                    <span className="asset-index">{String(index + 1).padStart(2, "0")}</span>
-                    <span className="asset-name" title={file.name}>{file.name}</span>
-                    <button
-                      type="button"
-                      className="asset-remove"
-                      aria-label={`移除 ${file.name}`}
-                      onClick={() => { setAssets((current) => current.filter((_, i) => i !== index)); setShowNotice(false); }}
-                    >×</button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {fileError && <p className="file-error" role="alert">{fileError}</p>}
-
-            <form onSubmit={handleSubmit}>
-              <label className="sr-only" htmlFor="director-prompt">描述你希望生成的视频</label>
-              <textarea
-                id="director-prompt"
-                value={prompt}
-                onChange={(event) => { setPrompt(event.target.value); setShowNotice(false); }}
-                maxLength={2000}
-                placeholder={mode === "image-film" ? "例如：做一支有质感的新品宣传视频，突出产品材质和细节……" : mode === "video-dub" ? "例如：语气自然、有感染力，重点讲清产品的三个优势……" : "例如：把这几段素材整理成节奏流畅、有故事感的短视频……"}
-                rows={3}
-              />
-              <div className="composer-footer">
-                <div className="composer-tools"><span className="input-mode-label">{selected.label}</span><span className="prompt-count">{prompt.length}/2000</span></div>
-                <button className="submit-button" type="submit" disabled={!prompt.trim() || !assetsReady}><span>进入导演流程</span><span className="submit-arrow">→</span></button>
-              </div>
-            </form>
-            {showNotice && (
-              <div className="preview-notice" role="status">
-                <span className="notice-indicator" />
-                素材和创作意图已在本地预览中就绪。当前版本尚未接入真实上传、任务编排与视频生成服务。
-              </div>
-            )}
-          </section>
-
-          <div className="bottom-note"><span className="sparkle">✳</span> 简兮负责导演，你只需要做自己。</div>
-        </section>
+          </div>
         ) : (
-          <section className="director-content empty-page">
-            <div className="eyebrow"><span className="eyebrow-line" /> YOUR JANSEE SPACE</div>
-            <h1>{view === "projects" ? "每一次创作，都会在这里留下记录。" : "素材与灵感，都有自己的空间。"}</h1>
-            <p className="hero-description">{view === "projects" ? "随时回来，继续你的每一次创作。" : "统一管理你的原始素材与创作资源。"}</p>
-            <div className="empty-state-card">
-              <span className="empty-state-icon">{view === "projects" ? "01" : "02"}</span>
-              <h2>{view === "projects" ? "创作记录服务正在搭建" : "素材空间服务正在搭建"}</h2>
-              <p>当前预览版本尚未接入账号、数据库与云端存储。接入后，PC 和 APP 将共享同一份作品与素材数据。</p>
-              <button className="submit-button" type="button" onClick={() => setView("director")}>回到导演工作台 <span className="submit-arrow">→</span></button>
-            </div>
-          </section>
+          <div className="message-thread" aria-live="polite">
+            {messages.map((message) => (
+              <article className={`message-row message-${message.role}`} key={message.id}>
+                {message.role === "director" && (
+                  <span className="director-avatar" aria-hidden="true"><span /></span>
+                )}
+                <div className="message-content">
+                  <div className="message-author">{message.role === "user" ? "你" : "简兮导演"}</div>
+                  <div className="message-bubble">
+                    <p>{message.text}</p>
+                    {message.attachments && message.attachments.length > 0 && (
+                      <div className="message-attachments">
+                        {message.attachments.map((attachment, index) => (
+                          <span className="message-attachment" key={`${attachment.name}-${index}`}>
+                            <span className="attachment-icon">{attachment.kind === "image" ? "▧" : "▶"}</span>
+                            <span className="attachment-name">{attachment.name}</span>
+                            <span className="attachment-size">{(attachment.size / 1024 / 1024).toFixed(1)} MB</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {message.plan && (
+                      <div className="director-plan">
+                        <div className="plan-heading">导演构思 · 本地示例</div>
+                        <ol>{message.plan.map((step) => <li key={step}>{step}</li>)}</ol>
+                      </div>
+                    )}
+                  </div>
+                  {message.demo && <span className="demo-caption">交互演示内容 · 尚未调用真实 AI 服务</span>}
+                </div>
+              </article>
+            ))}
+            <div ref={endRef} />
+          </div>
         )}
-        <footer className="app-footer"><span>JANSEE AI DIRECTOR</span><span>CREATED FOR WHAT'S NEXT</span></footer>
-      </main>
-    </div>
+      </section>
+
+      <footer className="composer-dock">
+        <form className="composer" onSubmit={submitMessage}>
+          <input
+            ref={fileInputRef}
+            className="visually-hidden"
+            type="file"
+            accept="image/*,video/*"
+            multiple
+            onChange={(event) => addFiles(event.currentTarget.files ?? [])}
+            aria-label="添加图片或视频素材"
+          />
+          {files.length > 0 && (
+            <div className="pending-attachments" aria-label="待发送素材">
+              {files.map((file, index) => (
+                <div className="pending-attachment" key={`${file.name}:${file.size}:${file.lastModified}`}>
+                  <span className="pending-kind">{mediaKind(file) === "image" ? "图片" : "视频"}</span>
+                  <span className="pending-name" title={file.name}>{file.name}</span>
+                  <button type="button" aria-label={`移除 ${file.name}`} onClick={() => removeFile(index)}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
+          {fileError && <p className="composer-error" role="alert">{fileError}</p>}
+          <label className="visually-hidden" htmlFor="director-message">告诉简兮你想创作什么</label>
+          <textarea
+            ref={textareaRef}
+            id="director-message"
+            value={draft}
+            rows={1}
+            maxLength={2000}
+            placeholder="告诉简兮，你想创作什么……"
+            onChange={(event) => {
+              setDraft(event.target.value);
+              event.currentTarget.style.height = "auto";
+              event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 200)}px`;
+            }}
+            onKeyDown={handleKeyDown}
+          />
+          <div className="composer-toolbar">
+            <div className="composer-tools">
+              <button className="attach-button" type="button" onClick={() => fileInputRef.current?.click()} aria-label="添加图片或视频">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                <span>添加素材</span>
+              </button>
+              <span className="composer-hint">图片或视频 · 最多 9 个</span>
+            </div>
+            <div className="send-tools">
+              <span className="keyboard-hint">Enter 发送 · Shift + Enter 换行</span>
+              <button className="send-button" type="submit" disabled={!draft.trim() && files.length === 0} aria-label="发送消息">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
+              </button>
+            </div>
+          </div>
+        </form>
+        <p className="composer-disclaimer">简兮负责理解需求与导演创作，你只需要表达想法。</p>
+      </footer>
+
+      {isDragging && <div className="drop-overlay" aria-hidden="true"><div><span>＋</span><strong>把素材放在这里</strong><small>支持图片与视频文件</small></div></div>}
+    </main>
   );
 }
