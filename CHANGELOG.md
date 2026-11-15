@@ -9,6 +9,7 @@ All notable changes to JANSEE V4 are documented here.
 - Shared capability contracts for image-film, video-dub, and multi-video storyboard.
 - Cross-device parity rule: PC and APP use the same capabilities, API contracts, and business flows.
 - Responsive React web client with a director-first creation interface and local asset selection.
+- Installable PWA shell shared by PC and APP, with a static-only service worker and an offline notice page.
 - Fastify API foundation with liveness/readiness routes and a shared capabilities endpoint.
 - Strict job lifecycle domain model and Zod request validation.
 - Security baseline: request limits, rate limiting, CORS allowlist, security headers, request IDs, and log redaction.

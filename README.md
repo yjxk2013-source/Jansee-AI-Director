@@ -53,6 +53,8 @@ Web: http://localhost:5173
 
 API liveness: http://127.0.0.1:4100/health/live
 
+The responsive Web client is also the shared installable PWA experience. PC and APP use the same UI code, creation modes and API contracts; only layout adapts to screen size. The service worker caches the static shell and frontend assets only, and excludes API, authentication, upload and media routes.
+
 The current foundation intentionally does not submit real rendering jobs. The creation UI is an interaction shell until authentication, persistence, storage, task orchestration, and audited media adapters are implemented.
 
 ## Current milestone
