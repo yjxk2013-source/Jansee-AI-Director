@@ -1,4 +1,4 @@
-﻿import { randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { CAPABILITIES } from "@jansee/contracts";
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
@@ -8,6 +8,7 @@ import { DirectorPlanRequestSchema, type DirectorPlanner } from "./director.js";
 import { registerAuthRoutes, type AuthStore } from "./auth.js";
 import { registerAssetRoutes, authenticatedUser, type AssetStore } from "./assets.js";
 import { registerJobRoutes, type JobStore } from "./jobs.js";
+import { registerOutputRoutes, type OutputStore } from "./outputs.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 
 export interface AppConfig {
@@ -19,6 +20,7 @@ export interface AppConfig {
   authStore?: AuthStore;
   assetStore?: AssetStore;
   jobStore?: JobStore;
+  outputStore?: OutputStore;
   mediaStorage?: LocalObjectStorage;
   workerReady?: boolean;
 }
@@ -50,6 +52,14 @@ export function buildApp(config: AppConfig): FastifyInstance {
       authStore: config.authStore,
       assetStore: config.assetStore,
       jobStore: config.jobStore,
+      allowedOrigins: config.allowedOrigins,
+    });
+  }
+  if (config.authStore && config.outputStore && config.mediaStorage) {
+    registerOutputRoutes(app, {
+      authStore: config.authStore,
+      outputStore: config.outputStore,
+      storage: config.mediaStorage,
       allowedOrigins: config.allowedOrigins,
     });
   }

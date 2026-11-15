@@ -657,17 +657,10 @@ export default function App() {
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
             </button>
             {activeHeaderPanel === "works" ? (
-              <>
-                <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg></div>
-                <h2 id="header-panel-title">我的成片</h2>
-                <p className="header-panel-copy">完成的视频会集中保存在这里，方便你随时预览和管理。</p>
-                <div className="panel-empty-state">
-                  <span className="panel-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 10 6-10 6z" /></svg></span>
-                  <strong>作品库即将开放</strong>
-                  <span>当前版本尚未接入真实视频生成和作品存储服务。</span>
-                </div>
-                <button className="panel-primary-action" type="button" onClick={() => { setActiveHeaderPanel(null); startNewConversation(); }}>开始新创作</button>
-              </>
+              <WorksPanel
+                user={authUser}
+                onNew={() => { setActiveHeaderPanel(null); startNewConversation(); }}
+              />
             ) : (
               <AuthPanel
                 user={authUser}
@@ -784,4 +777,82 @@ function AuthPanel({ user, onSuccess, onLogout }: { user: AuthUser | null; onSuc
     </form>
     <button className="auth-mode-switch" type="button" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>{mode === "login" ? "还没有账户？创建账户" : "已有账户？返回登录"}</button>
   </>;
+}
+
+type WorkItem = {
+  id: string;
+  jobId: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  status: string;
+  createdAt: string;
+  expiresAt: string | null;
+};
+
+function WorksPanel({ user, onNew }: { user: AuthUser | null; onNew: () => void }) {
+  const [works, setWorks] = useState<WorkItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!user) return;
+    setLoading(true);
+    fetch("/api/v1/works", { credentials: "include" })
+      .then((res) => res.json() as Promise<{ works?: WorkItem[]; error?: { message?: string } }>)
+      .then((data) => {
+        if (data.works) setWorks(data.works);
+        else if (data.error?.message) setError(data.error.message);
+      })
+      .catch(() => setError("无法获取成片列表"))
+      .finally(() => setLoading(false));
+  }, [user]);
+
+  if (!user) {
+    return (
+      <>
+        <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg></div>
+        <h2 id="header-panel-title">我的成片</h2>
+        <p className="header-panel-copy">请先登录，即可查看你生成的所有商业短视频成片。</p>
+        <button className="panel-primary-action" type="button" onClick={onNew}>开始创作</button>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg></div>
+      <h2 id="header-panel-title">我的成片</h2>
+      <p className="header-panel-copy">已制作完成的视频成片集中保存在这里（成片文件将保留 24 小时）。</p>
+      {error && <p className="composer-error" role="alert">{error}</p>}
+      {loading ? (
+        <p style={{ textAlign: "center", color: "#666", padding: "24px 0" }}>正在加载作品库…</p>
+      ) : works.length > 0 ? (
+        <div className="works-list" style={{ display: "flex", flexDirection: "column", gap: "12px", maxHeight: "360px", overflowY: "auto", margin: "16px 0" }}>
+          {works.map((work) => (
+            <article key={work.id} style={{ border: "1px solid rgba(0,0,0,0.08)", borderRadius: "8px", padding: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong>成片 MP4</strong>
+                <span style={{ fontSize: "12px", color: "#888" }}>{(work.sizeBytes / 1024 / 1024).toFixed(2)} MB</span>
+              </div>
+              <video src={`/api/v1/works/${work.id}/stream`} controls style={{ width: "100%", maxHeight: "200px", borderRadius: "4px", backgroundColor: "#000" }} preload="metadata" />
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#666" }}>
+                <span>生成时间: {new Date(work.createdAt).toLocaleDateString()}</span>
+                <a href={`/api/v1/works/${work.id}/stream`} download={`jansee-${work.id}.mp4`} style={{ color: "#1a73e8", textDecoration: "none", fontWeight: 500 }}>下载成片</a>
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="panel-empty-state">
+          <span className="panel-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 10 6-10 6z" /></svg></span>
+          <strong>暂无成片</strong>
+          <span>你还没有制作成片，快去让简兮导演为你制作第一支商业视频吧！</span>
+        </div>
+      )}
+      <button className="panel-primary-action" type="button" onClick={onNew}>开始新创作</button>
+    </>
+  );
 }
