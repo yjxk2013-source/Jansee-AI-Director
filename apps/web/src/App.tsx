@@ -936,11 +936,23 @@ function RechargePanel({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  const packages = [
-    { id: "pkg_2000", name: "体验加油包", credits: 2000, price: 19.9, desc: "约可制作 10 条 4K 超清成片", tag: "新手特惠" },
-    { id: "pkg_5000", name: "进阶加油包", credits: 5000, price: 39.9, desc: "约可制作 25 条 4K 超清成片", tag: "最多人选" },
-    { id: "pkg_10000", name: "尊享加油包", credits: 10000, price: 69.9, desc: "约可制作 50 条 4K 超清成片", tag: "企业首选" },
+  const memberPlans = [
+    { id: "lite", name: "Lite 体验版", price: 41, strike: "¥69", credits: 7600, clipsText: "约 38 条成片", desc: "1080P 全高清 · 每日限 30 次上传" },
+    { id: "plus", name: "Plus 日常版", price: 119, strike: "¥199", credits: 24800, clipsText: "约 124 条成片", desc: "高峰期优先渲染通道 · 每日限 60 次上传" },
+    { id: "pro", name: "Pro 旗舰版", price: 299, strike: "¥499", credits: 66600, clipsText: "约 333 条成片", desc: "专属商业运镜库 · 最高优先级 · 矩阵带货首选", tag: "官方主推" },
+    { id: "ultra", name: "Ultra 团队版", price: 599, strike: "¥999", credits: 153800, clipsText: "约 769 条成片", desc: "旗舰级顶级算力 · 满血并发 · 无限次上传" },
   ];
+
+  const boostPack = {
+    id: "boost_small",
+    name: "1,000 算力加油包",
+    price: 9.9,
+    strike: "¥19.9",
+    credits: 1000,
+    clipsText: "约 5 次成片",
+    desc: "即时到账 · 永久有效 · 无需按月订阅",
+    tag: "基础补给",
+  };
 
   async function handleBuy(packageId: string) {
     if (!user) { setError("请先登录账户后再进行充值"); return; }

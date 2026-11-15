@@ -11,7 +11,7 @@ import { registerJobRoutes, type JobStore } from "./jobs.js";
 import { registerOutputRoutes, type OutputStore } from "./outputs.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 import type { BillingStore } from "./billing.js";
-import { GENERATION_COST_CREDITS, RECHARGE_PACKAGES } from "./billing.js";
+import { GENERATION_COST_CREDITS, MEMBER_PLANS, BOOST_PACKS, ALL_PRICING_PLANS } from "./billing.js";
 
 export interface AppConfig {
   allowedOrigins: string[];
@@ -70,7 +70,15 @@ export function buildApp(config: AppConfig): FastifyInstance {
       });
     });
 
-    app.get("/api/v1/billing/packages", async () => ({ packages: RECHARGE_PACKAGES }));
+    app.get("/api/v1/billing/packages", async () => ({
+      members: MEMBER_PLANS,
+      boostPacks: BOOST_PACKS,
+      packages: ALL_PRICING_PLANS,
+    }));
+    app.get("/api/v1/pricing", async () => ({
+      members: MEMBER_PLANS,
+      boostPacks: BOOST_PACKS,
+    }));
 
     app.post("/api/v1/billing/orders", async (request, reply) => {
       const user = await authenticatedUser(request, config.authStore!);

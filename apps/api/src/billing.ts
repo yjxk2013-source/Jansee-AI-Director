@@ -23,41 +23,93 @@ export interface BillingLedgerRecord {
   createdAt: string;
 }
 
-export interface RechargePackage {
+export interface PricingPlan {
   id: string;
   name: string;
-  credits: number;
+  kind: "membership" | "points";
+  tierId?: "lite" | "plus" | "pro" | "ultra";
   priceYuan: number;
+  strikeYuan: string;
+  credits: number;
+  clipsText: string;
+  cycleText: string;
   description: string;
   badge?: string;
 }
 
-export const RECHARGE_PACKAGES: RechargePackage[] = [
+// 唯一线上真相源：4 档会员套餐（单月订阅 · 不自动续费）
+export const MEMBER_PLANS: PricingPlan[] = [
   {
-    id: "pkg_2000",
-    name: "体验加油包",
-    credits: 2000,
-    priceYuan: 19.9,
-    description: "约可制作 10 条 4K 超清商业成片",
-    badge: "新手特惠",
+    id: "lite",
+    name: "Lite 体验版",
+    kind: "membership",
+    tierId: "lite",
+    priceYuan: 41,
+    strikeYuan: "¥69",
+    credits: 7600,
+    clipsText: "约 38 条成片",
+    cycleText: "单月",
+    description: "全高清 1080P · 0 额外扣费 · 每日限 30 次上传 · 适合尝鲜与小批量试跑",
   },
   {
-    id: "pkg_5000",
-    name: "进阶加油包",
-    credits: 5000,
-    priceYuan: 39.9,
-    description: "约可制作 25 条 4K 超清商业成片",
-    badge: "最多人选",
+    id: "plus",
+    name: "Plus 日常版",
+    kind: "membership",
+    tierId: "plus",
+    priceYuan: 119,
+    strikeYuan: "¥199",
+    credits: 24800,
+    clipsText: "约 124 条成片",
+    cycleText: "单月",
+    description: "高峰期优先响应渲染通道 · 每日限 60 次上传 · 适合日常高频出片店铺",
   },
   {
-    id: "pkg_10000",
-    name: "尊享加油包",
-    credits: 10000,
-    priceYuan: 69.9,
-    description: "约可制作 50 条 4K 超清商业成片",
-    badge: "超值大包",
+    id: "pro",
+    name: "Pro 旗舰版",
+    kind: "membership",
+    tierId: "pro",
+    priceYuan: 299,
+    strikeYuan: "¥499",
+    credits: 66600,
+    clipsText: "约 333 条成片",
+    cycleText: "单月",
+    description: "专属商业运镜库与最高优先级 · 每日限 120 次上传 · 品牌矩阵带货首选",
+    badge: "主推爆款",
+  },
+  {
+    id: "ultra",
+    name: "Ultra 团队版",
+    kind: "membership",
+    tierId: "ultra",
+    priceYuan: 599,
+    strikeYuan: "¥999",
+    credits: 153800,
+    clipsText: "约 769 条成片",
+    cycleText: "单月",
+    description: "旗舰级顶级算力 · 满血并发 · 无限次素材上传 · 团队与机构专属通道",
   },
 ];
+
+// 唯一线上真相源：1 个小加油包
+export const BOOST_PACKS: PricingPlan[] = [
+  {
+    id: "boost_small",
+    name: "1,000 算力加油包",
+    kind: "points",
+    priceYuan: 9.9,
+    strikeYuan: "¥19.9",
+    credits: 1000,
+    clipsText: "约 5 次成片",
+    cycleText: "永久",
+    description: "得 1,000 积分 · 约 5 次成片 · 算力即时到账 · 无需按月订阅",
+    badge: "基础补给",
+  },
+];
+
+export const ALL_PRICING_PLANS: PricingPlan[] = [...MEMBER_PLANS, ...BOOST_PACKS];
+
+// 兼容别名导出
+export const RECHARGE_PACKAGES = ALL_PRICING_PLANS;
 
 export interface PayOrderRecord {
   id: string;
@@ -242,8 +294,8 @@ export class InMemoryBillingStore implements BillingStore {
   }
 
   async createOrder(userId: string, packageId: string): Promise<PayOrderRecord> {
-    const pkg = RECHARGE_PACKAGES.find((p) => p.id === packageId);
-    if (!pkg) throw new Error("指定的充值加油包套餐不存在");
+    const pkg = ALL_PRICING_PLANS.find((p) => p.id === packageId);
+    if (!pkg) throw new Error("指定的会员或加油包套餐不存在");
 
     const orderId = `PAY-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`;
     const order: PayOrderRecord = {
