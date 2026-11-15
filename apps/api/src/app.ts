@@ -4,11 +4,13 @@ import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
+import { DirectorPlanRequestSchema, type DirectorPlanner } from "./director.js";
 
 export interface AppConfig {
   allowedOrigins: string[];
   logLevel: string;
   production: boolean;
+  directorPlanner?: DirectorPlanner;
 }
 
 export function buildApp(config: AppConfig): FastifyInstance {
@@ -78,6 +80,43 @@ export function buildApp(config: AppConfig): FastifyInstance {
   app.get("/api/v1/capabilities", async () => ({
     capabilities: CAPABILITIES,
   }));
+
+  app.post("/api/v1/director/plan", async (request, reply) => {
+    if (!config.directorPlanner) {
+      return reply.code(503).send({
+        error: {
+          code: "DIRECTOR_NOT_CONFIGURED",
+          message: "AI 导演服务尚未配置，请稍后再试。",
+          requestId: request.id,
+        },
+      });
+    }
+
+    const parsed = DirectorPlanRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: {
+          code: "INVALID_DIRECTOR_REQUEST",
+          message: "创作需求或素材信息不符合要求。",
+          requestId: request.id,
+        },
+      });
+    }
+
+    try {
+      const plan = await config.directorPlanner.createPlan(parsed.data);
+      return reply.send({ plan });
+    } catch (error) {
+      request.log.error({ err: error }, "director planning failed");
+      return reply.code(502).send({
+        error: {
+          code: "DIRECTOR_PROVIDER_ERROR",
+          message: "导演方案暂时生成失败，请稍后重试。",
+          requestId: request.id,
+        },
+      });
+    }
+  });
 
   app.setErrorHandler((error, request, reply) => {
     request.log.error({ err: error }, "request failed");

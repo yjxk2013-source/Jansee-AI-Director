@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
-import { getCapability, type CreationMode } from "@jansee/contracts";
+import type { CreationMode } from "@jansee/contracts";
 
 type Attachment = {
   name: string;
@@ -13,7 +13,6 @@ type ChatMessage = {
   text: string;
   attachments?: Attachment[];
   plan?: string[];
-  demo?: boolean;
 };
 
 type SpeechResult = { 0: { transcript: string }; isFinal: boolean };
@@ -42,60 +41,6 @@ function mediaKind(file: File): Attachment["kind"] | null {
   return null;
 }
 
-function resolveMode(files: File[]): CreationMode | null {
-  const first = files.at(0);
-  if (!first) return null;
-  const kind = mediaKind(first);
-  if (kind === "image") return "image-film";
-  if (kind === "video") return files.length === 1 ? "video-dub" : "storyboard";
-  return null;
-}
-
-function directorReply(prompt: string, files: File[], hasConversation: boolean): Omit<ChatMessage, "id" | "role"> {
-  if (!files.length) {
-    return {
-      text: hasConversation
-        ? `收到你的补充意见：${prompt.trim() || "继续沿用刚才的创作方向"}。在完整导演流程中，我会根据这条意见调整创作计划；当前版本仍是本地交互示例，尚未连接真实模型或成片任务。`
-        : "我先记下你的创作方向。要把想法变成一条完整视频，请把准备使用的图片或视频素材添加到这段对话里。你不需要选择制作模式，我会根据素材自动判断。",
-      demo: true,
-    };
-  }
-
-  const mode = resolveMode(files);
-  if (!mode) {
-    return {
-      text: "我暂时无法判断这组素材的制作方式。请只上传图片，或只上传视频，再把创作目标告诉我。",
-      demo: true,
-    };
-  }
-
-  const capability = getCapability(mode);
-  const brief = prompt.trim() || "根据素材判断最合适的宣传方向";
-  const plans: Record<CreationMode, string[]> = {
-    "image-film": [
-      "先提炼产品或场景最值得展示的视觉重点",
-      "设计有吸引力的开场，再组织主体细节与节奏",
-      "规划字幕、配乐、转场和完整收尾",
-    ],
-    "video-dub": [
-      "保留原视频的核心画面与有效信息",
-      "围绕表达重点组织旁白、字幕和声音节奏",
-      "补足音乐与收尾，让内容更完整",
-    ],
-    storyboard: [
-      "梳理多段视频的内容重点与可用镜头",
-      "规划叙事顺序、节奏变化与镜头衔接",
-      "统一字幕、声音氛围和整体收尾",
-    ],
-  };
-
-  return {
-    text: `我理解了：你希望“${brief}”。我会按「${capability.label}」的方向组织创作，重点是交付一条完整、连贯、可发布的视频，而不是只拼接素材。`,
-    plan: plans[mode],
-    demo: true,
-  };
-}
-
 export default function App() {
   const [conversations, setConversations] = useState<SavedConversation[]>(() => loadSavedConversations());
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -105,6 +50,7 @@ export default function App() {
   const [files, setFiles] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [fileError, setFileError] = useState("");
+  const [isDirectorThinking, setIsDirectorThinking] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isUploadMenuOpen, setIsUploadMenuOpen] = useState(false);
@@ -211,50 +157,44 @@ export default function App() {
     });
   }
 
-  function submitMessage(event?: FormEvent<HTMLFormElement>) {
+  async function submitMessage(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     const trimmed = draft.trim();
-    if (!trimmed && !files.length) return;
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-      recognitionRef.current = null;
-      setIsListening(false);
-    }
-
-    const attachments = files.map((file) => ({
-      name: file.name,
-      kind: mediaKind(file) ?? "image",
-      size: file.size,
-    }));
-    const userMessage: ChatMessage = {
-      id: makeId(),
-      role: "user",
-      text: trimmed || "请根据这些素材，判断最合适的创作方向。",
-      attachments,
-    };
-    const response = directorReply(trimmed, files, messages.length > 0);
-    const directorMessage: ChatMessage = {
-      id: makeId(),
-      role: "director",
-      ...response,
-    };
-    const nextMessages = [...messages, userMessage, directorMessage];
-    const conversationId = activeConversationId ?? makeId();
-    const nextConversation: SavedConversation = {
-      id: conversationId,
-      title: makeConversationTitle(nextMessages),
-      updatedAt: Date.now(),
-      messages: nextMessages,
-    };
-    setConversations((current) => [
-      nextConversation,
-      ...current.filter((conversation) => conversation.id !== conversationId),
-    ].slice(0, MAX_SAVED_CONVERSATIONS));
-    setActiveConversationId(conversationId);
-    setDraft("");
-    setFiles([]);
-    setFileError("");
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
+    if (isDirectorThinking) return;
+    if (!files.length) { setFileError("请先上传图片或视频素材，导演才能结合实际素材制定方案。"); return; }
+    if (!trimmed) { setFileError("请告诉导演你希望这支视频呈现什么内容或效果。"); return; }
+    if (recognitionRef.current) { recognitionRef.current.stop(); recognitionRef.current = null; setIsListening(false); }
+    const firstFile = files[0]; if (!firstFile) return;
+    const kind = mediaKind(firstFile); if (!kind) return;
+    const mode: CreationMode = kind === "image" ? "image-film" : files.length === 1 ? "video-dub" : "storyboard";
+    if (mode === "storyboard" && files.length < 2) { setFileError("分镜成片至少需要两个视频素材。"); return; }
+    setIsDirectorThinking(true); setFileError("");
+    const attachments = files.map((file) => ({ name: file.name, kind: mediaKind(file) ?? "image", size: file.size }));
+    try {
+      const response = await fetch("/api/v1/director/plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode, prompt: trimmed, aspectRatio: "9:16", assets: attachments }) });
+      const payload = await response.json() as { plan?: { title: string; concept: string; durationSeconds: number; scenes: Array<{ order: number; description: string; durationSeconds: number }>; style: string; soundtrack: string }; error?: { message?: string } };
+      if (!response.ok || !payload.plan) throw new Error(payload.error?.message || "导演服务暂时不可用，请稍后重试。");
+      const userMessage: ChatMessage = { id: makeId(), role: "user", text: trimmed, attachments };
+      const plan = payload.plan;
+      const directorMessage: ChatMessage = {
+        id: makeId(), role: "director",
+        text: "已根据你提供的素材制定初步导演方案：" + plan.title + "。" + plan.concept + " 这是一份待你确认的创作方案，不代表视频已经生成。",
+        plan: [
+          ...plan.scenes.map((scene) => "镜头 " + scene.order + "（" + scene.durationSeconds + " 秒）：" + scene.description),
+          "整体风格：" + plan.style,
+          "配乐方向：" + plan.soundtrack,
+          "建议成片时长：" + plan.durationSeconds + " 秒",
+        ],
+      };
+      const nextMessages = [...messages, userMessage, directorMessage];
+      const conversationId = activeConversationId ?? makeId();
+      const nextConversation: SavedConversation = { id: conversationId, title: makeConversationTitle(nextMessages), updatedAt: Date.now(), messages: nextMessages };
+      setConversations((current) => [nextConversation, ...current.filter((conversation) => conversation.id !== conversationId)].slice(0, MAX_SAVED_CONVERSATIONS));
+      setActiveConversationId(conversationId); setDraft(""); setFiles([]);
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+    } catch (error) {
+      setFileError(error instanceof Error ? error.message : "导演方案生成失败，请稍后重试。");
+    } finally { setIsDirectorThinking(false); }
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -427,7 +367,6 @@ export default function App() {
                       </div>
                     )}
                   </div>
-                  {message.demo && <span className="demo-caption">交互演示内容 · 尚未调用真实 AI 服务</span>}
                 </div>
               </article>
             ))}
@@ -537,8 +476,8 @@ export default function App() {
                   <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8" />
                 </svg>
               </button>
-              <button className="send-button" type="submit" disabled={!draft.trim() && files.length === 0} aria-label="发送消息" title="发送">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
+              <button className="send-button" type="submit" disabled={isDirectorThinking || (!draft.trim() && files.length === 0)} aria-label={isDirectorThinking ? "导演正在构思" : "发送消息"} title={isDirectorThinking ? "导演正在构思" : "发送"}>
+                {isDirectorThinking ? <span className="send-loading" aria-hidden="true">···</span> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>}
               </button>
             </div>
           </div>

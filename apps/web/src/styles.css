@@ -85,6 +85,8 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 .send-button:hover:not(:disabled) { background: #5952bf; transform: translateY(-1px); }
 .send-button:disabled { color: #aaa9b5; background: #eeedf3; box-shadow: none; cursor: not-allowed; }
 .send-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.send-loading { font-size: 19px; font-weight: 700; letter-spacing: 1px; line-height: 1; animation: director-pulse 1s ease-in-out infinite; }
+@keyframes director-pulse { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
 .composer-disclaimer { margin: 9px 0 0; color: #b1b2ba; font-size: 9px; text-align: center; }
 .pending-attachments { display: flex; flex-wrap: wrap; gap: 9px; padding: 2px 3px 11px; }
 .pending-attachment { display: flex; align-items: center; gap: 9px; width: min(100%, 290px); min-width: 0; padding: 7px; border: 1px solid #ebeaf2; border-radius: 12px; color: #6e6d7a; background: #fff; box-shadow: 0 2px 8px #39345d08; }
