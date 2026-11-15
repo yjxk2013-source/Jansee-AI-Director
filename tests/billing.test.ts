@@ -230,14 +230,14 @@ test("billing endpoints support packages listing, checkout, simulate-pay and vou
   const pkgRes = await app.inject({ method: "GET", url: "/api/v1/billing/packages" });
   assert.equal(pkgRes.statusCode, 200);
   const pkgs = pkgRes.json().packages;
-  assert.equal(pkgs.length, 3);
+  assert.equal(pkgs.length, 5);
 
-  // 2. 下单购买 2000 积分加油包
+  // 2. 下单购买加油包
   const orderRes = await app.inject({
     method: "POST",
     url: "/api/v1/billing/orders",
     headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
-    payload: { packageId: "pkg_2000" },
+    payload: { packageId: "boost_small" },
   });
   assert.equal(orderRes.statusCode, 201);
   const orderId = orderRes.json().order.id;
@@ -250,7 +250,7 @@ test("billing endpoints support packages listing, checkout, simulate-pay and vou
     headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
   });
   assert.equal(payRes.statusCode, 200);
-  assert.equal(payRes.json().wallet.availableCredits, 3000); // 1000 + 2000 = 3000
+  assert.equal(payRes.json().wallet.availableCredits, 2000); // 1000 + 1000 = 2000
 
   // 4. 卡密兑换
   const redeemRes = await app.inject({
@@ -261,7 +261,7 @@ test("billing endpoints support packages listing, checkout, simulate-pay and vou
   });
   assert.equal(redeemRes.statusCode, 200);
   assert.equal(redeemRes.json().credits, 1000);
-  assert.equal(redeemRes.json().wallet.availableCredits, 4000); // 3000 + 1000 = 4000
+  assert.equal(redeemRes.json().wallet.availableCredits, 3000); // 2000 + 1000 = 3000
 
   // 5. 重复兑换拦截
   const dupRes = await app.inject({
