@@ -106,9 +106,11 @@ export default function App() {
   const [fileError, setFileError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isUploadMenuOpen, setIsUploadMenuOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [activeHeaderPanel, setActiveHeaderPanel] = useState<"works" | "login" | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -120,16 +122,17 @@ export default function App() {
   }, [messages]);
 
   useEffect(() => {
-    if (!isSidebarOpen && !activeHeaderPanel) return;
+    if (!isSidebarOpen && !activeHeaderPanel && !isUploadMenuOpen) return;
     const handleEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         setIsSidebarOpen(false);
         setActiveHeaderPanel(null);
+        setIsUploadMenuOpen(false);
       }
     };
     window.addEventListener("keydown", handleEscape);
     return () => window.removeEventListener("keydown", handleEscape);
-  }, [isSidebarOpen, activeHeaderPanel]);
+  }, [isSidebarOpen, activeHeaderPanel, isUploadMenuOpen]);
 
   const conversationTitle = activeConversationId
     ? conversations.find((conversation) => conversation.id === activeConversationId)?.title
@@ -170,7 +173,8 @@ export default function App() {
       setFileError("一轮创作最多添加 9 个素材。");
     }
     setFiles(unique.slice(0, 9));
-    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (imageInputRef.current) imageInputRef.current.value = "";
+    if (videoInputRef.current) videoInputRef.current.value = "";
   }
 
   function removeFile(index: number) {
@@ -370,7 +374,7 @@ export default function App() {
             {messages.map((message) => (
               <article className={`message-row message-${message.role}`} key={message.id}>
                 {message.role === "director" && (
-                  <span className="director-avatar" aria-hidden="true"><span /></span>
+                  <span className="director-avatar" aria-hidden="true"><img src="/assets/jansee-mark.svg" alt="" /></span>
                 )}
                 <div className="message-content">
                   <div className="message-author">{message.role === "user" ? "你" : "简兮导演"}</div>
@@ -406,13 +410,22 @@ export default function App() {
       <footer className="composer-dock">
         <form className="composer" onSubmit={submitMessage}>
           <input
-            ref={fileInputRef}
+            ref={imageInputRef}
             className="visually-hidden"
             type="file"
-            accept="image/*,video/*"
+            accept="image/*"
             multiple
             onChange={(event) => addFiles(event.currentTarget.files ?? [])}
-            aria-label="添加图片或视频素材"
+            aria-label="上传图片素材"
+          />
+          <input
+            ref={videoInputRef}
+            className="visually-hidden"
+            type="file"
+            accept="video/*"
+            multiple
+            onChange={(event) => addFiles(event.currentTarget.files ?? [])}
+            aria-label="上传视频素材"
           />
           {files.length > 0 && (
             <div className="pending-attachments" aria-label="待发送素材">
@@ -427,9 +440,31 @@ export default function App() {
           )}
           {fileError && <p className="composer-error" role="alert">{fileError}</p>}
           <div className="composer-main">
-            <button className="attach-button" type="button" onClick={() => fileInputRef.current?.click()} aria-label="添加素材" title="添加图片或视频">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-            </button>
+            <div className="upload-menu-anchor">
+              <button
+                className={`attach-button ${isUploadMenuOpen ? "is-active" : ""}`}
+                type="button"
+                onClick={() => setIsUploadMenuOpen((open) => !open)}
+                aria-label="添加素材"
+                aria-haspopup="menu"
+                aria-expanded={isUploadMenuOpen}
+                title="添加素材"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+              </button>
+              {isUploadMenuOpen && (
+                <div className="upload-menu" role="menu" aria-label="选择上传类型">
+                  <button type="button" role="menuitem" onClick={() => { setIsUploadMenuOpen(false); imageInputRef.current?.click(); }}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" /></svg>
+                    <span><strong>上传图片</strong><small>选择 JPG、PNG、WebP 等图片</small></span>
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => { setIsUploadMenuOpen(false); videoInputRef.current?.click(); }}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="3" /><path d="m16 10 5-3v10l-5-3z" /></svg>
+                    <span><strong>上传视频</strong><small>选择 MP4、MOV 等视频</small></span>
+                  </button>
+                </div>
+              )}
+            </div>
             <label className="visually-hidden" htmlFor="director-message">告诉简兮你想创作什么</label>
             <textarea
               ref={textareaRef}
@@ -521,7 +556,7 @@ export default function App() {
               <p className="drawer-note">访客记录仅保存在当前设备，登录后的云端同步将在账号服务接入后开放。</p>
             </div>
             <div className="drawer-footer">
-              <span className="drawer-footer-mark"><span /></span>
+              <img className="drawer-footer-mark" src="/assets/jansee-mark.svg" alt="" />
               <span>简兮 · AI 智能导演</span>
             </div>
           </aside>

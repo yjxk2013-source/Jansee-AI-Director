@@ -456,3 +456,62 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 .recent-conversation-list { display: grid; gap: 4px; max-height: min(48vh, 420px); overflow-y: auto; }
 .recent-conversation { width: 100%; }
 .recent-conversation span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* One JANSEE mark across welcome, director messages and navigation */
+.director-avatar {
+  width: 30px; height: 30px; flex: 0 0 30px; margin-top: 20px;
+  display: grid; place-items: center; border-radius: 0;
+  background: transparent; box-shadow: none;
+}
+.director-avatar span { display: none; }
+.director-avatar img { display: block; width: 30px; height: 30px; object-fit: contain; }
+.drawer-footer-mark {
+  display: block; width: 25px; height: 25px; flex: 0 0 25px;
+  object-fit: contain; border-radius: 0; background: transparent;
+}
+.drawer-footer-mark span { display: none; }
+
+/* Explicit media-type picker opened from the composer plus button */
+.upload-menu-anchor { position: relative; display: flex; align-items: center; }
+.attach-button.is-active { background: #f1efff; color: #6559d7; transform: rotate(45deg); }
+.upload-menu {
+  position: absolute; z-index: 20; left: 0; bottom: calc(100% + 13px);
+  width: 258px; padding: 7px; border: 1px solid #eceaf4;
+  border-radius: 15px; background: #fff;
+  box-shadow: 0 14px 42px #24203b1c;
+  animation: upload-menu-in .14s ease-out;
+}
+.upload-menu:after {
+  content: ""; position: absolute; left: 17px; bottom: -6px;
+  width: 10px; height: 10px; background: #fff;
+  border-right: 1px solid #eceaf4; border-bottom: 1px solid #eceaf4;
+  transform: rotate(45deg);
+}
+.upload-menu button {
+  position: relative; z-index: 1; width: 100%; display: flex;
+  align-items: center; gap: 12px; padding: 11px 10px;
+  border: 0; border-radius: 10px; text-align: left;
+  color: #41414c; background: transparent; cursor: pointer;
+}
+.upload-menu button:hover, .upload-menu button:focus-visible {
+  outline: none; background: #f7f6fc;
+}
+.upload-menu button > svg {
+  width: 22px; height: 22px; flex: 0 0 22px;
+  fill: none; stroke: #766bd8; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.upload-menu button span { display: grid; gap: 3px; }
+.upload-menu button strong { font-size: 12px; font-weight: 650; }
+.upload-menu button small { color: #92929d; font-size: 10px; }
+@keyframes upload-menu-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 760px) {
+  .upload-menu { width: 240px; }
+  .director-avatar, .director-avatar img { width: 27px; height: 27px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upload-menu { animation: none; }
+}
