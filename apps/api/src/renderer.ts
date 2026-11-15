@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { writeFile, readFile, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
+import { BGM, XFADE } from "@jansee/domain";
+// @ts-expect-error audio-kit has no bundled type declarations
+import { selectBgmByEmotion, buildDuckFilter } from "@jansee/audio-kit";
 import type { LocalObjectStorage } from "./storage-local.js";
 import type { GenerationJobRecord } from "./jobs.js";
 import type { AssetRecord } from "./assets.js";
@@ -62,6 +65,18 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         hasFfmpeg = false;
       }
 
+      // 根据导演方案中指定的情绪或兜底选取成熟背景音乐
+      const planObj = (job.directorPlan || job.requestPayload?.directorPlan) as Record<string, unknown> | undefined;
+      const bgmEmotion = typeof planObj?.bgm_emotion === "string" ? planObj.bgm_emotion : "warm";
+      // 人声区间（默认模拟 0.5s - 8.5s 为口播区间，BGM 将在该区间压低避让）
+      const voiceIntervals = [{ start: 0.5, end: 8.5 }];
+      let selectedBgm: { bgmPath: string; filterChain: string; folder: string; track: string } | null = null;
+      try {
+        selectedBgm = await selectBgmByEmotion(bgmEmotion, voiceIntervals);
+      } catch {
+        selectedBgm = null;
+      }
+
       if (hasFfmpeg) {
         // 调用真实 FFmpeg 执行确定性媒体合成
         try {
@@ -70,18 +85,38 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             assetPaths.push(await options.storage.getFilePath(asset.storageKey));
           }
 
-          // 构造 FFmpeg 参数，生成安全标准 H.264/AAC MP4 视频
+          // 构造 FFmpeg 参数，生成安全标准 H.264/AAC MP4 视频，并混合避让 BGM
           const args = [
             "-y",
             "-loop", "1",
             "-t", "10",
             "-i", assetPaths[0]!,
-            "-vf", `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`,
+          ];
+
+          if (selectedBgm?.bgmPath) {
+            args.push("-i", selectedBgm.bgmPath);
+            // 音频避让滤镜（人声区间 duckVol 0.10，其余 baseVol 0.22）
+            const duckFilter = buildDuckFilter(voiceIntervals, BGM.baseVol, BGM.duckVol);
+            args.push(
+              "-filter_complex",
+              `[0:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p[v];[1:a]${duckFilter.replace(/^\[bgm\]/, "").replace(/\[bgmout\]$/, "")}[a]`,
+              "-map", "[v]",
+              "-map", "[a]",
+              "-shortest"
+            );
+          } else {
+            args.push(
+              "-vf",
+              `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`
+            );
+          }
+
+          args.push(
             "-c:v", "libx264",
             "-preset", "ultrafast",
             "-pix_fmt", "yuv420p",
-            tempOutput,
-          ];
+            tempOutput
+          );
 
           await new Promise<void>((resolve, reject) => {
             const proc = spawn(ffmpegCmd, args);
@@ -141,3 +176,4 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
     },
   };
 }
+

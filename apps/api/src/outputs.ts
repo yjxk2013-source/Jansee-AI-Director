@@ -101,3 +101,4 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
     return reply.send(createReadStream(filePath));
   });
 }
+

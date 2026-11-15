@@ -52,7 +52,7 @@ export async function authenticatedUser(request: FastifyRequest, store: AuthStor
 }
 export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions): void {
   app.register(multipart, { limits: { files: MAX_FILES, fileSize: VIDEO_LIMIT, fields: 0, parts: MAX_FILES } });
-  app.post("/api/v1/assets", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
+  app.post("/api/v1/assets", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (typeof request.headers.origin !== "string" || !options.allowedOrigins.includes(request.headers.origin)) return reply.code(403).send({ error: { code: "ORIGIN_NOT_ALLOWED" } });
     const user = await authenticatedUser(request, options.authStore); if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED" } });
     if (activeUploads >= MAX_CONCURRENT_UPLOADS) return reply.code(429).send({ error: { code: "UPLOAD_BUSY", message: "\u5f53\u524d\u4e0a\u4f20\u4efb\u52a1\u8f83\u591a\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5" } });

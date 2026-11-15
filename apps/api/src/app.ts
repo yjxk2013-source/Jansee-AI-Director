@@ -10,6 +10,8 @@ import { registerAssetRoutes, authenticatedUser, type AssetStore } from "./asset
 import { registerJobRoutes, type JobStore } from "./jobs.js";
 import { registerOutputRoutes, type OutputStore } from "./outputs.js";
 import type { LocalObjectStorage } from "./storage-local.js";
+import type { BillingStore } from "./billing.js";
+import { GENERATION_COST_CREDITS } from "./billing.js";
 
 export interface AppConfig {
   allowedOrigins: string[];
@@ -21,6 +23,7 @@ export interface AppConfig {
   assetStore?: AssetStore;
   jobStore?: JobStore;
   outputStore?: OutputStore;
+  billingStore?: BillingStore;
   mediaStorage?: LocalObjectStorage;
   workerReady?: boolean;
 }
@@ -52,7 +55,19 @@ export function buildApp(config: AppConfig): FastifyInstance {
       authStore: config.authStore,
       assetStore: config.assetStore,
       jobStore: config.jobStore,
+      billingStore: config.billingStore,
       allowedOrigins: config.allowedOrigins,
+    });
+  }
+  if (config.authStore && config.billingStore) {
+    app.get("/api/v1/billing/wallet", async (request, reply) => {
+      const user = await authenticatedUser(request, config.authStore!);
+      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录" } });
+      const wallet = await config.billingStore!.getWallet(user.id);
+      return reply.send({
+        wallet,
+        costPerGeneration: GENERATION_COST_CREDITS,
+      });
     });
   }
   if (config.authStore && config.outputStore && config.mediaStorage) {

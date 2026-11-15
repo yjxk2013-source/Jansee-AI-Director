@@ -1,11 +1,12 @@
 import { isAbsolute } from "node:path";
 import { buildApp } from "./app.js";
-import { createOpenAICompatiblePlanner } from "./director.js";
+import { createOpenAICompatiblePlanner, createHeuristicDirectorPlanner } from "./director.js";
 import { checkDatabase, createDatabasePool } from "./database.js";
 import { createPgAuthStore } from "./auth-store.js";
 import { createPgAssetStore } from "./asset-store.js";
 import { createPgJobStore } from "./job-store.js";
 import { createPgOutputStore } from "./output-store.js";
+import { InMemoryBillingStore } from "./billing.js";
 import { createMediaRenderer } from "./renderer.js";
 import { startJobWorkerLoop } from "./worker.js";
 import { createLocalObjectStorage } from "./storage-local.js";
@@ -31,13 +32,16 @@ const authStore = databasePool ? createPgAuthStore(databasePool) : undefined;
 const assetStore = databasePool ? createPgAssetStore(databasePool) : undefined;
 const jobStore = databasePool ? createPgJobStore(databasePool) : undefined;
 const outputStore = databasePool ? createPgOutputStore(databasePool) : undefined;
+const billingStore = new InMemoryBillingStore();
 const mediaRenderer = mediaStorage ? createMediaRenderer({ storage: mediaStorage }) : undefined;
 
 const app = buildApp({
   allowedOrigins: origins, logLevel: process.env.LOG_LEVEL ?? "info", production,
-  ...(directorPlanner ? { directorPlanner } : {}), ...(database ? { database } : {}),
+  directorPlanner: directorPlanner ?? createHeuristicDirectorPlanner(),
+  ...(database ? { database } : {}),
   ...(authStore ? { authStore } : {}), ...(assetStore ? { assetStore } : {}), ...(jobStore ? { jobStore } : {}),
   ...(outputStore ? { outputStore } : {}),
+  billingStore,
   ...(mediaStorage ? { mediaStorage } : {}),
 });
 let cleanupTimer: NodeJS.Timeout | undefined;
@@ -59,6 +63,7 @@ if (databasePool && mediaStorage && jobStore && assetStore && outputStore && med
     jobStore,
     assetStore,
     outputStore,
+    billingStore,
   });
 }
 

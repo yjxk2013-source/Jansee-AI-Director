@@ -236,3 +236,4 @@ test("authenticated user can query works library and stream mp4 output", async (
   assert.equal(streamRes.headers["content-type"], "video/mp4");
   assert.ok(streamRes.rawPayload.length > 0);
 });
+

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import type { CreationMode } from "@jansee/contracts";
 
 type Attachment = {
@@ -67,11 +67,23 @@ export default function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [activeHeaderPanel, setActiveHeaderPanel] = useState<"works" | "login" | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [walletCredits, setWalletCredits] = useState<number | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+
+  const refreshWallet = useCallback(() => {
+    fetch("/api/v1/billing/wallet", { credentials: "include" })
+      .then(async (response) => (response.ok ? (await response.json() as { wallet?: { availableCredits: number } }) : null))
+      .then((payload) => {
+        if (payload?.wallet?.availableCredits !== undefined) {
+          setWalletCredits(payload.wallet.availableCredits);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   const isEmpty = messages.length === 0;
 
@@ -79,10 +91,16 @@ export default function App() {
     let active = true;
     fetch("/api/v1/auth/me", { credentials: "include" })
       .then(async (response) => response.ok ? await response.json() as { user: AuthUser } : null)
-      .then((payload) => { if (active && payload?.user) setAuthUser(payload.user); })
+      .then((payload) => {
+        if (active && payload?.user) {
+          setAuthUser(payload.user);
+          refreshWallet();
+        }
+      })
       .catch(() => undefined);
+    refreshWallet();
     return () => { active = false; };
-  }, []);
+  }, [refreshWallet]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -226,7 +244,20 @@ export default function App() {
           assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })),
         }),
       });
-      const payload = await response.json() as { plan?: { title: string; concept: string; durationSeconds: number; scenes: Array<{ order: number; description: string; durationSeconds: number }>; style: string; soundtrack: string }; error?: { message?: string } };
+      const payload = await response.json() as {
+        plan?: {
+          title: string;
+          concept: string;
+          durationSeconds: number;
+          scenes: Array<{ order: number; description: string; durationSeconds: number }>;
+          style: string;
+          soundtrack: string;
+          anchor?: string;
+          voice_id?: string;
+          bgm_emotion?: string;
+        };
+        error?: { message?: string };
+      };
       if (!response.ok || !payload.plan) throw new Error(payload.error?.message || "导演服务暂时不可用，请稍后重试。");
       const userMessage: ChatMessage = { id: makeId(), role: "user", text: trimmed, attachments };
       const plan = payload.plan;
@@ -237,6 +268,9 @@ export default function App() {
           ...plan.scenes.map((scene) => "镜头 " + scene.order + "（" + scene.durationSeconds + " 秒）：" + scene.description),
           "整体风格：" + plan.style,
           "配乐方向：" + plan.soundtrack,
+          "推荐主播：" + (plan.anchor || "商业主播") + "（音色气质：" + (plan.voice_id || "温暖亲切") + "）",
+          "BGM 情绪：" + (plan.bgm_emotion || "温和垫底") + "（两段式音量 0.10/0.22 避让人声）",
+          "转场效果：0.7 秒柔和叠画（宪法级过渡）",
           "建议成片时长：" + plan.durationSeconds + " 秒",
         ],
         jobPayload: {
@@ -275,6 +309,7 @@ export default function App() {
       });
       const data = await response.json() as { job?: { id: string; status: string; progress: number }; error?: { message?: string } };
       if (!response.ok || !data.job) throw new Error(data.error?.message || "创建制作任务失败，请稍后重试。");
+      refreshWallet();
       setConversations((current) => current.map((c) => {
         if (c.id !== activeConversationId) return c;
         return {
@@ -400,6 +435,25 @@ export default function App() {
           </a>
         </div>
         <div className="header-actions">
+          <div
+            className="credits-badge"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              padding: "4px 10px",
+              borderRadius: "16px",
+              fontSize: "13px",
+              fontWeight: 500,
+              background: "rgba(255, 255, 255, 0.08)",
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              color: "#e2e8f0",
+            }}
+            title="当前可用积分（制作成片扣除 200 积分）"
+          >
+            <span role="img" aria-label="积分">🪙</span>
+            <span>{walletCredits !== null ? `${walletCredits} 分` : "1,000 分"}</span>
+          </div>
           <button
             className="works-button"
             type="button"
@@ -459,7 +513,7 @@ export default function App() {
                             style={{ marginTop: "12px", width: "auto", padding: "8px 16px", fontSize: "14px" }}
                             onClick={() => confirmJob(message.id, message.jobPayload!)}
                           >
-                            🎬 确认方案并开始制作
+                            🎬 确认方案并开始制作（消耗 200 积分）
                           </button>
                         ) : null}
                       </div>

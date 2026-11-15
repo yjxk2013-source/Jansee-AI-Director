@@ -4,6 +4,7 @@ import type { MediaRenderer } from "./renderer.js";
 import type { JobStore, GenerationJobRecord } from "./jobs.js";
 import type { AssetStore, AssetRecord } from "./assets.js";
 import type { OutputStore } from "./outputs.js";
+import type { BillingStore } from "./billing.js";
 
 export interface WorkerContext {
   pool?: Pool;
@@ -12,6 +13,7 @@ export interface WorkerContext {
   jobStore: JobStore;
   assetStore: AssetStore;
   outputStore: OutputStore;
+  billingStore?: BillingStore | undefined;
 }
 
 export async function processJob(
@@ -58,6 +60,8 @@ export async function processJob(
     });
 
     await jobStore.updateJobStatus?.(job.userId, job.id, "completed", 100);
+    // 渲染成功，确认扣除 200 积分
+    await context.billingStore?.settleCredits(job.userId, job.id);
     return true;
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
@@ -65,6 +69,8 @@ export async function processJob(
       code: "RENDER_FAILED",
       message: error.message.slice(0, 500),
     });
+    // 渲染失败，自动秒级解冻返还预留的 200 积分
+    await context.billingStore?.refundCredits(job.userId, job.id);
     return false;
   }
 }
@@ -123,3 +129,4 @@ export function startJobWorkerLoop(context: WorkerContext, pollIntervalMs = 2_00
     },
   };
 }
+

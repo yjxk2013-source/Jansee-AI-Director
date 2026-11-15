@@ -5,6 +5,8 @@ import type { AuthStore } from "./auth.js";
 import type { AssetStore } from "./assets.js";
 import { authenticatedUser } from "./assets.js";
 import { assertJobTransition } from "@jansee/domain";
+import type { BillingStore } from "./billing.js";
+import { GENERATION_COST_CREDITS } from "./billing.js";
 
 export const CreateJobRequestSchema = z.object({
   mode: z.enum(["image-film", "video-dub", "storyboard"]),
@@ -54,6 +56,7 @@ export interface JobRoutesOptions {
   authStore: AuthStore;
   assetStore: AssetStore;
   jobStore: JobStore;
+  billingStore?: BillingStore | undefined;
   allowedOrigins: string[];
 }
 
@@ -87,7 +90,26 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
       }
     }
 
+    // 计费检查：制作单条成片需扣除 200 积分（第一阶段：预冻结）
+    if (options.billingStore) {
+      const wallet = await options.billingStore.getWallet(user.id);
+      if (wallet.availableCredits < GENERATION_COST_CREDITS) {
+        return reply.code(402).send({
+          error: {
+            code: "INSUFFICIENT_CREDITS",
+            message: `积分不足：当前可用 ${wallet.availableCredits} 积分，本次制作需要 ${GENERATION_COST_CREDITS} 积分`,
+            availableCredits: wallet.availableCredits,
+            requiredCredits: GENERATION_COST_CREDITS,
+            requestId: request.id,
+          },
+        });
+      }
+    }
+
     const job = await options.jobStore.createJob(user.id, parsed.data);
+    if (options.billingStore) {
+      await options.billingStore.holdCredits(user.id, job.id, GENERATION_COST_CREDITS);
+    }
     return reply.code(201).send({
       job: {
         id: job.id,
