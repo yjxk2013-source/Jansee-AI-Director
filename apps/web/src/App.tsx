@@ -301,10 +301,9 @@ export default function App() {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
           </button>
           <a className="brand" href="/" aria-label="JANSEE 首页">
-            <span className="brand-mark" aria-hidden="true"><span /></span>
-            <span className="brand-name">JANSEE</span>
-            <span className="brand-divider" />
-            <span className="brand-subtitle">AI DIRECTOR</span>
+            <img className="brand-mark" src="/assets/jansee-mark.svg" alt="" />
+            <span className="brand-name">简兮</span>
+            <span className="brand-subtitle">JANSEE</span>
           </a>
         </div>
         <div className="header-actions">
@@ -330,7 +329,7 @@ export default function App() {
       <section className={`chat-stage ${isEmpty ? "chat-stage-empty" : "chat-stage-active"}`} aria-label="简兮 AI 导演对话">
         {isEmpty ? (
           <div className="welcome-panel">
-            <div className="welcome-orb" aria-hidden="true"><span /><i /></div>
+            <div className="welcome-orb" aria-hidden="true"><img src="/assets/jansee-mark.svg" alt="" /></div>
             <p className="welcome-eyebrow">YOUR CREATIVE DIRECTOR</p>
             <h1>今天，想拍一支<br /><span>什么样的作品？</span></h1>
             <p className="welcome-copy">告诉我你的想法，或者把素材交给我。<br className="desktop-break" />我会理解你的目标，再决定如何导演。</p>
@@ -448,8 +447,9 @@ export default function App() {
           <aside className="navigation-drawer" aria-label="主导航">
             <div className="drawer-header">
               <a className="brand" href="/" aria-label="JANSEE 首页" onClick={() => setIsSidebarOpen(false)}>
-                <span className="brand-mark" aria-hidden="true"><span /></span>
-                <span className="brand-name">JANSEE</span>
+                <img className="brand-mark" src="/assets/jansee-mark.svg" alt="" />
+                <span className="brand-name">简兮</span>
+                <span className="brand-subtitle">JANSEE</span>
               </a>
               <button className="drawer-close" type="button" aria-label="关闭菜单" onClick={() => setIsSidebarOpen(false)}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>

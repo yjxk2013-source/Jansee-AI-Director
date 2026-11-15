@@ -404,3 +404,35 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 @media (prefers-reduced-motion: reduce) {
   .navigation-backdrop, .navigation-drawer, .header-panel { animation: none !important; }
 }
+
+/* JANSEE identity: shared desktop and mobile wordmark */
+.brand { gap: 8px; }
+.brand-mark {
+  width: 32px; height: 32px; flex: 0 0 32px;
+  display: block; object-fit: contain; border-radius: 0;
+  background: transparent; box-shadow: none;
+}
+.brand-mark span { display: none; }
+.brand-name {
+  color: #24242d; font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  font-size: 18px; font-weight: 750; letter-spacing: .08em;
+}
+.brand-subtitle {
+  margin-left: 1px; color: #85818f; font-size: 9px;
+  font-weight: 650; letter-spacing: .2em;
+}
+.welcome-orb {
+  width: 54px; height: 54px; margin-bottom: 21px;
+  border-radius: 17px; background: transparent; box-shadow: none;
+}
+.welcome-orb:before, .welcome-orb span, .welcome-orb i { display: none; }
+.welcome-orb img { width: 54px; height: 54px; display: block; object-fit: contain; }
+.navigation-drawer .brand-mark { width: 29px; height: 29px; flex-basis: 29px; }
+.navigation-drawer .brand-name { font-size: 17px; }
+.navigation-drawer .brand-subtitle { font-size: 8px; }
+@media (max-width: 760px) {
+  .brand-mark { width: 29px; height: 29px; flex-basis: 29px; }
+  .brand-name { font-size: 17px; }
+  .brand-subtitle { display: inline; font-size: 8px; letter-spacing: .13em; }
+  .welcome-orb, .welcome-orb img { width: 48px; height: 48px; }
+}
