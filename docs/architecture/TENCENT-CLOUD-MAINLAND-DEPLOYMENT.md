@@ -47,7 +47,7 @@ The deployment target is a clean V4-only server after product completion. Do not
 
 ## Current implementation status
 
-The repository contains the initial PostgreSQL schema, connection pool, readiness check and migration runner. No live TencentDB instance is connected and no migration has been applied to a real database. A local ephemeral-storage adapter now exists with a dedicated root, path validation, symlink checks, size/free-space checks, atomic writes, file verification and deletion operations; it is not yet connected to authenticated upload routes or the generation worker. The Tencent COS adapter remains available as an optional backend but has no live bucket credentials or integration test. Do not report production readiness until authenticated media ingestion, signature inspection, worker lifecycle, expiry sweeper, real database integration and restore/security checks pass.
+The repository now includes an authenticated multipart upload API, session-based owner binding, JPEG/PNG/WebP/GIF/BMP/TIFF/AVIF/HEIC and MP4/MOV/WebM signature detection, per-file limits (20 MB images / 200 MB videos), a 500 MB request cap, a nine-file cap, per-IP rate limiting, two concurrent upload slots, private local storage writes and transactional asset metadata insertion. The browser uploads through this API and stores returned asset IDs in the local conversation record. Uploads still require a configured absolute MEDIA_STORAGE_ROOT and a real PostgreSQL database. No live TencentDB instance is connected and no migration has been applied to a real database. Expiry cleanup, asset retrieval/deletion, worker consumption, real-media inspection and end-to-end production verification remain outstanding. The COS adapter remains optional and has no live bucket integration. Do not report production readiness until these remaining gates and restore/security checks pass.
 
 ## Clean V4 cutover checklist
 
@@ -65,3 +65,12 @@ The repository contains the initial PostgreSQL schema, connection pool, readines
 - TencentDB PostgreSQL regions and availability zones: https://cloud.tencent.com/document/product/409/113656
 - COS Node.js signed URL guidance: https://cloud.tencent.com/document/product/436/36121
 - COS private pre-signed upload: https://cloud.tencent.com/document/product/436/14114
+
+
+## Current upload API configuration
+
+- Set MEDIA_STORAGE_ROOT to an absolute, dedicated V4-only path (for example /srv/jansee-v4/media). Production startup rejects a missing or relative path when PostgreSQL is configured.
+- Optional MEDIA_MIN_FREE_BYTES defaults to 1 GiB; new uploads are rejected when the local storage volume cannot preserve that reserve.
+- Uploads require the jansee_session HttpOnly cookie and an allowed Origin. The API never accepts a client-supplied owner ID or storage path.
+- The API accepts up to 9 same-kind files per request, 20 MB per image, 200 MB per video and 500 MB total. It limits uploads to 5 requests per IP per minute and 2 concurrent uploads per process.
+- Source uploads are not yet automatically expired. Do not enable public production uploads until the expiry sweeper and job lifecycle are deployed.

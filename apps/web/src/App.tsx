@@ -5,6 +5,7 @@ type Attachment = {
   name: string;
   kind: "image" | "video";
   size: number;
+  assetId?: string;
 };
 
 type ChatMessage = {
@@ -140,6 +141,12 @@ export default function App() {
       merged.map((file) => [`${file.name}:${file.size}:${file.lastModified}`, file]),
     ).values());
 
+    const totalBytes = unique.reduce((total, file) => total + file.size, 0);
+    if (totalBytes > 500 * 1024 * 1024) {
+      setFileError("\u5355\u8f6e\u7d20\u6750\u603b\u91cf\u4e0d\u80fd\u8d85\u8fc7 500 MB\uff0c\u8bf7\u79fb\u9664\u90e8\u5206\u6587\u4ef6\u3002");
+      return;
+    }
+
     if (unique.length > 9) {
       setFileError("一轮创作最多添加 9 个素材，超出的文件未添加。");
     }
@@ -178,10 +185,31 @@ export default function App() {
     const kind = mediaKind(firstFile); if (!kind) return;
     const mode: CreationMode = kind === "image" ? "image-film" : files.length === 1 ? "video-dub" : "storyboard";
     if (mode === "storyboard" && files.length < 2) { setFileError("分镜成片至少需要两个视频素材。"); return; }
+    if (!authUser) {
+      setFileError("\u8bf7\u5148\u767b\u5f55\u6216\u6ce8\u518c\uff0c\u518d\u4e0a\u4f20\u7d20\u6750\u5e76\u5f00\u59cb\u521b\u4f5c\u3002");
+      setActiveHeaderPanel("login");
+      return;
+    }
     setIsDirectorThinking(true); setFileError("");
-    const attachments = files.map((file) => ({ name: file.name, kind: mediaKind(file) ?? "image", size: file.size }));
     try {
-      const response = await fetch("/api/v1/director/plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode, prompt: trimmed, aspectRatio: "9:16", assets: attachments }) });
+      const formData = new FormData();
+      files.forEach((file) => formData.append("files", file));
+      const uploadResponse = await fetch("/api/v1/assets", { method: "POST", credentials: "include", body: formData });
+      const uploadPayload = await uploadResponse.json() as { assets?: Array<{ assetId: string; mediaType: "image" | "video"; mimeType: string; sizeBytes: number; status: string }>; error?: { message?: string } };
+      if (!uploadResponse.ok || !uploadPayload.assets || uploadPayload.assets.length !== files.length) {
+        throw new Error(uploadPayload.error?.message || "\u7d20\u6750\u4e0a\u4f20\u5931\u8d25\uff0c\u8bf7\u68c0\u67e5\u767b\u5f55\u72b6\u6001\u6216\u7a0d\u540e\u91cd\u8bd5\u3002");
+      }
+      const attachments: Attachment[] = uploadPayload.assets.map((asset, index) => ({
+        name: files[index]?.name ?? "\u7d20\u6750",
+        kind: asset.mediaType,
+        size: asset.sizeBytes,
+        assetId: asset.assetId,
+      }));
+      const response = await fetch("/api/v1/director/plan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mode, prompt: trimmed, aspectRatio: "9:16", assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })) }),
+      });
       const payload = await response.json() as { plan?: { title: string; concept: string; durationSeconds: number; scenes: Array<{ order: number; description: string; durationSeconds: number }>; style: string; soundtrack: string }; error?: { message?: string } };
       if (!response.ok || !payload.plan) throw new Error(payload.error?.message || "导演服务暂时不可用，请稍后重试。");
       const userMessage: ChatMessage = { id: makeId(), role: "user", text: trimmed, attachments };
