@@ -49,11 +49,11 @@ test("job creation rejects requests when available credits are insufficient", as
   const authStore: AuthStore = {
     async createUser() { throw new Error("not implemented"); },
     async findUserByEmail() { return null; },
-    async createSession() {},
+    async createSession() { },
     async findSession() {
       return { user: testUser, expiresAt: new Date(Date.now() + 60_000) };
     },
-    async revokeSession() {},
+    async revokeSession() { },
   };
   const assetRecord: AssetRecord = {
     id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -203,4 +203,72 @@ test("worker pipeline settles credits on completion and refunds on failure", asy
   const w2 = await billingStore.getWallet(testUser.id);
   assert.equal(w2.frozenCredits, 0); // 失败已解冻返还
   assert.equal(w2.availableCredits, 800); // 1000 - 200(实扣) + (200冻结返还) = 800
+});
+
+test("billing endpoints support packages listing, checkout, simulate-pay and voucher redemption", async () => {
+  const billingStore = new InMemoryBillingStore({ initialGrant: 1000 });
+  const validToken = "c".repeat(43);
+  const authStore: AuthStore = {
+    async createUser() { throw new Error("not implemented"); },
+    async findUserByEmail() { return null; },
+    async createSession() { },
+    async findSession() {
+      return { user: testUser, expiresAt: new Date(Date.now() + 60_000) };
+    },
+    async revokeSession() { },
+  };
+
+  const app = buildApp({
+    allowedOrigins: ["http://localhost:5173"],
+    logLevel: "silent",
+    production: false,
+    authStore,
+    billingStore,
+  });
+
+  // 1. 获取套餐列表
+  const pkgRes = await app.inject({ method: "GET", url: "/api/v1/billing/packages" });
+  assert.equal(pkgRes.statusCode, 200);
+  const pkgs = pkgRes.json().packages;
+  assert.equal(pkgs.length, 3);
+
+  // 2. 下单购买 2000 积分加油包
+  const orderRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/billing/orders",
+    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
+    payload: { packageId: "pkg_2000" },
+  });
+  assert.equal(orderRes.statusCode, 201);
+  const orderId = orderRes.json().order.id;
+  assert.ok(orderId);
+
+  // 3. 模拟支付完成
+  const payRes = await app.inject({
+    method: "POST",
+    url: `/api/v1/billing/orders/${orderId}/simulate`,
+    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
+  });
+  assert.equal(payRes.statusCode, 200);
+  assert.equal(payRes.json().wallet.availableCredits, 3000); // 1000 + 2000 = 3000
+
+  // 4. 卡密兑换
+  const redeemRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/billing/redeem",
+    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
+    payload: { code: "JANSEE-VIP-2026" },
+  });
+  assert.equal(redeemRes.statusCode, 200);
+  assert.equal(redeemRes.json().credits, 1000);
+  assert.equal(redeemRes.json().wallet.availableCredits, 4000); // 3000 + 1000 = 4000
+
+  // 5. 重复兑换拦截
+  const dupRes = await app.inject({
+    method: "POST",
+    url: "/api/v1/billing/redeem",
+    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
+    payload: { code: "JANSEE-VIP-2026" },
+  });
+  assert.equal(dupRes.statusCode, 400);
 });

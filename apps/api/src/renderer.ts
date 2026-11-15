@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import { BGM, XFADE } from "@jansee/domain";
 // @ts-expect-error audio-kit has no bundled type declarations
 import { selectBgmByEmotion, buildDuckFilter } from "@jansee/audio-kit";
+// @ts-expect-error subtitle-kit has no bundled type declarations
+import { buildDrawtextFilters, resolveObsidianFont } from "@jansee/subtitle-kit";
 import type { LocalObjectStorage } from "./storage-local.js";
 import type { GenerationJobRecord } from "./jobs.js";
 import type { AssetRecord } from "./assets.js";
@@ -65,16 +67,53 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         hasFfmpeg = false;
       }
 
-      // 根据导演方案中指定的情绪或兜底选取成熟背景音乐
+      // 提取导演方案中的分镜台词与配音设定
       const planObj = (job.directorPlan || job.requestPayload?.directorPlan) as Record<string, unknown> | undefined;
+      const scenes = Array.isArray(planObj?.scenes) ? planObj.scenes : [];
       const bgmEmotion = typeof planObj?.bgm_emotion === "string" ? planObj.bgm_emotion : "warm";
-      // 人声区间（默认模拟 0.5s - 8.5s 为口播区间，BGM 将在该区间压低避让）
-      const voiceIntervals = [{ start: 0.5, end: 8.5 }];
+
+      // 提取分镜文本并计算精准人声起止时间戳（Cues）
+      const cues: Array<{ content: string; audioStart: number; audioEnd: number }> = [];
+      let cursor = 0.5;
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i] as { description?: string; durationSeconds?: number };
+        const text = String(sc.description || "").trim() || `镜头 ${i + 1}`;
+        const dur = Math.max(1.5, Number(sc.durationSeconds) || 3.0);
+        cues.push({
+          content: text.slice(0, 30),
+          audioStart: Number(cursor.toFixed(2)),
+          audioEnd: Number((cursor + dur - 0.3).toFixed(2)),
+        });
+        cursor += dur;
+      }
+      if (cues.length === 0) {
+        cues.push({ content: job.prompt.slice(0, 30), audioStart: 0.5, audioEnd: 8.5 });
+      }
+
+      // 将人声区间转换为避让窗口
+      const voiceIntervals = cues.map((c) => ({ start: c.audioStart, end: c.audioEnd }));
+
+      // 选配 BGM 情绪曲目并生成两段式压低避让滤镜
       let selectedBgm: { bgmPath: string; filterChain: string; folder: string; track: string } | null = null;
       try {
         selectedBgm = await selectBgmByEmotion(bgmEmotion, voiceIntervals);
       } catch {
         selectedBgm = null;
+      }
+
+      // 生成黑曜石发丝字幕滤镜（70mm 电影工业美学，冷高光钛白字，发丝微光边缘）
+      let subtitleFilterText = "";
+      try {
+        const subFilters = buildDrawtextFilters(cues, undefined, {
+          theme: "obsidian_capsule",
+          style: "obsidian_hairline",
+          shortEdge: Math.min(width, height),
+        });
+        if (Array.isArray(subFilters) && subFilters.length > 0) {
+          subtitleFilterText = subFilters.join(",");
+        }
+      } catch {
+        subtitleFilterText = "";
       }
 
       if (hasFfmpeg) {
@@ -85,7 +124,7 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             assetPaths.push(await options.storage.getFilePath(asset.storageKey));
           }
 
-          // 构造 FFmpeg 参数，生成安全标准 H.264/AAC MP4 视频，并混合避让 BGM
+          // 构造 FFmpeg 参数，生成安全标准 H.264/AAC MP4 视频，并混合避让 BGM 与发丝字幕
           const args = [
             "-y",
             "-loop", "1",
@@ -93,22 +132,22 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             "-i", assetPaths[0]!,
           ];
 
+          const baseVideoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
+          const videoFilter = subtitleFilterText ? `${baseVideoFilter},${subtitleFilterText}` : baseVideoFilter;
+
           if (selectedBgm?.bgmPath) {
             args.push("-i", selectedBgm.bgmPath);
             // 音频避让滤镜（人声区间 duckVol 0.10，其余 baseVol 0.22）
             const duckFilter = buildDuckFilter(voiceIntervals, BGM.baseVol, BGM.duckVol);
             args.push(
               "-filter_complex",
-              `[0:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p[v];[1:a]${duckFilter.replace(/^\[bgm\]/, "").replace(/\[bgmout\]$/, "")}[a]`,
+              `[0:v]${videoFilter}[v];[1:a]${duckFilter.replace(/^\[bgm\]/, "").replace(/\[bgmout\]$/, "")}[a]`,
               "-map", "[v]",
               "-map", "[a]",
               "-shortest"
             );
           } else {
-            args.push(
-              "-vf",
-              `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`
-            );
+            args.push("-vf", videoFilter);
           }
 
           args.push(

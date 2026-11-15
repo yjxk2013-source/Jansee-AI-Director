@@ -10,16 +10,74 @@ export interface WalletRecord {
   updatedAt: string;
 }
 
-export type LedgerType = "grant" | "hold" | "settle" | "refund";
+export type LedgerType = "grant" | "hold" | "settle" | "refund" | "recharge";
 
 export interface BillingLedgerRecord {
   id: string;
   userId: string;
   jobId?: string;
+  orderId?: string;
   type: LedgerType;
   amount: number;
   description: string;
   createdAt: string;
+}
+
+export interface RechargePackage {
+  id: string;
+  name: string;
+  credits: number;
+  priceYuan: number;
+  description: string;
+  badge?: string;
+}
+
+export const RECHARGE_PACKAGES: RechargePackage[] = [
+  {
+    id: "pkg_2000",
+    name: "体验加油包",
+    credits: 2000,
+    priceYuan: 19.9,
+    description: "约可制作 10 条 4K 超清商业成片",
+    badge: "新手特惠",
+  },
+  {
+    id: "pkg_5000",
+    name: "进阶加油包",
+    credits: 5000,
+    priceYuan: 39.9,
+    description: "约可制作 25 条 4K 超清商业成片",
+    badge: "最多人选",
+  },
+  {
+    id: "pkg_10000",
+    name: "尊享加油包",
+    credits: 10000,
+    priceYuan: 69.9,
+    description: "约可制作 50 条 4K 超清商业成片",
+    badge: "超值大包",
+  },
+];
+
+export interface PayOrderRecord {
+  id: string;
+  userId: string;
+  packageId: string;
+  packageName: string;
+  amountYuan: number;
+  credits: number;
+  status: "pending" | "paid" | "closed";
+  payUrl?: string;
+  createdAt: string;
+  paidAt?: string;
+}
+
+export interface VoucherCard {
+  code: string;
+  credits: number;
+  redeemedBy?: string;
+  redeemedAt?: string;
+  description: string;
 }
 
 export interface BillingStore {
@@ -29,16 +87,31 @@ export interface BillingStore {
   refundCredits(userId: string, jobId: string): Promise<WalletRecord>;
   grantCredits(userId: string, amount: number, description?: string): Promise<WalletRecord>;
   getLedger(userId: string): Promise<BillingLedgerRecord[]>;
+
+  // 充值与订单
+  createOrder(userId: string, packageId: string): Promise<PayOrderRecord>;
+  findOrderById(orderId: string): Promise<PayOrderRecord | null>;
+  fulfillOrder(orderId: string): Promise<PayOrderRecord>;
+  listUserOrders(userId: string): Promise<PayOrderRecord[]>;
+
+  // 卡密兑换
+  redeemVoucher(userId: string, code: string): Promise<{ credits: number; wallet: WalletRecord }>;
 }
 
 export class InMemoryBillingStore implements BillingStore {
   private wallets = new Map<string, WalletRecord>();
   private holds = new Map<string, { userId: string; jobId: string; amount: number }>();
   private ledgers: BillingLedgerRecord[] = [];
+  private orders = new Map<string, PayOrderRecord>();
+  private vouchers = new Map<string, VoucherCard>();
   private initialGrant: number;
 
   constructor(options?: { initialGrant?: number }) {
     this.initialGrant = options?.initialGrant ?? 1000;
+    // 预置常用测试卡密
+    this.vouchers.set("JANSEE-VIP-2026", { code: "JANSEE-VIP-2026", credits: 1000, description: "VIP 体验礼包" });
+    this.vouchers.set("JANSEE-PRO-5000", { code: "JANSEE-PRO-5000", credits: 5000, description: "专业创作者充值卡" });
+    this.vouchers.set("JANSEE-WELCOME", { code: "JANSEE-WELCOME", credits: 600, description: "新用户见面礼" });
   }
 
   async getWallet(userId: string): Promise<WalletRecord> {
@@ -72,7 +145,6 @@ export class InMemoryBillingStore implements BillingStore {
       throw new Error(`积分不足：当前可用 ${wallet.availableCredits} 积分，本次制作需要 ${amount} 积分`);
     }
 
-    // 检查是否已为该 jobId 冻结
     const existingHold = this.holds.get(jobId);
     if (existingHold) return wallet;
 
@@ -167,5 +239,90 @@ export class InMemoryBillingStore implements BillingStore {
     return this.ledgers
       .filter((item) => item.userId === userId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async createOrder(userId: string, packageId: string): Promise<PayOrderRecord> {
+    const pkg = RECHARGE_PACKAGES.find((p) => p.id === packageId);
+    if (!pkg) throw new Error("指定的充值加油包套餐不存在");
+
+    const orderId = `PAY-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const order: PayOrderRecord = {
+      id: orderId,
+      userId,
+      packageId: pkg.id,
+      packageName: pkg.name,
+      amountYuan: pkg.priceYuan,
+      credits: pkg.credits,
+      status: "pending",
+      payUrl: `https://pay.jansee.ai/checkout?orderId=${orderId}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.orders.set(orderId, order);
+    return { ...order };
+  }
+
+  async findOrderById(orderId: string): Promise<PayOrderRecord | null> {
+    const o = this.orders.get(orderId);
+    return o ? { ...o } : null;
+  }
+
+  async fulfillOrder(orderId: string): Promise<PayOrderRecord> {
+    const order = this.orders.get(orderId);
+    if (!order) throw new Error("充值订单不存在");
+    if (order.status === "paid") return { ...order };
+
+    order.status = "paid";
+    order.paidAt = new Date().toISOString();
+    this.orders.set(orderId, order);
+
+    const wallet = await this.getWallet(order.userId);
+    wallet.availableCredits += order.credits;
+    wallet.updatedAt = new Date().toISOString();
+    this.wallets.set(order.userId, wallet);
+
+    this.ledgers.push({
+      id: randomUUID(),
+      userId: order.userId,
+      orderId: order.id,
+      type: "recharge",
+      amount: order.credits,
+      description: `购买【${order.packageName}】充值到账 +${order.credits} 积分`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return { ...order };
+  }
+
+  async listUserOrders(userId: string): Promise<PayOrderRecord[]> {
+    return [...this.orders.values()]
+      .filter((o) => o.userId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async redeemVoucher(userId: string, code: string): Promise<{ credits: number; wallet: WalletRecord }> {
+    const cleanCode = String(code || "").trim().toUpperCase();
+    const card = this.vouchers.get(cleanCode);
+    if (!card) throw new Error("兑换码无效或不存在");
+    if (card.redeemedBy) throw new Error("该兑换码已被使用，无法重复兑换");
+
+    card.redeemedBy = userId;
+    card.redeemedAt = new Date().toISOString();
+    this.vouchers.set(cleanCode, card);
+
+    const wallet = await this.getWallet(userId);
+    wallet.availableCredits += card.credits;
+    wallet.updatedAt = new Date().toISOString();
+    this.wallets.set(userId, wallet);
+
+    this.ledgers.push({
+      id: randomUUID(),
+      userId,
+      type: "recharge",
+      amount: card.credits,
+      description: `兑换码【${cleanCode}】充值到账 +${card.credits} 积分`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return { credits: card.credits, wallet: { ...wallet } };
   }
 }

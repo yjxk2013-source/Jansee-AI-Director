@@ -65,7 +65,7 @@ export default function App() {
   const [isListening, setIsListening] = useState(false);
   const [isUploadMenuOpen, setIsUploadMenuOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [activeHeaderPanel, setActiveHeaderPanel] = useState<"works" | "login" | null>(null);
+  const [activeHeaderPanel, setActiveHeaderPanel] = useState<"works" | "login" | "recharge" | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [walletCredits, setWalletCredits] = useState<number | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -437,6 +437,8 @@ export default function App() {
         <div className="header-actions">
           <div
             className="credits-badge"
+            role="button"
+            tabIndex={0}
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -448,8 +450,11 @@ export default function App() {
               background: "rgba(255, 255, 255, 0.08)",
               border: "1px solid rgba(255, 255, 255, 0.12)",
               color: "#e2e8f0",
+              cursor: "pointer",
             }}
-            title="当前可用积分（制作成片扣除 200 积分）"
+            title="点击打开积分中心与充值（制作成片扣除 200 积分）"
+            onClick={() => setActiveHeaderPanel("recharge")}
+            onKeyDown={(e) => { if (e.key === "Enter") setActiveHeaderPanel("recharge"); }}
           >
             <span role="img" aria-label="积分">🪙</span>
             <span>{walletCredits !== null ? `${walletCredits} 分` : "1,000 分"}</span>
@@ -715,6 +720,12 @@ export default function App() {
                 user={authUser}
                 onNew={() => { setActiveHeaderPanel(null); startNewConversation(); }}
               />
+            ) : activeHeaderPanel === "recharge" ? (
+              <RechargePanel
+                user={authUser}
+                credits={walletCredits}
+                onSuccess={() => { refreshWallet(); }}
+              />
             ) : (
               <AuthPanel
                 user={authUser}
@@ -907,6 +918,154 @@ function WorksPanel({ user, onNew }: { user: AuthUser | null; onNew: () => void 
         </div>
       )}
       <button className="panel-primary-action" type="button" onClick={onNew}>开始新创作</button>
+    </>
+  );
+}
+
+function RechargePanel({
+  user,
+  credits,
+  onSuccess,
+}: {
+  user: AuthUser | null;
+  credits: number | null;
+  onSuccess: () => void;
+}) {
+  const [voucherCode, setVoucherCode] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  const packages = [
+    { id: "pkg_2000", name: "体验加油包", credits: 2000, price: 19.9, desc: "约可制作 10 条 4K 超清成片", tag: "新手特惠" },
+    { id: "pkg_5000", name: "进阶加油包", credits: 5000, price: 39.9, desc: "约可制作 25 条 4K 超清成片", tag: "最多人选" },
+    { id: "pkg_10000", name: "尊享加油包", credits: 10000, price: 69.9, desc: "约可制作 50 条 4K 超清成片", tag: "企业首选" },
+  ];
+
+  async function handleBuy(packageId: string) {
+    if (!user) { setError("请先登录账户后再进行充值"); return; }
+    setLoading(true); setError(""); setNotice("");
+    try {
+      const res = await fetch("/api/v1/billing/orders", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ packageId }),
+      });
+      const data = await res.json() as { order?: { id: string } };
+      if (!res.ok || !data.order) throw new Error("创建订单失败");
+      // 模拟调起支付完成入账
+      const simRes = await fetch(`/api/v1/billing/orders/${data.order.id}/simulate`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!simRes.ok) throw new Error("支付入账失败");
+      setNotice("充值成功！积分已即时注入账户。");
+      onSuccess();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "充值异常，请稍后重试";
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRedeem(e: FormEvent) {
+    e.preventDefault();
+    if (!user) { setError("请先登录账户后再兑换卡密"); return; }
+    if (!voucherCode.trim()) return;
+    setLoading(true); setError(""); setNotice("");
+    try {
+      const res = await fetch("/api/v1/billing/redeem", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: voucherCode.trim() }),
+      });
+      const data = await res.json() as { credits?: number; error?: { message?: string } };
+      if (!res.ok || !data.credits) throw new Error(data.error?.message || "兑换码无效");
+      setNotice(`兑换成功！成功领取 +${data.credits} 积分。`);
+      setVoucherCode("");
+      onSuccess();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "兑换失败，请检查卡密输入是否正确";
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="panel-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v10M9 10h6" />
+        </svg>
+      </div>
+      <h2 id="header-panel-title">算力积分中心</h2>
+      <p className="header-panel-copy">
+        当前可用余额：<strong>{credits !== null ? credits : 1000}</strong> 积分（每生成 1 条成片扣 200 积分）
+      </p>
+
+      {notice && <p style={{ color: "#4ade80", fontSize: "14px", margin: "8px 0" }}>{notice}</p>}
+      {error && <p className="auth-error" role="alert">{error}</p>}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: "10px", margin: "16px 0" }}>
+        {packages.map((pkg) => (
+          <div
+            key={pkg.id}
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: "12px 14px",
+              background: "rgba(255, 255, 255, 0.04)",
+              border: "1px solid rgba(255, 255, 255, 0.1)",
+              borderRadius: "8px",
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 600, color: "#f8fafc", display: "flex", alignItems: "center", gap: "6px" }}>
+                <span>{pkg.name}</span>
+                <span style={{ fontSize: "11px", background: "rgba(59, 130, 246, 0.2)", color: "#60a5fa", padding: "1px 6px", borderRadius: "10px" }}>{pkg.tag}</span>
+              </div>
+              <div style={{ fontSize: "12px", color: "#94a3b8", marginTop: "2px" }}>
+                +{pkg.credits} 积分 · {pkg.desc}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="panel-primary-action"
+              style={{ width: "auto", padding: "6px 14px", fontSize: "13px", margin: 0 }}
+              disabled={loading}
+              onClick={() => handleBuy(pkg.id)}
+            >
+              ¥{pkg.price} 充值
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "14px", marginTop: "14px" }}>
+        <p style={{ fontSize: "13px", color: "#94a3b8", marginBottom: "8px" }}>拥有卡密或兑换码？</p>
+        <form onSubmit={handleRedeem} style={{ display: "flex", gap: "8px" }}>
+          <input
+            style={{ flex: 1, padding: "8px 12px", borderRadius: "6px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.15)", color: "#fff" }}
+            placeholder="输入卡密（如 JANSEE-VIP-2026）"
+            value={voucherCode}
+            onChange={(e) => setVoucherCode(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="panel-primary-action"
+            style={{ width: "auto", padding: "8px 16px", margin: 0, fontSize: "13px" }}
+            disabled={loading || !voucherCode.trim()}
+          >
+            兑换
+          </button>
+        </form>
+      </div>
     </>
   );
 }

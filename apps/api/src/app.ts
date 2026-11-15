@@ -11,7 +11,7 @@ import { registerJobRoutes, type JobStore } from "./jobs.js";
 import { registerOutputRoutes, type OutputStore } from "./outputs.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 import type { BillingStore } from "./billing.js";
-import { GENERATION_COST_CREDITS } from "./billing.js";
+import { GENERATION_COST_CREDITS, RECHARGE_PACKAGES } from "./billing.js";
 
 export interface AppConfig {
   allowedOrigins: string[];
@@ -68,6 +68,50 @@ export function buildApp(config: AppConfig): FastifyInstance {
         wallet,
         costPerGeneration: GENERATION_COST_CREDITS,
       });
+    });
+
+    app.get("/api/v1/billing/packages", async () => ({ packages: RECHARGE_PACKAGES }));
+
+    app.post("/api/v1/billing/orders", async (request, reply) => {
+      const user = await authenticatedUser(request, config.authStore!);
+      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录" } });
+      const { packageId } = (request.body as { packageId?: string }) || {};
+      if (!packageId) return reply.code(400).send({ error: { code: "INVALID_PARAM", message: "缺少 packageId" } });
+      try {
+        const order = await config.billingStore!.createOrder(user.id, packageId);
+        return reply.code(201).send({ order });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return reply.code(400).send({ error: { code: "ORDER_FAILED", message } });
+      }
+    });
+
+    app.post("/api/v1/billing/orders/:id/simulate", async (request, reply) => {
+      const user = await authenticatedUser(request, config.authStore!);
+      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录" } });
+      const { id } = request.params as { id: string };
+      try {
+        const order = await config.billingStore!.fulfillOrder(id);
+        const wallet = await config.billingStore!.getWallet(user.id);
+        return reply.send({ ok: true, order, wallet });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return reply.code(400).send({ error: { code: "FULFILL_FAILED", message } });
+      }
+    });
+
+    app.post("/api/v1/billing/redeem", async (request, reply) => {
+      const user = await authenticatedUser(request, config.authStore!);
+      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录" } });
+      const { code } = (request.body as { code?: string }) || {};
+      if (!code) return reply.code(400).send({ error: { code: "INVALID_PARAM", message: "请输入兑换码" } });
+      try {
+        const result = await config.billingStore!.redeemVoucher(user.id, code);
+        return reply.send({ ok: true, credits: result.credits, wallet: result.wallet });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return reply.code(400).send({ error: { code: "REDEEM_FAILED", message } });
+      }
     });
   }
   if (config.authStore && config.outputStore && config.mediaStorage) {
