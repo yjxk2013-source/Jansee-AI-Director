@@ -9,6 +9,7 @@ import { registerAuthRoutes, type AuthStore } from "./auth.js";
 import { registerAssetRoutes, authenticatedUser, type AssetStore } from "./assets.js";
 import { registerJobRoutes, type JobStore } from "./jobs.js";
 import { registerOutputRoutes, type OutputStore } from "./outputs.js";
+import { registerAdminRoutes } from "./admin.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 import type { BillingStore } from "./billing.js";
 import { GENERATION_COST_CREDITS, MEMBER_PLANS, BOOST_PACKS, ALL_PRICING_PLANS } from "./billing.js";
@@ -54,6 +55,14 @@ export function buildApp(config: AppConfig): FastifyInstance {
     registerJobRoutes(app, {
       authStore: config.authStore,
       assetStore: config.assetStore,
+      jobStore: config.jobStore,
+      billingStore: config.billingStore,
+      allowedOrigins: config.allowedOrigins,
+    });
+  }
+  if (config.authStore) {
+    registerAdminRoutes(app, {
+      authStore: config.authStore,
       jobStore: config.jobStore,
       billingStore: config.billingStore,
       allowedOrigins: config.allowedOrigins,

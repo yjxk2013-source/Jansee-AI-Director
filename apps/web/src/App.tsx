@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import type { CreationMode } from "@jansee/contracts";
+import { AdminConsole } from "./AdminConsole";
 
 type Attachment = {
   name: string;
@@ -65,7 +66,15 @@ export default function App() {
   const [isListening, setIsListening] = useState(false);
   const [isUploadMenuOpen, setIsUploadMenuOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [activeHeaderPanel, setActiveHeaderPanel] = useState<"works" | "login" | "recharge" | null>(null);
+  const [activeHeaderPanel, setActiveHeaderPanel] = useState<"works" | "login" | "recharge" | "admin" | null>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("admin") === "1" || window.location.hash === "#admin") {
+        return "admin";
+      }
+    }
+    return null;
+  });
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [walletCredits, setWalletCredits] = useState<number | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -456,7 +465,10 @@ export default function App() {
             onClick={() => setActiveHeaderPanel("recharge")}
             onKeyDown={(e) => { if (e.key === "Enter") setActiveHeaderPanel("recharge"); }}
           >
-            <span role="img" aria-label="积分">🪙</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: "#38bdf8" }}>
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 6v12M15 9.5a3 3 0 0 0-6 0c0 3 6 2 6 5a3 3 0 0 1-6 0" />
+            </svg>
             <span>{walletCredits !== null ? `${walletCredits} 分` : "1,000 分"}</span>
           </div>
           <button
@@ -468,7 +480,17 @@ export default function App() {
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg>
             <span>我的成片</span>
           </button>
-          <button className="login-button" type="button" onClick={() => setActiveHeaderPanel("login")}>{authUser ? (authUser.displayName || authUser.email) : "登录"}</button>
+          <button
+            className="admin-badge-button"
+            type="button"
+            onClick={() => setActiveHeaderPanel("admin")}
+            aria-label="OPC 指挥中心"
+            title="OPC 一人公司运营与 AI 导演履约追踪中心"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="7" height="9" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="16" width="7" height="5" rx="1.5" /></svg>
+            <span>指挥台</span>
+          </button>
+          <button className="login-button" type="button" onClick={() => setActiveHeaderPanel("login")}>{authUser ? (authUser.displayName || authUser.phone || "已登录用户") : "手机登录"}</button>
         </div>
       </header>
 
@@ -518,7 +540,12 @@ export default function App() {
                             style={{ marginTop: "12px", width: "auto", padding: "8px 16px", fontSize: "14px" }}
                             onClick={() => confirmJob(message.id, message.jobPayload!)}
                           >
-                            🎬 确认方案并开始制作（消耗 200 积分）
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <polygon points="5 3 19 12 5 21 5 3" />
+                              </svg>
+                              确认方案并开始制作（消耗 200 积分）
+                            </span>
                           </button>
                         ) : null}
                       </div>
@@ -695,6 +722,30 @@ export default function App() {
               )}
               <p className="drawer-note">访客记录仅保存在当前设备，登录后的云端同步将在账号服务接入后开放。</p>
             </div>
+            <button
+              className="drawer-nav-item"
+              type="button"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                width: "100%",
+                padding: "9px 12px",
+                margin: "10px 0 4px",
+                borderRadius: "10px",
+                border: "1px solid rgba(109, 101, 217, 0.2)",
+                background: "rgba(109, 101, 217, 0.05)",
+                color: "#6d65d9",
+                fontSize: "12px",
+                fontWeight: 600,
+                cursor: "pointer",
+                textAlign: "left",
+              }}
+              onClick={() => { setIsSidebarOpen(false); setActiveHeaderPanel("admin"); }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" style={{ width: 15, height: 15, stroke: "currentColor", fill: "none", strokeWidth: 1.8 }}><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
+              <span>OPC 指挥中心 (后台管理)</span>
+            </button>
             <div className="drawer-footer">
               <img className="drawer-footer-mark" src="/assets/jansee-mark.svg" alt="" />
               <span>简兮 · AI 智能导演</span>
@@ -704,37 +755,41 @@ export default function App() {
       )}
 
       {activeHeaderPanel && (
-        <div className="header-panel-layer">
-          <button
-            className="header-panel-backdrop"
-            type="button"
-            aria-label="关闭窗口"
-            onClick={() => setActiveHeaderPanel(null)}
-          />
-          <section className="header-panel" role="dialog" aria-modal="true" aria-labelledby="header-panel-title">
-            <button className="header-panel-close" type="button" aria-label="关闭" onClick={() => setActiveHeaderPanel(null)}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-            </button>
-            {activeHeaderPanel === "works" ? (
-              <WorksPanel
-                user={authUser}
-                onNew={() => { setActiveHeaderPanel(null); startNewConversation(); }}
-              />
-            ) : activeHeaderPanel === "recharge" ? (
-              <RechargePanel
-                user={authUser}
-                credits={walletCredits}
-                onSuccess={() => { refreshWallet(); }}
-              />
-            ) : (
-              <AuthPanel
-                user={authUser}
-                onSuccess={(user) => { setAuthUser(user); setActiveHeaderPanel(null); }}
-                onLogout={() => { setAuthUser(null); setActiveHeaderPanel(null); }}
-              />
-            )}
-          </section>
-        </div>
+        activeHeaderPanel === "admin" ? (
+          <AdminConsole onClose={() => setActiveHeaderPanel(null)} />
+        ) : (
+          <div className="header-panel-layer">
+            <button
+              className="header-panel-backdrop"
+              type="button"
+              aria-label="关闭窗口"
+              onClick={() => setActiveHeaderPanel(null)}
+            />
+            <section className="header-panel" role="dialog" aria-modal="true" aria-labelledby="header-panel-title">
+              <button className="header-panel-close" type="button" aria-label="关闭" onClick={() => setActiveHeaderPanel(null)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+              </button>
+              {activeHeaderPanel === "works" ? (
+                <WorksPanel
+                  user={authUser}
+                  onNew={() => { setActiveHeaderPanel(null); startNewConversation(); }}
+                />
+              ) : activeHeaderPanel === "recharge" ? (
+                <RechargePanel
+                  user={authUser}
+                  credits={walletCredits}
+                  onSuccess={() => { refreshWallet(); }}
+                />
+              ) : (
+                <AuthPanel
+                  user={authUser}
+                  onSuccess={(user) => { setAuthUser(user); setActiveHeaderPanel(null); }}
+                  onLogout={() => { setAuthUser(null); setActiveHeaderPanel(null); }}
+                />
+              )}
+            </section>
+          </div>
+        )
       )}
 
       {isDragging && <div className="drop-overlay" aria-hidden="true"><div><span>＋</span><strong>把素材放在这里</strong><small>支持图片与视频文件</small></div></div>}
@@ -785,31 +840,73 @@ function makeConversationTitle(messages: ChatMessage[]) {
   return (firstUserMessage?.text || "新对话").replace(/\s+/g, " ").slice(0, 34);
 }
 
-type AuthUser = { id: string; email: string; displayName: string | null; createdAt: string };
+type AuthUser = { id: string; email?: string; phone?: string; displayName: string | null; createdAt: string };
 
 function AuthPanel({ user, onSuccess, onLogout }: { user: AuthUser | null; onSuccess: (user: AuthUser) => void; onLogout: () => void }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [countdown, setCountdown] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // 倒计时计时器
+  useEffect(() => {
+    if (countdown <= 0) return;
+    const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [countdown]);
+
+  async function handleSendSms() {
+    const cleanPhone = phone.replace(/\D/g, "");
+    if (!/^1\d{10}$/.test(cleanPhone)) {
+      setError("请输入 11 位有效的大陆手机号");
+      return;
+    }
+    setError(""); setNotice(""); setSending(true);
+    try {
+      const res = await fetch("/api/v1/auth/sms/send", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ phone: cleanPhone }),
+      });
+      const data = await res.json() as { ok?: boolean; error?: { message?: string } };
+      if (!res.ok || !data.ok) throw new Error(data.error?.message || "短信发送失败");
+      setCountdown(60);
+      setNotice("验证码已发送至您的手机，请查收");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "发送失败，请稍后重试");
+    } finally {
+      setSending(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    setBusy(true); setError("");
+    const cleanPhone = phone.replace(/\D/g, "");
+    const cleanCode = code.replace(/\D/g, "");
+    if (!/^1\d{10}$/.test(cleanPhone)) { setError("请输入 11 位有效手机号"); return; }
+    if (!/^\d{6}$/.test(cleanCode)) { setError("请输入 6 位短信验证码"); return; }
+
+    setBusy(true); setError(""); setNotice("");
     try {
-      const response = await fetch(`/api/v1/auth/${mode}`, {
-        method: "POST", credentials: "include", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, password, ...(mode === "register" && displayName.trim() ? { displayName: displayName.trim() } : {}) }),
+      const response = await fetch("/api/v1/auth/sms/login", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ phone: cleanPhone, code: cleanCode }),
       });
-      const payload = await response.json() as { user?: AuthUser; error?: { message?: string; code?: string } };
-      if (!response.ok || !payload.user) throw new Error(payload.error?.message || (payload.error?.code === "EMAIL_ALREADY_REGISTERED" ? "该邮箱已经注册，请直接登录。" : "登录失败，请检查邮箱和密码。"));
+      const payload = await response.json() as { user?: AuthUser; error?: { message?: string } };
+      if (!response.ok || !payload.user) throw new Error(payload.error?.message || "登录失败，验证码错误或已失效");
       onSuccess(payload.user);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "网络暂时不可用，请稍后重试。");
-    } finally { setBusy(false); }
+      setError(cause instanceof Error ? cause.message : "网络不可用，请稍后重试");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function logout() {
@@ -822,25 +919,67 @@ function AuthPanel({ user, onSuccess, onLogout }: { user: AuthUser | null; onSuc
 
   if (user) return <>
     <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg></div>
-    <h2 id="header-panel-title">账户</h2>
-    <p className="header-panel-copy">已登录 JANSEE 账户。</p>
-    <div className="login-notice"><strong>{user.displayName || user.email}</strong><span>{user.email}</span></div>
+    <h2 id="header-panel-title">账户中心</h2>
+    <p className="header-panel-copy">已成功登录 JANSEE 账户。</p>
+    <div className="login-notice">
+      <strong>{user.displayName || (user.phone ? `用户_${user.phone.slice(-4)}` : "创作者")}</strong>
+      <span>{user.phone ? `${user.phone.slice(0, 3)}****${user.phone.slice(-4)}` : (user.email || "")}</span>
+    </div>
     {error && <p className="auth-error" role="alert">{error}</p>}
     <button className="panel-primary-action" type="button" onClick={logout}>退出登录</button>
   </>;
 
   return <>
     <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg></div>
-    <h2 id="header-panel-title">{mode === "login" ? "登录 JANSEE" : "创建账户"}</h2>
-    <p className="header-panel-copy">登录后可使用个人账户。账户数据将由 V4 服务端保存。</p>
-    <form className="auth-form" onSubmit={submit}>
-      {mode === "register" && <label>昵称<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={80} placeholder="怎么称呼你" /></label>}
-      <label>邮箱<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} autoComplete="email" placeholder="name@example.com" /></label>
-      <label>密码<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={mode === "register" ? 12 : 1} maxLength={128} autoComplete={mode === "login" ? "current-password" : "new-password"} placeholder={mode === "register" ? "至少 12 位" : "输入密码"} /></label>
-      {error && <p className="auth-error" role="alert">{error}</p>}
-      <button className="panel-primary-action" type="submit" disabled={busy}>{busy ? "请稍候…" : mode === "login" ? "登录" : "注册并登录"}</button>
+    <h2 id="header-panel-title">手机快捷登录</h2>
+    <p className="header-panel-copy">国内用户统一采用手机短信一键验证，免去繁琐密码。未注册手机验证后将自动建号。</p>
+
+    {notice && <p style={{ color: "#4ade80", fontSize: "14px", margin: "6px 0" }}>{notice}</p>}
+    {error && <p className="auth-error" role="alert">{error}</p>}
+
+    <form className="auth-form" onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "12px", marginTop: "12px" }}>
+      <label style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <span>手机号</span>
+        <input
+          type="tel"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          required
+          maxLength={11}
+          autoComplete="tel"
+          placeholder="请输入 11 位手机号"
+          style={{ width: "100%", padding: "10px 12px", borderRadius: "6px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.15)", color: "#fff" }}
+        />
+      </label>
+
+      <label style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <span>短信验证码</span>
+        <div style={{ display: "flex", gap: "8px" }}>
+          <input
+            type="text"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            required
+            maxLength={6}
+            placeholder="6 位数字验证码"
+            style={{ flex: 1, padding: "10px 12px", borderRadius: "6px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.15)", color: "#fff" }}
+          />
+          <button
+            type="button"
+            className="panel-primary-action"
+            style={{ width: "auto", padding: "10px 16px", margin: 0, fontSize: "13px", whiteSpace: "nowrap" }}
+            disabled={sending || countdown > 0 || !phone.trim()}
+            onClick={handleSendSms}
+          >
+            {countdown > 0 ? `${countdown}s 后重发` : sending ? "发送中..." : "获取验证码"}
+          </button>
+        </div>
+      </label>
+
+      <button className="panel-primary-action" type="submit" disabled={busy} style={{ marginTop: "8px" }}>
+        {busy ? "登录中…" : "登录 / 快速进入"}
+      </button>
     </form>
-    <button className="auth-mode-switch" type="button" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>{mode === "login" ? "还没有账户？创建账户" : "已有账户？返回登录"}</button>
   </>;
 }
 
@@ -1000,8 +1139,11 @@ function RechargePanel({
       <div style={{ display: "flex", flexDirection: "column", gap: "16px", margin: "16px 0" }}>
         {/* 4 档会员套餐 */}
         <div>
-          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px" }}>
-            💎 会员订阅套餐（单月有效 · 算力充足）
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px", display: "flex", alignItems: "center", gap: "6px" }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "#38bdf8" }}>
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+            <span>会员订阅套餐（单月有效 · 算力充足）</span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {memberPlans.map((plan) => (
@@ -1051,8 +1193,11 @@ function RechargePanel({
 
         {/* 1 档小加油包 */}
         <div>
-          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px" }}>
-            ⚡ 算力加油包（免订阅 · 永久有效）
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px", display: "flex", alignItems: "center", gap: "6px" }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "#f59e0b" }}>
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+            <span>算力加油包（免订阅 · 永久有效）</span>
           </div>
           <div
             style={{
