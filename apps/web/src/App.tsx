@@ -103,6 +103,8 @@ export default function App() {
   const [fileError, setFileError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [activeHeaderPanel, setActiveHeaderPanel] = useState<"works" | "login" | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -113,6 +115,22 @@ export default function App() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
+
+  useEffect(() => {
+    if (!isSidebarOpen && !activeHeaderPanel) return;
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsSidebarOpen(false);
+        setActiveHeaderPanel(null);
+      }
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [isSidebarOpen, activeHeaderPanel]);
+
+  const conversationTitle = messages.find((message) => message.role === "user")?.text
+    .replace(/\s+/g, " ")
+    .slice(0, 34);
 
   function addFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
@@ -254,6 +272,8 @@ export default function App() {
     setDraft("");
     setFiles([]);
     setFileError("");
+    setIsSidebarOpen(false);
+    setActiveHeaderPanel(null);
   }
 
   return (
@@ -270,19 +290,40 @@ export default function App() {
       onDrop={handleDrop}
     >
       <header className="app-header">
-        <a className="brand" href="/" aria-label="JANSEE 首页">
-          <span className="brand-mark" aria-hidden="true"><span /></span>
-          <span className="brand-name">JANSEE</span>
-          <span className="brand-divider" />
-          <span className="brand-subtitle">AI DIRECTOR</span>
-        </a>
+        <div className="header-brand-group">
+          <button
+            className="menu-button"
+            type="button"
+            aria-label="打开导航菜单"
+            aria-expanded={isSidebarOpen}
+            onClick={() => setIsSidebarOpen(true)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+          </button>
+          <a className="brand" href="/" aria-label="JANSEE 首页">
+            <span className="brand-mark" aria-hidden="true"><span /></span>
+            <span className="brand-name">JANSEE</span>
+            <span className="brand-divider" />
+            <span className="brand-subtitle">AI DIRECTOR</span>
+          </a>
+        </div>
         <div className="header-actions">
-          {messages.length > 0 && (
-            <button className="new-chat-button" type="button" onClick={startNewConversation}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-              <span>新对话</span>
-            </button>
-          )}
+          <button
+            className="works-button"
+            type="button"
+            onClick={() => setActiveHeaderPanel("works")}
+            aria-label="我的成片"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg>
+            <span>我的成片</span>
+          </button>
+          <button
+            className="login-button"
+            type="button"
+            onClick={() => setActiveHeaderPanel("login")}
+          >
+            登录
+          </button>
         </div>
       </header>
 
@@ -395,6 +436,88 @@ export default function App() {
           </div>
         </form>
       </footer>
+
+      {isSidebarOpen && (
+        <div className="navigation-layer">
+          <button
+            className="navigation-backdrop"
+            type="button"
+            aria-label="关闭导航菜单"
+            onClick={() => setIsSidebarOpen(false)}
+          />
+          <aside className="navigation-drawer" aria-label="主导航">
+            <div className="drawer-header">
+              <a className="brand" href="/" aria-label="JANSEE 首页" onClick={() => setIsSidebarOpen(false)}>
+                <span className="brand-mark" aria-hidden="true"><span /></span>
+                <span className="brand-name">JANSEE</span>
+              </a>
+              <button className="drawer-close" type="button" aria-label="关闭菜单" onClick={() => setIsSidebarOpen(false)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+              </button>
+            </div>
+            <button className="drawer-new-chat" type="button" onClick={startNewConversation}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+              <span>新对话</span>
+            </button>
+            <div className="drawer-section">
+              <p className="drawer-section-label">最近对话</p>
+              {conversationTitle ? (
+                <button className="recent-conversation is-current" type="button" onClick={() => setIsSidebarOpen(false)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.8A2.5 2.5 0 0 1 4 14.5z" /></svg>
+                  <span>{conversationTitle}</span>
+                </button>
+              ) : (
+                <p className="drawer-empty">还没有最近对话</p>
+              )}
+              <p className="drawer-note">当前会话仅保留在本次页面中，历史同步功能尚未接入。</p>
+            </div>
+            <div className="drawer-footer">
+              <span className="drawer-footer-mark"><span /></span>
+              <span>简兮 · AI 智能导演</span>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {activeHeaderPanel && (
+        <div className="header-panel-layer">
+          <button
+            className="header-panel-backdrop"
+            type="button"
+            aria-label="关闭窗口"
+            onClick={() => setActiveHeaderPanel(null)}
+          />
+          <section className="header-panel" role="dialog" aria-modal="true" aria-labelledby="header-panel-title">
+            <button className="header-panel-close" type="button" aria-label="关闭" onClick={() => setActiveHeaderPanel(null)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
+            {activeHeaderPanel === "works" ? (
+              <>
+                <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg></div>
+                <h2 id="header-panel-title">我的成片</h2>
+                <p className="header-panel-copy">完成的视频会集中保存在这里，方便你随时预览和管理。</p>
+                <div className="panel-empty-state">
+                  <span className="panel-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 10 6-10 6z" /></svg></span>
+                  <strong>作品库即将开放</strong>
+                  <span>当前版本尚未接入真实视频生成和作品存储服务。</span>
+                </div>
+                <button className="panel-primary-action" type="button" onClick={() => { setActiveHeaderPanel(null); startNewConversation(); }}>开始新创作</button>
+              </>
+            ) : (
+              <>
+                <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg></div>
+                <h2 id="header-panel-title">登录简兮</h2>
+                <p className="header-panel-copy">登录后即可保存创作记录、管理成片，并在不同设备间继续创作。</p>
+                <div className="login-notice">
+                  <strong>账号登录即将开放</strong>
+                  <span>当前版本尚未接入身份认证服务。请勿在此页面输入密码或敏感信息。</span>
+                </div>
+                <button className="panel-secondary-action" type="button" onClick={() => setActiveHeaderPanel(null)}>我知道了</button>
+              </>
+            )}
+          </section>
+        </div>
+      )}
 
       {isDragging && <div className="drop-overlay" aria-hidden="true"><div><span>＋</span><strong>把素材放在这里</strong><small>支持图片与视频文件</small></div></div>}
     </main>
