@@ -103,6 +103,7 @@ export default function App() {
   const messages = conversations.find((conversation) => conversation.id === activeConversationId)?.messages ?? [];
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [fileError, setFileError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -120,6 +121,12 @@ export default function App() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
+
+  useEffect(() => {
+    const urls = files.map((file) => URL.createObjectURL(file));
+    setPreviewUrls(urls);
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+  }, [files]);
 
   useEffect(() => {
     if (!isSidebarOpen && !activeHeaderPanel && !isUploadMenuOpen) return;
@@ -157,12 +164,20 @@ export default function App() {
       return;
     }
 
-    const valid = incoming.filter((file) => mediaKind(file) !== null);
-    if (valid.length !== incoming.length) {
-      setFileError("目前只支持图片和视频文件，请移除其他类型的文件。");
-    } else {
-      setFileError("");
-    }
+    const valid = incoming.filter((file) => {
+      const kind = mediaKind(file);
+      if (!kind) {
+        setFileError("目前只支持图片和视频文件，请移除其他类型的文件。");
+        return false;
+      }
+      const limit = kind === "image" ? 20 : 200;
+      if (file.size > limit * 1024 * 1024) {
+        setFileError(`${file.name} 超过 ${limit} MB 限制，未添加该文件。`);
+        return false;
+      }
+      return true;
+    });
+    if (valid.length === incoming.length) setFileError("");
 
     const merged = [...files, ...valid];
     const unique = Array.from(new Map(
@@ -170,7 +185,7 @@ export default function App() {
     ).values());
 
     if (unique.length > 9) {
-      setFileError("一轮创作最多添加 9 个素材。");
+      setFileError("一轮创作最多添加 9 个素材，超出的文件未添加。");
     }
     setFiles(unique.slice(0, 9));
     if (imageInputRef.current) imageInputRef.current.value = "";
@@ -180,6 +195,20 @@ export default function App() {
   function removeFile(index: number) {
     setFiles((current) => current.filter((_, itemIndex) => itemIndex !== index));
     setFileError("");
+  }
+
+  function moveFile(index: number, direction: -1 | 1) {
+    setFiles((current) => {
+      const target = index + direction;
+      if (target < 0 || target >= current.length) return current;
+      const reordered = [...current];
+      const currentFile = reordered[index];
+      const targetFile = reordered[target];
+      if (!currentFile || !targetFile) return current;
+      reordered[index] = targetFile;
+      reordered[target] = currentFile;
+      return reordered;
+    });
   }
 
   function submitMessage(event?: FormEvent<HTMLFormElement>) {
@@ -430,11 +459,26 @@ export default function App() {
           {files.length > 0 && (
             <div className="pending-attachments" aria-label="待发送素材">
               {files.map((file, index) => (
-                <div className="pending-attachment" key={`${file.name}:${file.size}:${file.lastModified}`}>
-                  <span className="pending-kind">{mediaKind(file) === "image" ? "图片" : "视频"}</span>
-                  <span className="pending-name" title={file.name}>{file.name}</span>
-                  <button type="button" aria-label={`移除 ${file.name}`} onClick={() => removeFile(index)}>×</button>
-                </div>
+                <article className="pending-attachment" key={`${file.name}:${file.size}:${file.lastModified}`}>
+                  <div className="pending-preview">
+                    {mediaKind(file) === "image" ? (
+                      <img src={previewUrls[index]} alt={`素材预览：${file.name}`} />
+                    ) : (
+                      <video src={previewUrls[index]} muted playsInline preload="metadata" aria-label={`视频预览：${file.name}`} />
+                    )}
+                    <span className="pending-order">{index + 1}</span>
+                  </div>
+                  <div className="pending-meta">
+                    <span className="pending-kind">{mediaKind(file) === "image" ? "图片" : "视频"}</span>
+                    <span className="pending-name" title={file.name}>{file.name}</span>
+                    <span className="pending-size">{(file.size / 1024 / 1024).toFixed(1)} MB</span>
+                  </div>
+                  <div className="pending-controls">
+                    <button type="button" aria-label={`将 ${file.name} 上移`} disabled={index === 0} onClick={() => moveFile(index, -1)}>↑</button>
+                    <button type="button" aria-label={`将 ${file.name} 下移`} disabled={index === files.length - 1} onClick={() => moveFile(index, 1)}>↓</button>
+                    <button type="button" className="pending-remove" aria-label={`移除 ${file.name}`} onClick={() => removeFile(index)}>×</button>
+                  </div>
+                </article>
               ))}
             </div>
           )}
