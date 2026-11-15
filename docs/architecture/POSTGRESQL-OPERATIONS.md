@@ -1,32 +1,40 @@
-# V4 PostgreSQL operations
+# PostgreSQL Operations — Tencent Cloud V4
 
-## Provisioning policy
+Production target: a dedicated TencentDB for PostgreSQL instance in a mainland China region, preferably the same VPC and region as the V4 application server. Application connections must use the private endpoint. Do not enable public database access for normal application traffic.
 
-- Create a dedicated managed PostgreSQL project for JANSEE V4. Never point V4 at the V3 production database.
-- Keep the database project private. Do not expose the connection string to browser code, public build variables, logs, screenshots, or Git.
-- Use the provider's TLS connection string and set `DATABASE_SSL=true`. Production startup and migrations refuse a database connection without this flag.
-- Use a dedicated least-privilege application role for runtime access. Use a separate migration/admin role for schema changes where the provider supports it.
-- Enable managed backups / point-in-time recovery where available, define a retention window, and test restoring into a separate project before launch.
-- Restrict dashboard and database access to named operators with MFA. Rotate credentials if exposed.
+The V4 database is separate from all V3 databases. Never point DATABASE_URL at a V3 database. Use a dedicated database user with only the permissions required by the V4 API and migration process; keep migration credentials separate from the runtime role where practical.
 
-## Local configuration
+## Current implementation
 
-Copy `.env.example` to `.env` and set `DATABASE_URL` to the V4 project's direct or pooled PostgreSQL connection string. Keep `.env` untracked. Set `DATABASE_SSL=true` when the endpoint requires TLS (required in production).
+- `apps/api/migrations/0001_initial.sql` defines the initial account, session, conversation, asset, job, and output schema.
+- `apps/api/src/database.ts` creates the PostgreSQL pool and readiness check.
+- `apps/api/src/migrate.ts` runs ordered SQL migrations under a PostgreSQL advisory lock.
+- No live database is currently configured and no production migration has been applied. A successful local build does not prove a database connection or migration.
 
-## Apply migrations
+## Environment
 
-From the repository root:
-
-```powershell
-npm run migrate --workspace @jansee/api
+```env
+DATABASE_URL=postgresql://<v4-user>:<password>@<private-host>:5432/<v4-database>
+DATABASE_SSL=true
 ```
 
-The runner acquires a PostgreSQL advisory lock, applies ordered `NNNN_name.sql` files, and skips versions already recorded in `schema_migrations`. Review every migration before applying it to production and take/verify a backup first.
+Set the actual secret only in the V4 server's protected environment or secret manager. Never commit `.env`, expose credentials to the browser, or send secrets in chat. Keep the DB endpoint private and restrict the Tencent Cloud security group to the V4 server/worker.
 
-## Runtime readiness
+## First connection and migration
 
-`GET /health/ready` checks database connectivity and worker readiness separately. A reachable database alone does not make the service ready; until a real worker adapter is configured, readiness correctly remains HTTP 503.
+1. Create a dedicated TencentDB PostgreSQL instance in a mainland region and VPC selected for V4.
+2. Create a V4 database and least-privilege roles.
+3. Configure the private endpoint and security group.
+4. Set DATABASE_URL and DATABASE_SSL=true on the V4 environment.
+5. Run `npm run migrate --workspace @jansee/api` from the release artifact or controlled migration runner.
+6. Verify `schema_migrations`, then run integration tests and `/health/ready`.
+7. Confirm automated backups and perform a restore rehearsal before production traffic.
 
-## Current implementation boundary
+## Operational safeguards
 
-The `pg` driver, connection pool, SSL enforcement, readiness check, and migration runner are implemented. No V4 database has been provisioned or connected yet, and no migration has been applied to a live database. The current SQL migration is a schema artifact only. Account, conversation, asset, and job repositories plus authentication and private object-storage adapters are still required before user data is durably stored in the cloud.
+- Do not use public database endpoints for application traffic.
+- Do not share V3 credentials, schemas, backups, or databases.
+- Keep connection pool size bounded and account for API plus worker replicas.
+- Monitor connection saturation, slow queries, storage, backup age, replication/availability, and migration outcomes.
+- Test backup restoration into an isolated V4 environment.
+- Rotate secrets and redact them from logs.
