@@ -10,7 +10,7 @@ import type { AuthStore, AuthUser } from "./auth.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 const IMAGE_LIMIT = 20 * 1024 * 1024, VIDEO_LIMIT = 200 * 1024 * 1024, REQUEST_LIMIT = 500 * 1024 * 1024, MAX_FILES = 9;
 let activeUploads = 0;
-const MAX_CONCURRENT_UPLOADS = 2;
+const MAX_CONCURRENT_UPLOADS = Number(process.env.MAX_CONCURRENT_UPLOADS || 10);
 export interface AssetRecord {
   id: string;
   originalName: string;

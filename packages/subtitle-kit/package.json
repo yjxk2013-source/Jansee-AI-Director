@@ -6,6 +6,10 @@
   "type": "module",
   "main": "subtitle.js",
   "exports": {
-    ".": "./subtitle.js"
+    ".": "./subtitle.js",
+    "./aiBadge.js": "./aiBadge.js",
+    "./subtitle.js": "./subtitle.js",
+    "./plan.js": "./plan.js",
+    "./*": "./*"
   }
 }

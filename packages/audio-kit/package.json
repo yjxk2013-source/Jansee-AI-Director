@@ -6,7 +6,8 @@
   "type": "module",
   "main": "bgm.js",
   "exports": {
-    ".": "./bgm.js"
+    ".": "./bgm.js",
+    "./*": "./*"
   },
   "dependencies": {
     "@jansee/domain": "*"

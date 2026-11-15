@@ -6,7 +6,11 @@
   "type": "module",
   "main": "index.js",
   "exports": {
-    ".": "./index.js"
+    ".": "./index.js",
+    "./tts.js": "./tts.js",
+    "./voices.js": "./voices.js",
+    "./ttsProvider.js": "./ttsProvider.js",
+    "./*": "./*"
   },
   "dependencies": {
     "tencentcloud-sdk-nodejs": "^4.0.6"
