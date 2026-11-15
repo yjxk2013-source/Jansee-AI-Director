@@ -5,6 +5,7 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { DirectorPlanRequestSchema, type DirectorPlanner } from "./director.js";
+import { registerAuthRoutes, type AuthStore } from "./auth.js";
 
 export interface AppConfig {
   allowedOrigins: string[];
@@ -12,6 +13,7 @@ export interface AppConfig {
   production: boolean;
   directorPlanner?: DirectorPlanner;
   database?: { isHealthy(): Promise<boolean>; close(): Promise<void> };
+  authStore?: AuthStore;
   workerReady?: boolean;
 }
 
@@ -84,6 +86,10 @@ export function buildApp(config: AppConfig): FastifyInstance {
   app.addHook("onClose", async () => {
     await config.database?.close();
   });
+
+  if (config.authStore) {
+    registerAuthRoutes(app, { store: config.authStore, allowedOrigins: config.allowedOrigins, production: config.production });
+  }
 
   app.get("/api/v1/capabilities", async () => ({
     capabilities: CAPABILITIES,

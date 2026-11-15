@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { createOpenAICompatiblePlanner } from "./director.js";
 import { checkDatabase, createDatabasePool } from "./database.js";
+import { createPgAuthStore } from "./auth-store.js";
 
 const port = Number(process.env.API_PORT ?? 4100);
 const host = process.env.API_HOST ?? "127.0.0.1";
@@ -39,6 +40,7 @@ const app = buildApp({
   production,
   ...(directorPlanner ? { directorPlanner } : {}),
   ...(database ? { database } : {}),
+  ...(databasePool ? { authStore: createPgAuthStore(databasePool) } : {}),
 });
 
 try {
