@@ -56,6 +56,7 @@ export default function App() {
   const [isUploadMenuOpen, setIsUploadMenuOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [activeHeaderPanel, setActiveHeaderPanel] = useState<"works" | "login" | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -63,6 +64,15 @@ export default function App() {
   const endRef = useRef<HTMLDivElement>(null);
 
   const isEmpty = messages.length === 0;
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/v1/auth/me", { credentials: "include" })
+      .then(async (response) => response.ok ? await response.json() as { user: AuthUser } : null)
+      .then((payload) => { if (active && payload?.user) setAuthUser(payload.user); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -319,13 +329,7 @@ export default function App() {
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg>
             <span>我的成片</span>
           </button>
-          <button
-            className="login-button"
-            type="button"
-            onClick={() => setActiveHeaderPanel("login")}
-          >
-            登录
-          </button>
+          <button className="login-button" type="button" onClick={() => setActiveHeaderPanel("login")}>{authUser ? (authUser.displayName || authUser.email) : "登录"}</button>
         </div>
       </header>
 
@@ -571,16 +575,11 @@ export default function App() {
                 <button className="panel-primary-action" type="button" onClick={() => { setActiveHeaderPanel(null); startNewConversation(); }}>开始新创作</button>
               </>
             ) : (
-              <>
-                <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg></div>
-                <h2 id="header-panel-title">登录简兮</h2>
-                <p className="header-panel-copy">登录后即可保存创作记录、管理成片，并在不同设备间继续创作。</p>
-                <div className="login-notice">
-                  <strong>账号登录即将开放</strong>
-                  <span>当前版本尚未接入身份认证服务。请勿在此页面输入密码或敏感信息。</span>
-                </div>
-                <button className="panel-secondary-action" type="button" onClick={() => setActiveHeaderPanel(null)}>我知道了</button>
-              </>
+              <AuthPanel
+                user={authUser}
+                onSuccess={(user) => { setAuthUser(user); setActiveHeaderPanel(null); }}
+                onLogout={() => { setAuthUser(null); setActiveHeaderPanel(null); }}
+              />
             )}
           </section>
         </div>
@@ -632,4 +631,63 @@ function persistSavedConversations(conversations: SavedConversation[]) {
 function makeConversationTitle(messages: ChatMessage[]) {
   const firstUserMessage = messages.find((message) => message.role === "user");
   return (firstUserMessage?.text || "新对话").replace(/\s+/g, " ").slice(0, 34);
+}
+
+type AuthUser = { id: string; email: string; displayName: string | null; createdAt: string };
+
+function AuthPanel({ user, onSuccess, onLogout }: { user: AuthUser | null; onSuccess: (user: AuthUser) => void; onLogout: () => void }) {
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(`/api/v1/auth/${mode}`, {
+        method: "POST", credentials: "include", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, password, ...(mode === "register" && displayName.trim() ? { displayName: displayName.trim() } : {}) }),
+      });
+      const payload = await response.json() as { user?: AuthUser; error?: { message?: string; code?: string } };
+      if (!response.ok || !payload.user) throw new Error(payload.error?.message || (payload.error?.code === "EMAIL_ALREADY_REGISTERED" ? "该邮箱已经注册，请直接登录。" : "登录失败，请检查邮箱和密码。"));
+      onSuccess(payload.user);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "网络暂时不可用，请稍后重试。");
+    } finally { setBusy(false); }
+  }
+
+  async function logout() {
+    try {
+      const response = await fetch("/api/v1/auth/logout", { method: "POST", credentials: "include" });
+      if (!response.ok) throw new Error("logout failed");
+      onLogout();
+    } catch { setError("退出登录失败，请检查网络后重试。"); }
+  }
+
+  if (user) return <>
+    <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg></div>
+    <h2 id="header-panel-title">账户</h2>
+    <p className="header-panel-copy">已登录 JANSEE 账户。</p>
+    <div className="login-notice"><strong>{user.displayName || user.email}</strong><span>{user.email}</span></div>
+    {error && <p className="auth-error" role="alert">{error}</p>}
+    <button className="panel-primary-action" type="button" onClick={logout}>退出登录</button>
+  </>;
+
+  return <>
+    <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg></div>
+    <h2 id="header-panel-title">{mode === "login" ? "登录 JANSEE" : "创建账户"}</h2>
+    <p className="header-panel-copy">登录后可使用个人账户。账户数据将由 V4 服务端保存。</p>
+    <form className="auth-form" onSubmit={submit}>
+      {mode === "register" && <label>昵称<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={80} placeholder="怎么称呼你" /></label>}
+      <label>邮箱<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={254} autoComplete="email" placeholder="name@example.com" /></label>
+      <label>密码<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={mode === "register" ? 12 : 1} maxLength={128} autoComplete={mode === "login" ? "current-password" : "new-password"} placeholder={mode === "register" ? "至少 12 位" : "输入密码"} /></label>
+      {error && <p className="auth-error" role="alert">{error}</p>}
+      <button className="panel-primary-action" type="submit" disabled={busy}>{busy ? "请稍候…" : mode === "login" ? "登录" : "注册并登录"}</button>
+    </form>
+    <button className="auth-mode-switch" type="button" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>{mode === "login" ? "还没有账户？创建账户" : "已有账户？返回登录"}</button>
+  </>;
 }

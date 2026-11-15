@@ -525,3 +525,12 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
 @media (prefers-reduced-motion: reduce) {
   .upload-menu { animation: none; }
 }
+
+.auth-form { display: grid; gap: 13px; }
+.auth-form label { display: grid; gap: 7px; color: #5f6368; font-size: 12px; font-weight: 600; }
+.auth-form input { width: 100%; min-height: 43px; padding: 0 12px; border: 1px solid #dadce0; border-radius: 11px; outline: 0; color: #202124; background: #fff; font: inherit; font-size: 13px; }
+.auth-form input:focus { border-color: #8179e8; box-shadow: 0 0 0 3px #8179e81a; }
+.auth-form .panel-primary-action { margin-top: 3px; }
+.auth-form .panel-primary-action:disabled { opacity: .6; cursor: wait; }
+.auth-error { margin: 0; color: #b54754; font-size: 12px; line-height: 1.5; }
+.auth-mode-switch { width: 100%; margin-top: 15px; padding: 9px; border: 0; color: #625bc8; background: transparent; font-size: 12px; cursor: pointer; }
