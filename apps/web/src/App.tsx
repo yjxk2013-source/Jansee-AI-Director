@@ -16,6 +16,22 @@ type ChatMessage = {
   demo?: boolean;
 };
 
+type SpeechResult = { 0: { transcript: string }; isFinal: boolean };
+type SpeechRecognitionLike = {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: { resultIndex: number; results: ArrayLike<SpeechResult> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+type SpeechWindow = Window & {
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+};
+
 function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -86,7 +102,9 @@ export default function App() {
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState("");
   const [isDragging, setIsDragging] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -136,6 +154,11 @@ export default function App() {
     event?.preventDefault();
     const trimmed = draft.trim();
     if (!trimmed && !files.length) return;
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      recognitionRef.current = null;
+      setIsListening(false);
+    }
 
     const attachments = files.map((file) => ({
       name: file.name,
@@ -166,6 +189,57 @@ export default function App() {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       submitMessage();
+    }
+  }
+
+  function toggleVoiceInput() {
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      recognitionRef.current = null;
+      setIsListening(false);
+      return;
+    }
+
+    const speechWindow = window as SpeechWindow;
+    const SpeechRecognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setFileError("当前浏览器暂不支持语音输入，请使用 Chrome 或 Edge。");
+      return;
+    }
+
+    setFileError("");
+    const recognition = new SpeechRecognition();
+    recognition.lang = "zh-CN";
+    recognition.interimResults = true;
+    recognition.continuous = true;
+    recognition.onresult = (event) => {
+      let finalText = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        if (result?.isFinal) finalText += result[0].transcript;
+      }
+      if (finalText.trim()) {
+        setDraft((current) => `${current}${current.trim() ? " " : ""}${finalText.trim()}`);
+      }
+    };
+    recognition.onerror = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+      setFileError("语音输入暂不可用，请检查麦克风权限。");
+    };
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+
+    try {
+      recognitionRef.current = recognition;
+      recognition.start();
+      setIsListening(true);
+    } catch {
+      recognitionRef.current = null;
+      setIsListening(false);
+      setFileError("无法启动语音输入，请检查浏览器麦克风权限。");
     }
   }
 
@@ -203,7 +277,6 @@ export default function App() {
           <span className="brand-subtitle">AI DIRECTOR</span>
         </a>
         <div className="header-actions">
-          <span className="preview-label"><span /> V4 PREVIEW</span>
           {messages.length > 0 && (
             <button className="new-chat-button" type="button" onClick={startNewConversation}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
@@ -220,18 +293,7 @@ export default function App() {
             <p className="welcome-eyebrow">YOUR CREATIVE DIRECTOR</p>
             <h1>今天，想拍一支<br /><span>什么样的作品？</span></h1>
             <p className="welcome-copy">告诉我你的想法，或者把素材交给我。<br className="desktop-break" />我会理解你的目标，再决定如何导演。</p>
-            <div className="starter-prompts" aria-label="创作灵感">
-              {[
-                "帮我做一支有质感的新品宣传视频",
-                "把门店素材做成一条吸引顾客的短视频",
-                "让这段口播听起来更专业、更自然",
-              ].map((suggestion) => (
-                <button key={suggestion} type="button" onClick={() => {
-                  setDraft(suggestion);
-                  textareaRef.current?.focus();
-                }}>{suggestion}<span aria-hidden="true">↗</span></button>
-              ))}
-            </div>
+
           </div>
         ) : (
           <div className="message-thread" aria-live="polite">
@@ -294,38 +356,44 @@ export default function App() {
             </div>
           )}
           {fileError && <p className="composer-error" role="alert">{fileError}</p>}
-          <label className="visually-hidden" htmlFor="director-message">告诉简兮你想创作什么</label>
-          <textarea
-            ref={textareaRef}
-            id="director-message"
-            value={draft}
-            rows={1}
-            maxLength={2000}
-            placeholder="告诉简兮，你想创作什么……"
-            onChange={(event) => {
-              setDraft(event.target.value);
-              event.currentTarget.style.height = "auto";
-              event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 200)}px`;
-            }}
-            onKeyDown={handleKeyDown}
-          />
-          <div className="composer-toolbar">
-            <div className="composer-tools">
-              <button className="attach-button" type="button" onClick={() => fileInputRef.current?.click()} aria-label="添加图片或视频">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-                <span>添加素材</span>
+          <div className="composer-main">
+            <button className="attach-button" type="button" onClick={() => fileInputRef.current?.click()} aria-label="添加素材" title="添加图片或视频">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+            <label className="visually-hidden" htmlFor="director-message">告诉简兮你想创作什么</label>
+            <textarea
+              ref={textareaRef}
+              id="director-message"
+              value={draft}
+              rows={1}
+              maxLength={2000}
+              placeholder="和简兮聊聊你想创作什么"
+              onChange={(event) => {
+                setDraft(event.target.value);
+                event.currentTarget.style.height = "auto";
+                event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 160)}px`;
+              }}
+              onKeyDown={handleKeyDown}
+            />
+            <div className="composer-actions">
+              <button
+                className={`voice-button ${isListening ? "is-listening" : ""}`}
+                type="button"
+                onClick={toggleVoiceInput}
+                aria-label={isListening ? "停止语音输入" : "语音输入"}
+                title={isListening ? "停止语音输入" : "语音输入"}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="3" width="6" height="12" rx="3" />
+                  <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8" />
+                </svg>
               </button>
-              <span className="composer-hint">图片或视频 · 最多 9 个</span>
-            </div>
-            <div className="send-tools">
-              <span className="keyboard-hint">Enter 发送 · Shift + Enter 换行</span>
-              <button className="send-button" type="submit" disabled={!draft.trim() && files.length === 0} aria-label="发送消息">
+              <button className="send-button" type="submit" disabled={!draft.trim() && files.length === 0} aria-label="发送消息" title="发送">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
               </button>
             </div>
           </div>
         </form>
-        <p className="composer-disclaimer">简兮负责理解需求与导演创作，你只需要表达想法。</p>
       </footer>
 
       {isDragging && <div className="drop-overlay" aria-hidden="true"><div><span>＋</span><strong>把素材放在这里</strong><small>支持图片与视频文件</small></div></div>}
