@@ -465,10 +465,7 @@ export default function App() {
             onClick={() => setActiveHeaderPanel("recharge")}
             onKeyDown={(e) => { if (e.key === "Enter") setActiveHeaderPanel("recharge"); }}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: "#38bdf8" }}>
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 6v12M15 9.5a3 3 0 0 0-6 0c0 3 6 2 6 5a3 3 0 0 1-6 0" />
-            </svg>
+            <span role="img" aria-label="积分">🪙</span>
             <span>{walletCredits !== null ? `${walletCredits} 分` : "1,000 分"}</span>
           </div>
           <button
@@ -540,12 +537,7 @@ export default function App() {
                             style={{ marginTop: "12px", width: "auto", padding: "8px 16px", fontSize: "14px" }}
                             onClick={() => confirmJob(message.id, message.jobPayload!)}
                           >
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                                <polygon points="5 3 19 12 5 21 5 3" />
-                              </svg>
-                              确认方案并开始制作（消耗 200 积分）
-                            </span>
+                            🎬 确认方案并开始制作（消耗 200 积分）
                           </button>
                         ) : null}
                       </div>
@@ -1139,11 +1131,8 @@ function RechargePanel({
       <div style={{ display: "flex", flexDirection: "column", gap: "16px", margin: "16px 0" }}>
         {/* 4 档会员套餐 */}
         <div>
-          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px", display: "flex", alignItems: "center", gap: "6px" }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "#38bdf8" }}>
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-            </svg>
-            <span>会员订阅套餐（单月有效 · 算力充足）</span>
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px" }}>
+            💎 会员订阅套餐（单月有效 · 算力充足）
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {memberPlans.map((plan) => (
@@ -1193,11 +1182,8 @@ function RechargePanel({
 
         {/* 1 档小加油包 */}
         <div>
-          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px", display: "flex", alignItems: "center", gap: "6px" }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "#f59e0b" }}>
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-            </svg>
-            <span>算力加油包（免订阅 · 永久有效）</span>
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px" }}>
+            ⚡ 算力加油包（免订阅 · 永久有效）
           </div>
           <div
             style={{
