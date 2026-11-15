@@ -54,8 +54,8 @@ export interface AdminOverviewStats {
 
 export interface AdminRoutesOptions {
   authStore: AuthStore;
-  jobStore?: JobStore;
-  billingStore?: BillingStore;
+  jobStore?: JobStore | undefined;
+  billingStore?: BillingStore | undefined;
   allowedOrigins: string[];
 }
 

@@ -32,24 +32,24 @@ export interface AppConfig {
 export function buildApp(config: AppConfig): FastifyInstance {
   if (config.production && config.allowedOrigins.length === 0) throw new Error("WEB_ORIGINS must be configured in production");
   const app = Fastify({
-    logger: { level: config.logLevel, redact: { paths: ["req.headers.authorization","req.headers.cookie","res.headers.set-cookie","*.password","*.accessToken","*.refreshToken","*.apiKey"], censor: "[REDACTED]" } },
+    logger: { level: config.logLevel, redact: { paths: ["req.headers.authorization", "req.headers.cookie", "res.headers.set-cookie", "*.password", "*.accessToken", "*.refreshToken", "*.apiKey"], censor: "[REDACTED]" } },
     bodyLimit: 2 * 1024 * 1024, requestTimeout: 300_000, connectionTimeout: 10_000,
     keepAliveTimeout: 5_000, trustProxy: false, genReqId: () => randomUUID(),
   });
-  app.register(helmet,{global:true,crossOriginEmbedderPolicy:false,referrerPolicy:{policy:"strict-origin-when-cross-origin"},...(!config.production?{contentSecurityPolicy:false}:{})});
-  app.register(cors,{credentials:true,origin(origin,callback){callback(null,!origin||config.allowedOrigins.includes(origin));}});
-  app.register(rateLimit,{global:true,max:120,timeWindow:"1 minute",ban:0});
-  app.get("/health/live",async()=>({status:"alive",service:"jansee-api",version:process.env.APP_VERSION??"4.0.0-alpha.1"}));
-  app.get("/health/ready",async(_request,reply)=>{
-    const databaseReady=config.database?await config.database.isHealthy():false;
-    const workerReady=config.workerReady===true;
-    if(!databaseReady||!workerReady) reply.code(503);
-    return {status:databaseReady&&workerReady?"ready":"not-ready",checks:{database:databaseReady,worker:workerReady}};
+  app.register(helmet, { global: true, crossOriginEmbedderPolicy: false, referrerPolicy: { policy: "strict-origin-when-cross-origin" }, ...(!config.production ? { contentSecurityPolicy: false } : {}) });
+  app.register(cors, { credentials: true, origin(origin, callback) { callback(null, !origin || config.allowedOrigins.includes(origin)); } });
+  app.register(rateLimit, { global: true, max: 120, timeWindow: "1 minute", ban: 0 });
+  app.get("/health/live", async () => ({ status: "alive", service: "jansee-api", version: process.env.APP_VERSION ?? "4.0.0-alpha.1" }));
+  app.get("/health/ready", async (_request, reply) => {
+    const databaseReady = config.database ? await config.database.isHealthy() : false;
+    const workerReady = config.workerReady === true;
+    if (!databaseReady || !workerReady) reply.code(503);
+    return { status: databaseReady && workerReady ? "ready" : "not-ready", checks: { database: databaseReady, worker: workerReady } };
   });
-  app.addHook("onClose",async()=>{await config.database?.close();});
-  if(config.authStore) registerAuthRoutes(app,{store:config.authStore,allowedOrigins:config.allowedOrigins,production:config.production});
-  if(config.authStore&&config.assetStore&&config.mediaStorage) {
-    registerAssetRoutes(app,{authStore:config.authStore,assetStore:config.assetStore,storage:config.mediaStorage,allowedOrigins:config.allowedOrigins});
+  app.addHook("onClose", async () => { await config.database?.close(); });
+  if (config.authStore) registerAuthRoutes(app, { store: config.authStore, allowedOrigins: config.allowedOrigins, production: config.production });
+  if (config.authStore && config.assetStore && config.mediaStorage) {
+    registerAssetRoutes(app, { authStore: config.authStore, assetStore: config.assetStore, storage: config.mediaStorage, allowedOrigins: config.allowedOrigins });
   }
   if (config.authStore && config.assetStore && config.jobStore) {
     registerJobRoutes(app, {
@@ -125,7 +125,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
       allowedOrigins: config.allowedOrigins,
     });
   }
-  app.get("/api/v1/capabilities",async()=>({capabilities:CAPABILITIES}));
+  app.get("/api/v1/capabilities", async () => ({ capabilities: CAPABILITIES }));
   app.post("/api/v1/director/plan", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (!config.directorPlanner) return reply.code(503).send({ error: { code: "DIRECTOR_NOT_CONFIGURED", message: "AI 导演服务尚未配置，请稍后再试", requestId: request.id } });
     let user = null;
@@ -179,12 +179,12 @@ export function buildApp(config: AppConfig): FastifyInstance {
       return reply.code(502).send({ error: { code: "DIRECTOR_PROVIDER_ERROR", message: "导演方案暂时生成失败，请稍后重试", requestId: request.id } });
     }
   });
-  app.setErrorHandler((error,request,reply)=>{
-    request.log.error({err:error},"request failed");
-    const normalized=error instanceof Error?error:new Error("Unknown request error");
-    const candidate=(normalized as Error&{statusCode?:number}).statusCode;
-    const status=typeof candidate==="number"&&candidate>=400&&candidate<500?candidate:500;
-    reply.code(status).send({error:{code:status===500?"INTERNAL_ERROR":"REQUEST_ERROR",message:status===500?"服务暂时不可用，请稍后重试":"请求无法处理，请检查输入后重试",requestId:request.id}});
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error({ err: error }, "request failed");
+    const normalized = error instanceof Error ? error : new Error("Unknown request error");
+    const candidate = (normalized as Error & { statusCode?: number }).statusCode;
+    const status = typeof candidate === "number" && candidate >= 400 && candidate < 500 ? candidate : 500;
+    reply.code(status).send({ error: { code: status === 500 ? "INTERNAL_ERROR" : "REQUEST_ERROR", message: status === 500 ? "服务暂时不可用，请稍后重试" : "请求无法处理，请检查输入后重试", requestId: request.id } });
   });
   return app;
 }

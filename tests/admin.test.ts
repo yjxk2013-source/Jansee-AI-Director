@@ -24,8 +24,8 @@ test("admin API exposes overview stats and director job insights with triad late
         expiresAt: new Date(Date.now() + 3600_000),
       };
     },
-    async deleteSession() {},
-    async deleteUserSessions() {},
+    async deleteSession() { },
+    async deleteUserSessions() { },
   };
 
   const app = buildApp({

@@ -21,5 +21,6 @@ export default defineConfig({
   build: {
     sourcemap: false,
     target: "es2022",
+    emptyOutDir: false,
   },
 });

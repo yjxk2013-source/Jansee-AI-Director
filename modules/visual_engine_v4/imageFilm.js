@@ -73,7 +73,7 @@ export const MOTION_MAP = {
    两张照片的高频细节叠在一起会变成一片噪点。滑动转场没有这个问题：两张图上下错位，各看各的。
    → dissolve 不是文字问题而是素材问题，商品图成片里不该开；同场景连续图才成立，代价是选题材。
    fadeblack / fadewhite 属于②：白闪会在洞位边界露馅；镜间黑场会让观众以为播完了。
-   ⚠ 方向必须是下滑（slidedown）不是上滑：gyan 6.1.1-essentials 构建（ffmpeg-static 现用版本）
+   [注意] 方向必须是下滑（slidedown）不是上滑：gyan 6.1.1-essentials 构建（ffmpeg-static 现用版本）
    的 xfade transition=slideup 有内存访问违例（0xC0000005），最小复现两张 1080×1080 图必崩、
    与时长无关；slideleft/slideright/slidedown/wipe/dissolve 全部正常（2026-10-24 逐个实测）。
    冒烟曾通过纯属随机种子没抽中它——线上 E2E 首跑即崩，别再改回 slideup。 */
