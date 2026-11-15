@@ -124,14 +124,6 @@ export interface PayOrderRecord {
   paidAt?: string;
 }
 
-export interface VoucherCard {
-  code: string;
-  credits: number;
-  redeemedBy?: string;
-  redeemedAt?: string;
-  description: string;
-}
-
 export interface BillingStore {
   getWallet(userId: string): Promise<WalletRecord>;
   holdCredits(userId: string, jobId: string, amount: number): Promise<WalletRecord>;
@@ -145,9 +137,6 @@ export interface BillingStore {
   findOrderById(orderId: string): Promise<PayOrderRecord | null>;
   fulfillOrder(orderId: string): Promise<PayOrderRecord>;
   listUserOrders(userId: string): Promise<PayOrderRecord[]>;
-
-  // 卡密兑换
-  redeemVoucher(userId: string, code: string): Promise<{ credits: number; wallet: WalletRecord }>;
 }
 
 export class InMemoryBillingStore implements BillingStore {
@@ -155,15 +144,10 @@ export class InMemoryBillingStore implements BillingStore {
   private holds = new Map<string, { userId: string; jobId: string; amount: number }>();
   private ledgers: BillingLedgerRecord[] = [];
   private orders = new Map<string, PayOrderRecord>();
-  private vouchers = new Map<string, VoucherCard>();
   private initialGrant: number;
 
   constructor(options?: { initialGrant?: number }) {
     this.initialGrant = options?.initialGrant ?? 1000;
-    // 预置常用测试卡密
-    this.vouchers.set("JANSEE-VIP-2026", { code: "JANSEE-VIP-2026", credits: 1000, description: "VIP 体验礼包" });
-    this.vouchers.set("JANSEE-PRO-5000", { code: "JANSEE-PRO-5000", credits: 5000, description: "专业创作者充值卡" });
-    this.vouchers.set("JANSEE-WELCOME", { code: "JANSEE-WELCOME", credits: 600, description: "新用户见面礼" });
   }
 
   async getWallet(userId: string): Promise<WalletRecord> {
@@ -349,32 +333,5 @@ export class InMemoryBillingStore implements BillingStore {
     return [...this.orders.values()]
       .filter((o) => o.userId === userId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }
-
-  async redeemVoucher(userId: string, code: string): Promise<{ credits: number; wallet: WalletRecord }> {
-    const cleanCode = String(code || "").trim().toUpperCase();
-    const card = this.vouchers.get(cleanCode);
-    if (!card) throw new Error("兑换码无效或不存在");
-    if (card.redeemedBy) throw new Error("该兑换码已被使用，无法重复兑换");
-
-    card.redeemedBy = userId;
-    card.redeemedAt = new Date().toISOString();
-    this.vouchers.set(cleanCode, card);
-
-    const wallet = await this.getWallet(userId);
-    wallet.availableCredits += card.credits;
-    wallet.updatedAt = new Date().toISOString();
-    this.wallets.set(userId, wallet);
-
-    this.ledgers.push({
-      id: randomUUID(),
-      userId,
-      type: "recharge",
-      amount: card.credits,
-      description: `兑换码【${cleanCode}】充值到账 +${card.credits} 积分`,
-      createdAt: new Date().toISOString(),
-    });
-
-    return { credits: card.credits, wallet: { ...wallet } };
   }
 }

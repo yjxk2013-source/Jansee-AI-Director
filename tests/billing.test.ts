@@ -205,7 +205,7 @@ test("worker pipeline settles credits on completion and refunds on failure", asy
   assert.equal(w2.availableCredits, 800); // 1000 - 200(实扣) + (200冻结返还) = 800
 });
 
-test("billing endpoints support packages listing, checkout, simulate-pay and voucher redemption", async () => {
+test("billing endpoints support packages listing, checkout, simulate-pay and pricing", async () => {
   const billingStore = new InMemoryBillingStore({ initialGrant: 1000 });
   const validToken = "c".repeat(43);
   const authStore: AuthStore = {
@@ -252,27 +252,7 @@ test("billing endpoints support packages listing, checkout, simulate-pay and vou
   assert.equal(payRes.statusCode, 200);
   assert.equal(payRes.json().wallet.availableCredits, 2000); // 1000 + 1000 = 2000
 
-  // 4. 卡密兑换
-  const redeemRes = await app.inject({
-    method: "POST",
-    url: "/api/v1/billing/redeem",
-    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
-    payload: { code: "JANSEE-VIP-2026" },
-  });
-  assert.equal(redeemRes.statusCode, 200);
-  assert.equal(redeemRes.json().credits, 1000);
-  assert.equal(redeemRes.json().wallet.availableCredits, 3000); // 2000 + 1000 = 3000
-
-  // 5. 重复兑换拦截
-  const dupRes = await app.inject({
-    method: "POST",
-    url: "/api/v1/billing/redeem",
-    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
-    payload: { code: "JANSEE-VIP-2026" },
-  });
-  assert.equal(dupRes.statusCode, 400);
-
-  // 6. 验证 /api/v1/pricing 包含 4 档会员与 1 个加油包
+  // 4. 验证 /api/v1/pricing 包含 4 档会员与 1 个加油包
   const pricingRes = await app.inject({ method: "GET", url: "/api/v1/pricing" });
   assert.equal(pricingRes.statusCode, 200);
   const pricingData = pricingRes.json();

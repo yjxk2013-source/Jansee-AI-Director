@@ -931,7 +931,6 @@ function RechargePanel({
   credits: number | null;
   onSuccess: () => void;
 }) {
-  const [voucherCode, setVoucherCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -976,31 +975,6 @@ function RechargePanel({
       onSuccess();
     } catch (e) {
       const msg = e instanceof Error ? e.message : "充值异常，请稍后重试";
-      setError(msg);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleRedeem(e: FormEvent) {
-    e.preventDefault();
-    if (!user) { setError("请先登录账户后再兑换卡密"); return; }
-    if (!voucherCode.trim()) return;
-    setLoading(true); setError(""); setNotice("");
-    try {
-      const res = await fetch("/api/v1/billing/redeem", {
-        method: "POST",
-        credentials: "include",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: voucherCode.trim() }),
-      });
-      const data = await res.json() as { credits?: number; error?: { message?: string } };
-      if (!res.ok || !data.credits) throw new Error(data.error?.message || "兑换码无效");
-      setNotice(`兑换成功！成功领取 +${data.credits} 积分。`);
-      setVoucherCode("");
-      onSuccess();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "兑换失败，请检查卡密输入是否正确";
       setError(msg);
     } finally {
       setLoading(false);
@@ -1118,26 +1092,6 @@ function RechargePanel({
             </button>
           </div>
         </div>
-      </div>
-
-      <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "14px", marginTop: "14px" }}>
-        <p style={{ fontSize: "13px", color: "#94a3b8", marginBottom: "8px" }}>拥有卡密或兑换码？</p>
-        <form onSubmit={handleRedeem} style={{ display: "flex", gap: "8px" }}>
-          <input
-            style={{ flex: 1, padding: "8px 12px", borderRadius: "6px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.15)", color: "#fff" }}
-            placeholder="输入卡密（如 JANSEE-VIP-2026）"
-            value={voucherCode}
-            onChange={(e) => setVoucherCode(e.target.value)}
-          />
-          <button
-            type="submit"
-            className="panel-primary-action"
-            style={{ width: "auto", padding: "8px 16px", margin: 0, fontSize: "13px" }}
-            disabled={loading || !voucherCode.trim()}
-          >
-            兑换
-          </button>
-        </form>
       </div>
     </>
   );

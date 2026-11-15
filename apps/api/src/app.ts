@@ -107,20 +107,6 @@ export function buildApp(config: AppConfig): FastifyInstance {
         return reply.code(400).send({ error: { code: "FULFILL_FAILED", message } });
       }
     });
-
-    app.post("/api/v1/billing/redeem", async (request, reply) => {
-      const user = await authenticatedUser(request, config.authStore!);
-      if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录" } });
-      const { code } = (request.body as { code?: string }) || {};
-      if (!code) return reply.code(400).send({ error: { code: "INVALID_PARAM", message: "请输入兑换码" } });
-      try {
-        const result = await config.billingStore!.redeemVoucher(user.id, code);
-        return reply.send({ ok: true, credits: result.credits, wallet: result.wallet });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return reply.code(400).send({ error: { code: "REDEEM_FAILED", message } });
-      }
-    });
   }
   if (config.authStore && config.outputStore && config.mediaStorage) {
     registerOutputRoutes(app, {
