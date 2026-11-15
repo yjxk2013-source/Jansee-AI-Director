@@ -436,3 +436,23 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
   .brand-subtitle { display: inline; font-size: 8px; letter-spacing: .13em; }
   .welcome-orb, .welcome-orb img { width: 48px; height: 48px; }
 }
+
+/* Local guest conversation history and search */
+.conversation-search {
+  display: flex; align-items: center; gap: 9px; margin: 8px 0 12px;
+  padding: 9px 11px; border: 1px solid #ecebf1; border-radius: 11px;
+  background: #fafafd; color: #9293a0;
+}
+.conversation-search svg {
+  width: 15px; height: 15px; flex: 0 0 15px; fill: none;
+  stroke: currentColor; stroke-width: 1.7; stroke-linecap: round;
+}
+.conversation-search input {
+  width: 100%; min-width: 0; border: 0; outline: 0;
+  color: #454650; background: transparent; font: inherit; font-size: 11px;
+}
+.conversation-search input::placeholder { color: #a7a8b2; }
+.conversation-search:focus-within { border-color: #c9c5ef; background: #fff; }
+.recent-conversation-list { display: grid; gap: 4px; max-height: min(48vh, 420px); overflow-y: auto; }
+.recent-conversation { width: 100%; }
+.recent-conversation span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

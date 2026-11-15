@@ -97,7 +97,10 @@ function directorReply(prompt: string, files: File[], hasConversation: boolean):
 }
 
 export default function App() {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [conversations, setConversations] = useState<SavedConversation[]>(() => loadSavedConversations());
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const messages = conversations.find((conversation) => conversation.id === activeConversationId)?.messages ?? [];
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState("");
@@ -128,9 +131,16 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleEscape);
   }, [isSidebarOpen, activeHeaderPanel]);
 
-  const conversationTitle = messages.find((message) => message.role === "user")?.text
-    .replace(/\s+/g, " ")
-    .slice(0, 34);
+  const conversationTitle = activeConversationId
+    ? conversations.find((conversation) => conversation.id === activeConversationId)?.title
+    : undefined;
+  const filteredConversations = conversations.filter((conversation) =>
+    conversation.title.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase()),
+  );
+
+  useEffect(() => {
+    persistSavedConversations(conversations);
+  }, [conversations]);
 
   function addFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
@@ -195,8 +205,19 @@ export default function App() {
       role: "director",
       ...response,
     };
-
-    setMessages((current) => [...current, userMessage, directorMessage]);
+    const nextMessages = [...messages, userMessage, directorMessage];
+    const conversationId = activeConversationId ?? makeId();
+    const nextConversation: SavedConversation = {
+      id: conversationId,
+      title: makeConversationTitle(nextMessages),
+      updatedAt: Date.now(),
+      messages: nextMessages,
+    };
+    setConversations((current) => [
+      nextConversation,
+      ...current.filter((conversation) => conversation.id !== conversationId),
+    ].slice(0, MAX_SAVED_CONVERSATIONS));
+    setActiveConversationId(conversationId);
     setDraft("");
     setFiles([]);
     setFileError("");
@@ -267,8 +288,17 @@ export default function App() {
     addFiles(event.dataTransfer.files);
   }
 
+  function openConversation(conversationId: string) {
+    setActiveConversationId(conversationId);
+    setDraft("");
+    setFiles([]);
+    setFileError("");
+    setSearchQuery("");
+    setIsSidebarOpen(false);
+  }
+
   function startNewConversation() {
-    setMessages([]);
+    setActiveConversationId(null);
     setDraft("");
     setFiles([]);
     setFileError("");
@@ -461,15 +491,34 @@ export default function App() {
             </button>
             <div className="drawer-section">
               <p className="drawer-section-label">最近对话</p>
-              {conversationTitle ? (
-                <button className="recent-conversation is-current" type="button" onClick={() => setIsSidebarOpen(false)}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.8A2.5 2.5 0 0 1 4 14.5z" /></svg>
-                  <span>{conversationTitle}</span>
-                </button>
+              <label className="conversation-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></svg>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="搜索对话"
+                  aria-label="搜索历史对话"
+                />
+              </label>
+              {filteredConversations.length ? (
+                <div className="recent-conversation-list">
+                  {filteredConversations.map((conversation) => (
+                    <button
+                      className={`recent-conversation ${conversation.id === activeConversationId ? "is-current" : ""}`}
+                      type="button"
+                      key={conversation.id}
+                      onClick={() => openConversation(conversation.id)}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.8A2.5 2.5 0 0 1 4 14.5z" /></svg>
+                      <span>{conversation.title}</span>
+                    </button>
+                  ))}
+                </div>
               ) : (
-                <p className="drawer-empty">还没有最近对话</p>
+                <p className="drawer-empty">{searchQuery ? "没有找到匹配的对话" : "还没有最近对话"}</p>
               )}
-              <p className="drawer-note">当前会话仅保留在本次页面中，历史同步功能尚未接入。</p>
+              <p className="drawer-note">访客记录仅保存在当前设备，登录后的云端同步将在账号服务接入后开放。</p>
             </div>
             <div className="drawer-footer">
               <span className="drawer-footer-mark"><span /></span>
@@ -522,4 +571,47 @@ export default function App() {
       {isDragging && <div className="drop-overlay" aria-hidden="true"><div><span>＋</span><strong>把素材放在这里</strong><small>支持图片与视频文件</small></div></div>}
     </main>
   );
+}
+export type SavedConversation = {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: ChatMessage[];
+};
+
+const CONVERSATION_STORAGE_KEY = "jansee.v4.guest-conversations.v1";
+const MAX_SAVED_CONVERSATIONS = 30;
+
+function loadSavedConversations(): SavedConversation[] {
+  try {
+    const raw = window.localStorage.getItem(CONVERSATION_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is SavedConversation =>
+      item && typeof item === "object"
+      && typeof item.id === "string"
+      && typeof item.title === "string"
+      && typeof item.updatedAt === "number"
+      && Array.isArray(item.messages),
+    ).slice(0, MAX_SAVED_CONVERSATIONS);
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedConversations(conversations: SavedConversation[]) {
+  try {
+    window.localStorage.setItem(
+      CONVERSATION_STORAGE_KEY,
+      JSON.stringify(conversations.slice(0, MAX_SAVED_CONVERSATIONS)),
+    );
+  } catch {
+    // Private browsing or a full storage quota must not break the chat.
+  }
+}
+
+function makeConversationTitle(messages: ChatMessage[]) {
+  const firstUserMessage = messages.find((message) => message.role === "user");
+  return (firstUserMessage?.text || "新对话").replace(/\s+/g, " ").slice(0, 34);
 }
