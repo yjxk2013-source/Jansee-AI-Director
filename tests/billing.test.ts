@@ -271,4 +271,17 @@ test("billing endpoints support packages listing, checkout, simulate-pay and vou
     payload: { code: "JANSEE-VIP-2026" },
   });
   assert.equal(dupRes.statusCode, 400);
+
+  // 6. 验证 /api/v1/pricing 包含 4 档会员与 1 个加油包
+  const pricingRes = await app.inject({ method: "GET", url: "/api/v1/pricing" });
+  assert.equal(pricingRes.statusCode, 200);
+  const pricingData = pricingRes.json();
+  assert.equal(pricingData.members.length, 4);
+  assert.equal(pricingData.boostPacks.length, 1);
+  assert.deepEqual(
+    pricingData.members.map((m: { id: string }) => m.id),
+    ["lite", "plus", "pro", "ultra"]
+  );
+  assert.equal(pricingData.boostPacks[0].id, "boost_small");
+  assert.equal(pricingData.boostPacks[0].priceYuan, 9.9);
 });

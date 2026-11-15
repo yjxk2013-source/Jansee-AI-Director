@@ -1023,27 +1023,85 @@ function RechargePanel({
       {notice && <p style={{ color: "#4ade80", fontSize: "14px", margin: "8px 0" }}>{notice}</p>}
       {error && <p className="auth-error" role="alert">{error}</p>}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "10px", margin: "16px 0" }}>
-        {packages.map((pkg) => (
+      <div style={{ display: "flex", flexDirection: "column", gap: "16px", margin: "16px 0" }}>
+        {/* 4 档会员套餐 */}
+        <div>
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px" }}>
+            💎 会员订阅套餐（单月有效 · 算力充足）
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            {memberPlans.map((plan) => (
+              <div
+                key={plan.id}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: "12px 14px",
+                  background: plan.tag ? "rgba(59, 130, 246, 0.08)" : "rgba(255, 255, 255, 0.04)",
+                  border: plan.tag ? "1px solid rgba(59, 130, 246, 0.3)" : "1px solid rgba(255, 255, 255, 0.08)",
+                  borderRadius: "8px",
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, color: "#f8fafc", display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span>{plan.name}</span>
+                    <span style={{ fontSize: "13px", color: "#38bdf8", fontWeight: 700 }}>+{plan.credits.toLocaleString()} 积分</span>
+                    <span style={{ fontSize: "11px", color: "#a1a1aa" }}>({plan.clipsText})</span>
+                    {plan.tag && (
+                      <span style={{ fontSize: "11px", background: "rgba(59, 130, 246, 0.25)", color: "#60a5fa", padding: "1px 6px", borderRadius: "10px" }}>
+                        {plan.tag}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: "12px", color: "#94a3b8", marginTop: "3px" }}>
+                    {plan.desc}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="panel-primary-action"
+                  style={{ width: "auto", padding: "6px 14px", fontSize: "13px", margin: 0 }}
+                  disabled={loading}
+                  onClick={() => handleBuy(plan.id)}
+                >
+                  ¥{plan.price}
+                  <span style={{ fontSize: "11px", textDecoration: "line-through", color: "rgba(255,255,255,0.6)", marginLeft: "4px" }}>
+                    {plan.strike}
+                  </span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* 1 档小加油包 */}
+        <div>
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8", marginBottom: "8px" }}>
+            ⚡ 算力加油包（免订阅 · 永久有效）
+          </div>
           <div
-            key={pkg.id}
             style={{
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
               padding: "12px 14px",
               background: "rgba(255, 255, 255, 0.04)",
-              border: "1px solid rgba(255, 255, 255, 0.1)",
+              border: "1px solid rgba(255, 255, 255, 0.08)",
               borderRadius: "8px",
             }}
           >
             <div>
               <div style={{ fontWeight: 600, color: "#f8fafc", display: "flex", alignItems: "center", gap: "6px" }}>
-                <span>{pkg.name}</span>
-                <span style={{ fontSize: "11px", background: "rgba(59, 130, 246, 0.2)", color: "#60a5fa", padding: "1px 6px", borderRadius: "10px" }}>{pkg.tag}</span>
+                <span>{boostPack.name}</span>
+                <span style={{ fontSize: "13px", color: "#38bdf8", fontWeight: 700 }}>+{boostPack.credits.toLocaleString()} 积分</span>
+                <span style={{ fontSize: "11px", color: "#a1a1aa" }}>({boostPack.clipsText})</span>
+                <span style={{ fontSize: "11px", background: "rgba(16, 185, 129, 0.2)", color: "#34d399", padding: "1px 6px", borderRadius: "10px" }}>
+                  {boostPack.tag}
+                </span>
               </div>
-              <div style={{ fontSize: "12px", color: "#94a3b8", marginTop: "2px" }}>
-                +{pkg.credits} 积分 · {pkg.desc}
+              <div style={{ fontSize: "12px", color: "#94a3b8", marginTop: "3px" }}>
+                {boostPack.desc}
               </div>
             </div>
             <button
@@ -1051,12 +1109,15 @@ function RechargePanel({
               className="panel-primary-action"
               style={{ width: "auto", padding: "6px 14px", fontSize: "13px", margin: 0 }}
               disabled={loading}
-              onClick={() => handleBuy(pkg.id)}
+              onClick={() => handleBuy(boostPack.id)}
             >
-              ¥{pkg.price} 充值
+              ¥{boostPack.price}
+              <span style={{ fontSize: "11px", textDecoration: "line-through", color: "rgba(255,255,255,0.6)", marginLeft: "4px" }}>
+                {boostPack.strike}
+              </span>
             </button>
           </div>
-        ))}
+        </div>
       </div>
 
       <div style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "14px", marginTop: "14px" }}>
