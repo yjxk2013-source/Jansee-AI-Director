@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { buildApp } from "../apps/api/src/app.ts";
 import { createOpenAICompatiblePlanner, type DirectorPlan } from "../apps/api/src/director.ts";
+import { buildDirectorSystemPrompt, buildDirectorUserPrompt, detectSceneIntent } from "../apps/api/src/prompt-assembly.ts";
 import type { AuthStore } from "../apps/api/src/auth.ts";
 import type { AssetStore } from "../apps/api/src/assets.ts";
 
@@ -81,7 +82,7 @@ test("OpenAI-compatible planner keeps the API key server-side and parses structu
   assert.equal(capturedBody?.model, "test-model");
 });
 
-test("OpenAI-compatible planner rejects malformed model output", async () => {
+test("OpenAI-compatible planner records model usage and falls back to heuristic output after invalid provider responses", async () => {
   const planner = createOpenAICompatiblePlanner({
     baseUrl: "https://provider.example/v1",
     apiKey: "server-secret",
@@ -90,7 +91,14 @@ test("OpenAI-compatible planner rejects malformed model output", async () => {
       status: 200, headers: { "content-type": "application/json" },
     }),
   });
-  await assert.rejects(() => planner.createPlan(requestBody as Parameters<typeof planner.createPlan>[0]));
+  const plan = await planner.createPlan(requestBody as Parameters<typeof planner.createPlan>[0]);
+  const telemetry = (plan as typeof plan & { _providerTelemetry?: Record<string, unknown> })._providerTelemetry;
+  assert.equal(typeof plan.title, "string");
+  assert.equal(telemetry?.providerMode, "heuristic");
+  assert.equal(telemetry?.fallbackUsed, true);
+  assert.equal(telemetry?.usageAvailable, false);
+  assert.equal(telemetry?.costUsageAvailable, false);
+  assert.deepEqual(telemetry?.modelsAttempted, ["test-model"]);
 });
 
 test("director endpoint requires authentication when authStore is configured", async (t) => {
@@ -186,4 +194,119 @@ test("director endpoint resolves owned assets by assetIds and rejects foreign as
   assert.equal(capturedInput?.assets.length, 2);
   assert.equal(capturedInput?.assets[0]?.name, "clip1.mp4");
   assert.equal(capturedInput?.assets[1]?.name, "clip2.mp4");
+});
+
+
+test("OpenAI-compatible director fails over across configured models after provider errors", async () => {
+  const attempted: string[] = [];
+  const planner = createOpenAICompatiblePlanner({
+    baseUrl: "https://provider.example/v1",
+    apiKey: "server-secret",
+    model: "primary-model",
+    fallbackModels: ["secondary-model", "tertiary-model"],
+    timeoutMs: 1000,
+    fetchImpl: async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      attempted.push(body.model);
+      if (body.model !== "tertiary-model") {
+        return new Response("provider unavailable", { status: 503 });
+      }
+      return new Response(JSON.stringify({
+        model: "tertiary-model",
+        usage: { prompt_tokens: 120, completion_tokens: 80, total_tokens: 200 },
+        choices: [{ message: { content: JSON.stringify(validPlan) } }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+
+  const plan = await planner.createPlan(requestBody as Parameters<typeof planner.createPlan>[0]);
+  const telemetry = (plan as typeof plan & { _providerTelemetry?: Record<string, unknown> })._providerTelemetry;
+  assert.equal(plan.title, validPlan.title);
+  assert.deepEqual(attempted, ["primary-model", "secondary-model", "tertiary-model"]);
+  assert.equal(telemetry?.providerMode, "fallback");
+  assert.equal(telemetry?.selectedModel, "tertiary-model");
+  assert.equal(telemetry?.totalTokens, 200);
+  assert.equal(telemetry?.usageAvailable, true);
+  assert.equal(telemetry?.costUsageAvailable, true);
+  assert.equal(telemetry?.fallbackUsed, true);
+});
+
+test("prompt assembly generates rich 2025-2026 hooks, emotions and persona for sell scene", () => {
+  const input = {
+    mode: "image-film" as const,
+    prompt: "秋冬加厚保暖羊绒衫，软糯亲肤，不扎人，办公室穿搭必备",
+    aspectRatio: "9:16" as const,
+    assets: [
+      { name: "sweater1.jpg", kind: "image" as const, size: 2048 },
+      { name: "sweater2.jpg", kind: "image" as const, size: 4096 },
+    ],
+  };
+
+  const scene = detectSceneIntent(input.prompt, input.mode);
+  assert.equal(scene, "sell");
+
+  const systemPrompt = buildDirectorSystemPrompt(input);
+  // 必须包含 2025-2026 黄金3秒与情绪价值
+  assert.match(systemPrompt, /黄金 3 秒法则/);
+  assert.match(systemPrompt, /反常识\/认知颠覆型/);
+  assert.match(systemPrompt, /去播音腔与去 AI 感/);
+  assert.match(systemPrompt, /松弛感与情绪价值/);
+  // 必须包含电商带货变体与主播池
+  assert.match(systemPrompt, /变体类型/);
+  assert.match(systemPrompt, /主播风格层/);
+  // 必须包含发布四件套规范
+  assert.match(systemPrompt, /发布方案规则/);
+  assert.match(systemPrompt, /caption/);
+  assert.match(systemPrompt, /cover_title/);
+
+  const userPrompt = buildDirectorUserPrompt(input);
+  const parsedUser = JSON.parse(userPrompt) as Record<string, unknown>;
+  assert.equal(parsedUser.mode, "image-film");
+  assert.equal((parsedUser.mediaFacts as Record<string, unknown>).assetCount, 2);
+});
+
+test("prompt assembly distinguishes local store scene with anti-ecommerce redlines and save-for-later orientation", () => {
+  const input = {
+    mode: "video-dub" as const,
+    prompt: "巷子里的老字号铜锅涮肉，开了二十多年，手切鲜羊肉，同城街坊聚餐必去，人均60吃到撑",
+    aspectRatio: "9:16" as const,
+    assets: [{ name: "hotpot.mp4", kind: "video" as const, size: 10240 }],
+  };
+
+  const scene = detectSceneIntent(input.prompt, input.mode);
+  assert.equal(scene, "local");
+
+  const systemPrompt = buildDirectorSystemPrompt(input);
+  // 必须包含同城到店和实体角色
+  assert.match(systemPrompt, /实体角色风格层/);
+  assert.match(systemPrompt, /绝对禁止电商网购与物流词汇/);
+  assert.match(systemPrompt, /同城到店/);
+  assert.match(systemPrompt, /收藏率与到店核销率/);
+  assert.match(systemPrompt, /烟火气/);
+});
+
+test("OpenAI-compatible planner passes assembled prompts into provider completions payload", async () => {
+  let capturedBody: { messages?: Array<{ role: string; content: string }> } | undefined;
+  const planner = createOpenAICompatiblePlanner({
+    baseUrl: "https://provider.example/v1",
+    apiKey: "server-secret",
+    model: "test-model",
+    fetchImpl: async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body)) as { messages?: Array<{ role: string; content: string }> };
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(validPlan) } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    },
+  });
+
+  const plan = await planner.createPlan(requestBody as Parameters<typeof planner.createPlan>[0]);
+  assert.equal(plan.title, validPlan.title);
+  assert.ok(capturedBody?.messages && capturedBody.messages.length === 2);
+  const systemMsg = capturedBody!.messages![0]!.content;
+  const userMsg = capturedBody!.messages![1]!.content;
+  // 验证注入的不是简陋的20行写死代码，而是包含了完整的 2025-2026 拼装体系
+  assert.match(systemMsg, /黄金 3 秒法则/);
+  assert.match(systemMsg, /主播风格层|实体角色风格层/);
+  assert.match(userMsg, /creationGoal/);
+  assert.match(userMsg, /mediaFacts/);
 });
