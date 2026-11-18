@@ -48,14 +48,15 @@ const COMMERCE_REGEX = /(保暖|打底|衣服|裤|裙|鞋|包|手表|机械表|�
 const LOCAL_REGEX = /(老店|老字号|餐馆|火锅|烤鸭|烧烤|烤肉|咖啡|小酒馆|奶茶|甜品|门店|门头|档口|招牌菜|堂食|包间|人均|位置|同城|探店|打卡|免预约|地址|商圈|步行街|地铁站|营业时间|聚餐|约会|排队|环境好|到店|附近)/i;
 
 /**
- * 智能识别文本中的商业实体属性（区分线上电商带货与同城探店）
+ * 智能识别文本中的商业实体属性（区分线上电商带货、同城探店、个人创作与一句话纯剪辑）
  */
-export type CreationScene = "online-ecommerce" | "physical-store" | "personal-creation";
+export type CreationScene = "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
 
 /** Resolve explicit composer choice before any keyword inference. */
 export function detectCreationScene(text = "", mode: CreationMode = "image-film"): CreationScene {
-  const selected = text.match(/User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation)/i)?.[1]?.toLowerCase();
-  if (selected === "online-ecommerce" || selected === "physical-store" || selected === "personal-creation") return selected;
+  const selected = text.match(/User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation|quick-cut)/i)?.[1]?.toLowerCase();
+  if (selected === "online-ecommerce" || selected === "physical-store" || selected === "personal-creation" || selected === "quick-cut") return selected;
+  if (text.includes("quick-cut")) return "quick-cut";
   if (text.includes("physical-store")) return "physical-store";
   if (text.includes("online-ecommerce")) return "online-ecommerce";
   if (text.includes("personal-creation")) return "personal-creation";
@@ -89,11 +90,11 @@ export interface DirectorRouteResolution {
 
 /** 统一解析创建场景与锁定变体，供提示词组装与导演遥测共用，保证单一事实来源。 */
 export function resolveDirectorRoute(input: DirectorPlanResolvedInput): DirectorRouteResolution {
-  const userSelected = /User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation)/i.test(input.prompt)
-    || ["physical-store", "online-ecommerce", "personal-creation"].some((key) => input.prompt.includes(key));
+  const userSelected = /User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation|quick-cut)/i.test(input.prompt)
+    || ["physical-store", "online-ecommerce", "personal-creation", "quick-cut"].some((key) => input.prompt.includes(key));
   const creationScene = detectCreationScene(input.prompt, input.mode);
   const scene = creationScene === "physical-store" ? "local" : "sell";
-  const isPersonal = creationScene === "personal-creation";
+  const isPersonal = creationScene === "personal-creation" || creationScene === "quick-cut";
   const decidedVariant = null;
   return { creationScene, scene, isPersonal, decidedVariant, sceneSource: userSelected ? "user-selected" : "keyword-inferred" };
 }

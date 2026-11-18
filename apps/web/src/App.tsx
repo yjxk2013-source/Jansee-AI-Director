@@ -109,11 +109,12 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const messages = conversations.find((conversation) => conversation.id === activeConversationId)?.messages ?? [];
   const [draft, setDraft] = useState("");
-  const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation">("online-ecommerce");
+  const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut">("online-ecommerce");
   const scenePlaceholders: Record<typeof creationScene, string> = {
     "online-ecommerce": "说说产品卖点，想打动谁（线上带货）",
     "physical-store": "聊聊店铺特色、招牌与想吸引的客人（同城到店）",
     "personal-creation": "描述素材故事、心情感受与期待画面（个人创作）",
+    "quick-cut": "一句话口语剪辑：如'把3-12秒 18-32秒切出来并合并成一段'、'删掉停顿与语气词保留原声'",
   };
   const [files, setFiles] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
@@ -817,6 +818,7 @@ export default function App() {
     const submittingFiles = [...files];
     const submittingDraft = trimmed;
     const submittingMode = mode;
+    const submittingScene = creationScene;
     const submittingPrompt = directorPrompt;
     setIsDirectorThinking(true); setFileError("");
     const conversationId = activeConversationId ?? (authUser.id !== "local-preview-user" ? crypto.randomUUID() : makeId());
@@ -860,8 +862,10 @@ export default function App() {
     // 后台规划/入队期间，底部思考动效由 intermediateTimer 和 job status 驱动，无需 isDirectorThinking。
     setIsDirectorThinking(false);
 
-    let intermediateFinished = false;
-    const intermediateTimer1 = window.setTimeout(() => {
+    // 仅在调用 LLM 导演（三大生成场景）时展示多角色思考过程；纯一句话剪辑直通本地数控，无需漫长思考
+    const isPureCut = submittingScene === "quick-cut";
+    let intermediateFinished = isPureCut;
+    const intermediateTimer1 = isPureCut ? 0 : window.setTimeout(() => {
       if (intermediateFinished) return;
       setConversations((current) => current.map((c) => {
         if (c.id !== conversationId) return c;
@@ -876,7 +880,7 @@ export default function App() {
       }));
     }, 800);
 
-    const intermediateTimer2 = window.setTimeout(() => {
+    const intermediateTimer2 = isPureCut ? 0 : window.setTimeout(() => {
       if (intermediateFinished) return;
       setConversations((current) => current.map((c) => {
         if (c.id !== conversationId) return c;
@@ -1656,6 +1660,14 @@ export default function App() {
                 onClick={() => { setCreationScene("personal-creation"); setFileError(""); }}
               >
                 个人创作
+              </button>
+              <button
+                type="button"
+                className={creationScene === "quick-cut" ? "is-selected" : ""}
+                aria-pressed={creationScene === "quick-cut"}
+                onClick={() => { setCreationScene("quick-cut"); setFileError(""); }}
+              >
+                一句话剪辑
               </button>
             </div>
           </div>

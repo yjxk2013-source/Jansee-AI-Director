@@ -483,4 +483,11 @@ test("natural language video cutting and concat parse deterministically without 
 
   const text6 = "不用AI配音，原汁原味原音直出，自动生成字幕";
   assert.equal(resolveDeterministicOperation("video-dub", text6), "keep-original");
+
+  // 7. 首页显式勾选「一句话剪辑」(quick-cut) 强制 0-LLM 直出
+  const quickCutPrompt = "[User-selected creation scene: quick-cut.]\n把这段视频做下处理";
+  assert.equal(resolveDeterministicOperation("video-dub", quickCutPrompt), "keep-original");
+
+  const quickCutSlicePrompt = "[User-selected creation scene: quick-cut.]\n截取前30秒";
+  assert.equal(resolveDeterministicOperation("video-dub", quickCutSlicePrompt), "video-slice");
 });
