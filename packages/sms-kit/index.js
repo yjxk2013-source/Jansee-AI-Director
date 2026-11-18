@@ -17,13 +17,13 @@ export function smsProviderName() {
   return String(process.env.JX_SMS_PROVIDER || "aliyun").trim().toLowerCase() || "aliyun";
 }
 
-/** 是否处于 Mock 模式（JX_AUTH_TEST=1 或 未配置密钥 或 JX_SMS_PROVIDER=mock） */
+/** 是否处于显式 Mock 模式（仅 JX_AUTH_TEST=1 或 JX_SMS_PROVIDER=mock） */
 export function isMockMode() {
+  // Never infer mock mode from missing credentials: an unconfigured real provider
+  // must report unavailable instead of silently accepting fixed test codes.
+  if (String(process.env.NODE_ENV || "").trim().toLowerCase() === "production") return false;
   if (String(process.env.JX_AUTH_TEST || "0").trim() === "1") return true;
-  if (smsProviderName() === "mock") return true;
-  const id = String(process.env.JX_SMS_SECRET_ID || "").trim();
-  const secret = String(process.env.JX_SMS_SECRET_KEY || "").trim();
-  return !id || !secret;
+  return smsProviderName() === "mock";
 }
 
 /** 手机号脱敏 */

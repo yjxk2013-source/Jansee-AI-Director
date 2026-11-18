@@ -65,16 +65,216 @@ export const TEMPERAMENTS = {
 // 抽象 key → 腾讯云 TTS「大模型语音合成」音色（VoiceType 整数）。唯一映射表（2026-11-11 升级）：
 // 普通话全面采用大模型语音合成真实音色（401xxx / 601xxx / 301xxx），拟真度与表现力远优于传统音色。
 // 未命中兜底 401001（大模型温柔女声）。
+// 8 个普通话主音色：4 男 4 女，全部使用腾讯当前可用且逐个实测成功的独立 VoiceType。
 export const TEMPERAMENT_TENCENT = {
-  'm-calm': 401002, // 大模型·磁性稳重男声
-  'm-deep': 301000, // 大模型·爱小广·深度解说男声
-  'm-warm': 401002, // 大模型·磁性男声
-  'm-sunny': 401003, // 大模型·阳光活力男声
-  'f-warm': 401001, // 大模型·温柔女声
-  'f-soft': 601000, // 大模型·亲和知性女声
-  'f-passion': 401000, // 大模型·激情带货女声
-  'f-bright': 401000, // 大模型·欢快女声
+  'm-calm': 403010, // 云嘉和·温和男声
+  'm-deep': 403009, // 云嘉尔·慵懒男声
+  'm-warm': 402002, // 云大围·磁性男声
+  'm-sunny': 403012, // 云嘉辉·激情解说男声
+  'f-warm': 402001, // 云小团·温柔甜美女声
+  'f-soft': 403014, // 云佳洁·轻熟姐姐
+  'f-passion': 403011, // 云嘉瑜·情感解说女声
+  'f-bright': 403013, // 云小璇·活力女青年
 };
+
+// 腾讯真实音色候选池。主音色失效时，只能从同一性别的已探测可用音色中替补。
+// 501xxx 为当前官方长文本音色清单中的真实 VoiceType，已通过本项目 TextToVoice 接口实测。
+export const TENCENT_VOICE_CANDIDATES = [
+  { voiceType: 403010, gender: 'male', language: 'zh', label: '云嘉和·温和男声' },
+  { voiceType: 403009, gender: 'male', language: 'zh', label: '云嘉尔·慵懒男声' },
+  { voiceType: 402002, gender: 'male', language: 'zh-en', label: '云大围·磁性男声' },
+  { voiceType: 403012, gender: 'male', language: 'zh', label: '云嘉辉·激情解说男声' },
+  { voiceType: 501000, gender: 'male', language: 'zh', label: '智斌·阅读男声' },
+  { voiceType: 501003, gender: 'male', language: 'zh', label: '智宇·阅读男声' },
+  { voiceType: 501005, gender: 'male', language: 'zh', label: '飞镜·聊天男声' },
+  { voiceType: 501006, gender: 'male', language: 'zh', label: '千嶂·聊天男声' },
+  { voiceType: 501007, gender: 'male', language: 'zh', label: '浅草·聊天男声' },
+  { voiceType: 401002, gender: 'male', language: 'zh', label: '腾讯经典·磁性男声' },
+  { voiceType: 401003, gender: 'male', language: 'zh', label: '腾讯经典·阳光男声' },
+  { voiceType: 301000, gender: 'male', language: 'zh', label: '爱小广·解说男声' },
+  { voiceType: 402001, gender: 'female', language: 'zh-en', label: '云小团·温柔甜美女声' },
+  { voiceType: 403014, gender: 'female', language: 'zh', label: '云佳洁·轻熟姐姐' },
+  { voiceType: 403011, gender: 'female', language: 'zh', label: '云嘉瑜·情感解说女声' },
+  { voiceType: 403013, gender: 'female', language: 'zh', label: '云小璇·活力女青年' },
+  { voiceType: 501001, gender: 'female', language: 'zh', label: '智兰·资讯女声' },
+  { voiceType: 501002, gender: 'female', language: 'zh', label: '智菊·阅读女声' },
+  { voiceType: 501004, gender: 'female', language: 'zh', label: '月华·聊天女声' },
+  { voiceType: 401001, gender: 'female', language: 'zh', label: '腾讯经典·温柔女声' },
+  { voiceType: 601000, gender: 'female', language: 'zh', label: '腾讯经典·知性女声' },
+  { voiceType: 402000, gender: 'female', language: 'zh-en', label: '云晓芙·中英女声' },
+  { voiceType: 402000, gender: 'female', language: 'en', label: '云晓芙·中英女声' },
+  { voiceType: 404000, gender: 'female', language: 'yue', label: '云佳妍·广粤亲和女声' },
+  { voiceType: 101019, gender: 'female', language: 'yue', label: '智彤·粤语女声' },
+  { voiceType: 402002, gender: 'male', language: 'en', label: '云大围·中英男声' },
+  { voiceType: 501008, gender: 'male', language: 'en', label: 'WeJames·英文男声' },
+  { voiceType: 501009, gender: 'female', language: 'en', label: 'WeWinny·英文女声' },
+];
+
+const VOICE_SLOT_PREFERENCES = {
+  'm-calm': [403010, 501000, 403009, 501003, 501005, 501006, 501007, 401002, 301000, 403012, 402002],
+  'm-deep': [403009, 501003, 501006, 501007, 501000, 301000, 403010, 401002, 402002, 403012],
+  'm-warm': [402002, 501005, 501006, 501007, 501000, 401002, 403010, 403009, 403012, 301000],
+  'm-sunny': [403012, 501007, 501005, 501003, 501000, 401003, 403010, 403009, 402002, 301000],
+  'f-warm': [402001, 501004, 501002, 501001, 401001, 402000, 403013, 403011, 403014, 601000],
+  'f-soft': [403014, 501001, 501002, 501004, 601000, 401001, 402000, 402001, 403011, 403013],
+  'f-passion': [403011, 501002, 501001, 501004, 601000, 401001, 402000, 403014, 402001, 403013],
+  'f-bright': [403013, 501004, 501002, 501001, 402000, 401001, 402001, 403011, 403014, 601000],
+};
+
+export const ACTIVE_TEMPERAMENT_TENCENT = { ...TEMPERAMENT_TENCENT };
+export const ACTIVE_ENGLISH_VOICES = { male: 402002, female: 402000 };
+const ENGLISH_VOICE_PREFERENCES = { male: [402002, 501008], female: [402000, 501009] };
+const VOICE_HEALTH = new Map();
+let voiceUnavailableHandler = null;
+
+export function registerTencentVoiceUnavailableHandler(handler) {
+  voiceUnavailableHandler = typeof handler === 'function' ? handler : null;
+}
+
+export async function markTencentVoiceUnavailable(voiceType, reason = '') {
+  const id = Number(voiceType);
+  if (!TENCENT_VOICE_CANDIDATES.some((item) => item.voiceType === id)) return;
+  VOICE_HEALTH.set(id, 'unavailable');
+  applyTencentVoiceHealthSnapshot([...VOICE_HEALTH.entries()].map(([type, status]) => ({ voiceType: type, status })));
+  if (voiceUnavailableHandler) await voiceUnavailableHandler({ voiceType: id, reason: String(reason).slice(0, 500) });
+}
+
+export function applyTencentVoiceHealthSnapshot(rows = []) {
+  // 每次以数据库/探测返回的完整快照为准；缺失记录保持 unknown，不得沿用旧进程状态。
+  VOICE_HEALTH.clear();
+  for (const row of rows) {
+    const voiceType = Number(row.voiceType ?? row.voice_type);
+    const status = String(row.status || '').toLowerCase();
+    if (Number.isInteger(voiceType) && ['healthy', 'unavailable', 'unknown'].includes(status)) VOICE_HEALTH.set(voiceType, status);
+  }
+  const hasDefinitiveProbe = rows.some((row) => ['healthy', 'unavailable'].includes(String(row.status || '').toLowerCase()));
+  if (!hasDefinitiveProbe) return { ...ACTIVE_TEMPERAMENT_TENCENT };
+  const used = new Set();
+  for (const [key, temperament] of Object.entries(TEMPERAMENTS)) {
+    const choices = VOICE_SLOT_PREFERENCES[key] || [];
+    const voiceType = choices.find((candidate) => {
+      const candidateInfo = TENCENT_VOICE_CANDIDATES.find((item) => item.voiceType === candidate && item.gender === temperament.gender && item.language !== 'en' && item.language !== 'yue');
+      const status = VOICE_HEALTH.get(candidate);
+      return candidateInfo && status === 'healthy' && !used.has(candidate);
+    });
+    if (voiceType) {
+      ACTIVE_TEMPERAMENT_TENCENT[key] = voiceType;
+      used.add(voiceType);
+    } else {
+      delete ACTIVE_TEMPERAMENT_TENCENT[key];
+    }
+  }
+  for (const gender of ['male', 'female']) {
+    const replacement = ENGLISH_VOICE_PREFERENCES[gender].find((candidate) =>
+      TENCENT_VOICE_CANDIDATES.some((item) => item.voiceType === candidate && item.gender === gender && item.language === 'en')
+      && isTencentVoiceAvailable(candidate),
+    );
+    if (replacement) ACTIVE_ENGLISH_VOICES[gender] = replacement;
+    else delete ACTIVE_ENGLISH_VOICES[gender];
+  }
+  return { ...ACTIVE_TEMPERAMENT_TENCENT };
+}
+
+export function getAvailableEnglishVoice(gender) {
+  const voiceType = ACTIVE_ENGLISH_VOICES[gender];
+  const candidate = TENCENT_VOICE_CANDIDATES.find((item) => item.voiceType === voiceType && item.gender === gender && item.language === 'en');
+  return candidate && isTencentVoiceAvailable(voiceType) ? voiceType : null;
+}
+
+export function getAvailableCantoneseVoice() {
+  return [404000, 101019].find((voiceType) => isTencentVoiceAvailable(voiceType)) ?? null;
+}
+
+/**
+ * 为本次导演请求生成严格的腾讯 TTS 候选集。
+ * language: zh | en | yue；只返回明确健康、明确支持该语言的唯一数字 VoiceType。
+ * 普通话默认最多 8 个；英语/粤语候选不足时返回全部，不跨语言凑数。
+ */
+export function getAvailableTencentVoiceCandidates({ language = 'zh', gender = null, limit = 8, preferredTemperament = null } = {}) {
+  const lang = String(language || 'zh').toLowerCase();
+  if (!['zh', 'en', 'yue'].includes(lang)) return [];
+  const cap = Math.max(1, Math.min(8, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 8));
+  const allowed = TENCENT_VOICE_CANDIDATES.filter((item) => {
+    const languageMatch = lang === 'yue'
+      ? item.language === 'yue'
+      : lang === 'en'
+        ? item.language === 'en' || item.language === 'zh-en'
+        : item.language === 'zh' || item.language === 'zh-en';
+    return languageMatch && (!gender || item.gender === gender) && isTencentVoiceAvailable(item.voiceType);
+  });
+  const unique = [...new Map(allowed.map((item) => [item.voiceType, item])).values()];
+  const slots = preferredTemperament && VOICE_SLOT_PREFERENCES[preferredTemperament]
+    ? [preferredTemperament]
+    : lang === 'yue'
+      ? []
+      : lang === 'en'
+        ? ['m-warm', 'f-soft']
+        : ['m-calm', 'f-warm'];
+  const rankedIds = slots.flatMap((slot) => VOICE_SLOT_PREFERENCES[slot] || []);
+  const ranked = [
+    ...rankedIds.map((id) => unique.find((item) => item.voiceType === id)).filter(Boolean),
+    ...unique,
+  ];
+  const deduped = [...new Map(ranked.map((item) => [item.voiceType, item])).values()];
+  if (gender) return deduped.slice(0, cap);
+  if (lang !== 'zh') return deduped.slice(0, cap);
+  // 普通话未指定性别时尽量保持男女候选均衡，再用其余健康音色补足上限。
+  const male = deduped.filter((item) => item.gender === 'male');
+  const female = deduped.filter((item) => item.gender === 'female');
+  const balanced = [];
+  for (let i = 0; balanced.length < cap && (i < male.length || i < female.length); i += 1) {
+    if (male[i]) balanced.push(male[i]);
+    if (female[i] && balanced.length < cap) balanced.push(female[i]);
+  }
+  return balanced.slice(0, cap);
+}
+
+export function getAvailableTemperamentOptions() {
+  return Object.entries(TEMPERAMENTS)
+    .filter(([key]) => Number.isInteger(ACTIVE_TEMPERAMENT_TENCENT[key]) && isTencentVoiceAvailable(ACTIVE_TEMPERAMENT_TENCENT[key]))
+    .map(([key, info]) => {
+      const voiceType = ACTIVE_TEMPERAMENT_TENCENT[key];
+      const actualVoice = TENCENT_VOICE_CANDIDATES.find((candidate) => candidate.voiceType === voiceType && candidate.gender === info.gender);
+      return { key, label: actualVoice?.label || info.label, gender: info.gender, voiceType };
+    });
+}
+
+export function getTencentVoiceHealthSnapshot() {
+  return [...VOICE_HEALTH.entries()].map(([voiceType, status]) => ({ voiceType, status }));
+}
+
+export function isTencentVoiceAvailable(voiceType) {
+  // 新任务只允许明确探测 healthy 的音色；unknown / 未探测 / unavailable 一律拒绝。
+  return VOICE_HEALTH.get(Number(voiceType)) === 'healthy';
+}
+
+/** 已排队任务遇到刚下架的音色时，按语言与性别即时换到已探测健康的候选音色。 */
+export function getReplacementTencentVoiceType(voiceType, text = '') {
+  const id = Number(voiceType);
+  const candidate = TENCENT_VOICE_CANDIDATES.find((item) => item.voiceType === id);
+  if (!candidate) return null;
+  if (candidate.language === 'yue') {
+    return [404000, 101019].find((voice) => voice !== id && isTencentVoiceAvailable(voice)) ?? null;
+  }
+  const sampleText = String(text);
+  const englishText = /[a-zA-Z]{3,}/.test(sampleText) && !Array.from(sampleText).some((character) => {
+    const code = character.codePointAt(0) || 0;
+    return code >= 0x4e00 && code <= 0x9fa5;
+  });
+  if (englishText) {
+    const englishReplacement = getAvailableEnglishVoice(candidate.gender);
+    if (englishReplacement && englishReplacement !== id) return englishReplacement;
+  }
+  const slot = Object.entries(TEMPERAMENT_TENCENT).find(([, primary]) => primary === id);
+  if (slot) {
+    const activeReplacement = ACTIVE_TEMPERAMENT_TENCENT[slot[0]];
+    if (activeReplacement && activeReplacement !== id && isTencentVoiceAvailable(activeReplacement)) return activeReplacement;
+  }
+  const backup = TENCENT_VOICE_CANDIDATES.find((item) =>
+    item.voiceType !== id && item.gender === candidate.gender && item.language !== 'en' && item.language !== 'yue' && isTencentVoiceAvailable(item.voiceType),
+  );
+  return backup?.voiceType ?? null;
+}
 
 export const ALL_TEMPERAMENTS = new Set(Object.keys(TEMPERAMENTS));
 

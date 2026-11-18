@@ -122,8 +122,12 @@ export function resolveTTSProvider() {
 let tencentSdkReady = null;
 async function loadTencentClient() {
   if (tencentSdkReady) return tencentSdkReady;
-  const { default: tencentcloud } = await import('tencentcloud-sdk-nodejs');
-  const TtsClient = tencentcloud.tts.v20190823.Client;
+  const sdk = await import('tencentcloud-sdk-nodejs');
+  const ttsModule = sdk.tts ?? sdk.default?.tts;
+  const TtsClient = ttsModule?.v20190823?.Client;
+  if (typeof TtsClient !== 'function') {
+    throw new Error('腾讯云 SDK 未提供 TTS v20190823 客户端，请检查 tencentcloud-sdk-nodejs 安装版本。');
+  }
   const secretId = String(process.env.JX_TTS_TENCENT_SECRET_ID || '').trim();
   const secretKey = String(process.env.JX_TTS_TENCENT_SECRET_KEY || '').trim();
   if (secretId.length < 8 || secretKey.length < 8) {
@@ -137,6 +141,43 @@ async function loadTencentClient() {
   return tencentSdkReady;
 }
 
+/** 对指定腾讯 VoiceType 做真实合成探测，不写入用户作品，也不经过语义映射。 */
+export async function probeTencentVoiceType(voiceType, language = 'zh') {
+  const startedAt = Date.now();
+  try {
+    const client = await loadTencentClient();
+    const text = language === 'en'
+      ? 'Hello, this is a short voice availability test.'
+      : language === 'yue'
+        ? '\u4eca\u65e5\u5929\u6c23\u5e7e\u597d\uff0c\u6b61\u8fce\u4f7f\u7528\u7cb5\u8a9e\u914d\u97f3\u3002'
+        : '\u4eca\u5929\u5929\u6c14\u5f88\u597d\uff0c\u6b22\u8fce\u4f7f\u7528\u8bed\u97f3\u5408\u6210\u3002';
+    const response = await client.TextToVoice({
+      Text: text,
+      SessionId: randomUUID(),
+      ModelType: 1,
+      VoiceType: Number(voiceType),
+      Codec: 'mp3',
+      SampleRate: 16000,
+      Volume: 0,
+      Speed: 1,
+      PrimaryLanguage: language === 'en' ? 2 : 1,
+      EnableSubtitle: false,
+    });
+    const audioBytes = Buffer.from(String(response?.Audio || ''), 'base64');
+    if (audioBytes.length < 512) {
+      return { ok: false, errorCode: 'EMPTY_AUDIO', reason: '腾讯云返回的音频数据为空或过短。', latencyMs: Date.now() - startedAt };
+    }
+    return { ok: true, bytes: audioBytes.length, requestId: response?.RequestId || null, latencyMs: Date.now() - startedAt };
+  } catch (error) {
+    return {
+      ok: false,
+      errorCode: String(error?.code || error?.Code || 'TTS_PROBE_ERROR'),
+      reason: String(error?.message || error).slice(0, 240),
+      latencyMs: Date.now() - startedAt,
+    };
+  }
+}
+
 const tencentProvider = {
   name: 'tencent',
   label: '腾讯云 TTS（精品音色，800万免费额度）',
@@ -148,7 +189,8 @@ const tencentProvider = {
     } catch (e) {
       return { ok: false, reason: String(e?.message || e).slice(0, 200) };
     }
-    const voiceType = Number(voiceId) || 401001; // 未命中兜底大模型温柔女声
+    const voiceType = Number(voiceId);
+    if (!Number.isInteger(voiceType) || voiceType <= 0) return { ok: false, reason: `无效的腾讯 TTS VoiceType：${String(voiceId)}` };
     // 语速(LLM判定)：正常档=1.0 对应「4字/秒」基准。
     // 【关键】腾讯精品音色(101xxx)原生 Speed 几乎不生效（0.6~1.5 实测时长变化极小、被压扁），
     // 故这里请求固定 Speed=1，用 ffmpeg atempo 后处理实现真实保留音调的变速。
@@ -180,52 +222,82 @@ const tencentProvider = {
       if (Math.abs(eff - 1) > 0.001) await applyAtempo(outPath, eff); // 保留音调的真实变速
       return { ok: true };
     } catch (err) {
-      return { ok: false, reason: `腾讯云 TTS 错误: ${String(err?.message || err).slice(0, 200)}` };
+      const code = String(err?.code || err?.Code || '');
+      return { ok: false, reason: `腾讯云 TTS 错误 [${code}]: ${String(err?.message || err).slice(0, 200)}` };
     }
   },
 };
 
-// 语义音色名 → 腾讯精品音色（VoiceType）。
-// 输入两类：①抽象气质 key（f-warm 等，走 TEMPERAMENT_TENCENT）；②旧微软 ShortName
-// 遗留语义名（方言白名单仍在用），按性别/气质近似映射；都未命中落 101027 温柔女声。
-function mapSemanticVoiceToTencent(voiceId, _mood) {
+// LLM 优先返回腾讯真实 VoiceType 数字 ID；旧语义 key 仅为历史任务兼容，不再静默猜测。
+import { isTemperament, TEMPERAMENT_TENCENT, ACTIVE_TEMPERAMENT_TENCENT, TENCENT_VOICE_CANDIDATES, isTencentVoiceAvailable, getReplacementTencentVoiceType, getAvailableEnglishVoice } from './voices.js';
+
+function mapSemanticVoiceToTencent(voiceId, text = '') {
   const v = String(voiceId || '').trim();
-  if (v === 'cantonese' || v === '404000' || v === '101019') return 404000; // 腾讯超自然大模型2.0：云佳妍·广粤亲和女声
-  if (v === 'english-female' || v === '402000' || v === '1051') return 402000; // 腾讯超自然中英女声：云晓芙
-  if (v === 'english-male' || v === '402002' || v === '1050') return 402002; // 腾讯超自然中英男声：云大围
-  if (v === 'english') return 402000;
-  if (/^\d{4,6}$/.test(v)) return Number(v);
-  if (isTemperament(v)) return TEMPERAMENT_TENCENT[v] || 401001;
-  const lower = v.toLowerCase();
-  const explicit = {
-    'zh-cn-yunyangneural': 401002, // 大模型沉稳男
-    'zh-cn-yunjianneural': 401002, // 大模型磁性男
-    'zh-cn-yunxiineural': 401003, // 大模型阳光男
-    'zh-cn-yunxianeural': 401003, // 大模型阳光男
-    'zh-cn-xiaoxioneural': 401001, // 大模型温柔女
-    'zh-cn-xiaoyineural': 601000, // 大模型知性女
-    'zh-hk-wanlungneural': 401002,
-    'zh-hk-hiugaaineural': 404000, // 粤女→云佳妍
-    'zh-hk-hiumaanneural': 404000,
-    'zh-cn-liaoning-xiaobeineural': 401001,
-    'zh-cn-shaanxi-xiaonineural': 601000,
-    'zh-tw-yunjheneural': 401002,
-    'zh-tw-hsiaochenneural': 401001,
-    'zh-tw-hsiaoyuneural': 601000,
+  const direct = {
+    cantonese: 404000,
+    'english-female': 402000,
+    '1051': 402000,
+    'english-male': 402002,
+    '1050': 402002,
+    english: 402000,
   };
-  if (explicit[lower] !== undefined) return explicit[lower];
-  return /male|yun|wanlung|yunjhe/i.test(lower) ? 401002 : 401001;
+  if (Object.prototype.hasOwnProperty.call(direct, v)) {
+    const voiceType = direct[v];
+    if (isTencentVoiceAvailable(voiceType)) return voiceType;
+    if (['english-female', '1051', 'english'].includes(v)) {
+      const englishReplacement = getAvailableEnglishVoice('female');
+      if (englishReplacement) return englishReplacement;
+    }
+    if (['english-male', '1050'].includes(v)) {
+      const englishReplacement = getAvailableEnglishVoice('male');
+      if (englishReplacement) return englishReplacement;
+    }
+    const replacement = getReplacementTencentVoiceType(voiceType, text);
+    if (replacement) return replacement;
+    throw new Error(`TTS_VOICE_UNAVAILABLE: 腾讯音色 ${voiceType} 当前不可用且没有同语种替补`);
+  }
+  if (isTemperament(v) && !/^\d{4,9}$/.test(v)) {
+    const voiceType = ACTIVE_TEMPERAMENT_TENCENT[v];
+    if (Number.isInteger(voiceType) && isTencentVoiceAvailable(voiceType)) return voiceType;
+    const replacement = getReplacementTencentVoiceType(TEMPERAMENT_TENCENT[v], text);
+    if (replacement) return replacement;
+    throw new Error(`TTS_VOICE_UNAVAILABLE: 音色 ${v} 暂无可用的腾讯替补音色`);
+  }
+  if (/^\d{4,9}$/.test(v)) {
+    const voiceType = Number(v);
+    if (!TENCENT_VOICE_CANDIDATES.some((candidate) => candidate.voiceType === voiceType)) {
+      throw new Error(`TTS_VOICE_ID_UNKNOWN: 腾讯音色 ID ${voiceType} 不在白名单中`);
+    }
+    if (isTencentVoiceAvailable(voiceType)) return voiceType;
+    const replacement = getReplacementTencentVoiceType(voiceType, text);
+    if (replacement) return replacement;
+    throw new Error(`TTS_VOICE_UNAVAILABLE: 腾讯音色 ID ${voiceType} 当前不可用且没有同语种替补`);
+  }
+  const legacy = {
+    'zh-cn-yunyangneural': 403010,
+    'zh-cn-yunjianneural': 402002,
+    'zh-cn-yunxiineural': 403012,
+    'zh-cn-yunxianeural': 403009,
+    'zh-cn-xiaoxioneural': 402001,
+    'zh-cn-xiaoyineural': 403014,
+    'zh-hk-hiugaaineural': 404000,
+    'zh-hk-hiumaanneural': 404000,
+    'zh-cn-liaoning-xiaobeineural': 402001,
+    'zh-cn-shaanxi-xiaonineural': 403014,
+    'zh-tw-yunjheneural': 402002,
+    'zh-tw-hsiaochenneural': 402001,
+    'zh-tw-hsiaoyuneural': 403014,
+  };
+  const legacyVoice = legacy[v.toLowerCase()];
+  if (legacyVoice) return mapSemanticVoiceToTencent(String(legacyVoice));
+  throw new Error(`TTS_VOICE_ID_UNKNOWN: 未登记的腾讯音色 ID：${v || '(empty)'}`);
 }
 
-// ============ 语义音色 → 腾讯真实音色（唯一翻译口） ============
-import { isTemperament, TEMPERAMENT_TENCENT } from './voices.js';
-
-function mapVoiceFor(_providerName, voiceId) {
-  return mapSemanticVoiceToTencent(voiceId, '');
+export function mapVoiceFor(_providerName, voiceId, text = '') {
+  return mapSemanticVoiceToTencent(voiceId, text);
 }
 
 // —— 注册：仅腾讯一家 ——
 registerTTSProvider(tencentProvider);
 
-// 兜底说明：所有供应商在注册表中即时判定可用性，无强插兜底；链路耗尽返回失败由调用方静音兜底。
-export { mapVoiceFor };
+// 兜底说明：未知音色必须显式失败，禁止静默变成默认女声。

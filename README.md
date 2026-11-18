@@ -38,25 +38,43 @@ docs/
   product/      Product behavior and interaction rules
 ```
 
+## Runtime workflow
+
+1. The client uploads source files through POST /api/v1/assets.
+2. The director analyzes the prompt and uploaded asset metadata through POST /api/v1/director/plan and returns a structured plan.
+3. The user must click “确认方案并开始制作”. This submits POST /api/v1/jobs; merely sending the prompt creates a plan, not a render job.
+4. The PostgreSQL job queue and worker claim the job, run the selected media engine, render with FFmpeg, perform Auto-QC, and publish the MP4 to the user's works library.
+5. Uploaded source assets and generated outputs follow the configured retention/cleanup policy (the current default is 24 hours).
+
 ## Local development
+
+For one-command local startup on Windows, run `npm run dev:local` from this repository. It starts (or reuses) the project-local PGlite database, the API plus render worker, and the Vite web client as background Node processes. It verifies database/API/worker readiness and the frontend proxy before returning. Logs are written to `.local/logs`; the processes remain running after the command returns.
+
+The restored local V4 database is stored under `.local/pglite/data-recovered-20261117` and was rebuilt from the verified V2 production snapshot dated 2026-11-17. The previous local database and pre-recovery copies are retained separately; do not delete them until the restored database has been validated by the user.
+
 
 Requires Node.js 22+ and npm 10+.
 
 ```powershell
 Copy-Item .env.example .env
 npm install
+npm run db:migrate
+npm run start:api:local
 npm run dev:web
-npm run dev:api
 ```
 
-Web: http://localhost:5173
+The API requires a reachable PostgreSQL-compatible database and a writable local media directory. On the current Windows workstation, a persistent PGlite 18.6 compatibility database is staged under the ignored .local/pglite directory; start it in a separate terminal with npm run db:local before running migrations/API. PGlite is for local development only and is not a production PostgreSQL replacement. For production, use the supported native PostgreSQL service and production storage configuration.
+
+Web: http://127.0.0.1:5173
 
 API liveness: http://127.0.0.1:4100/health/live
 
-The responsive Web client is also the shared installable PWA experience. PC and APP use the same UI code, creation modes and API contracts; only layout adapts to screen size. The service worker caches the static shell and frontend assets only, and excludes API, authentication, upload and media routes.
+API readiness: http://127.0.0.1:4100/health/ready (requires a healthy database and an active worker).
 
-The current foundation intentionally does not submit real rendering jobs. The creation UI is an interaction shell until authentication, persistence, storage, task orchestration, and audited media adapters are implemented.
+The current local .env uses JX_AUTH_TEST=1; the development SMS code is 123456. It also uses PAY_SIMULATE=1 for local payment UI/testing. These are local-only settings: production startup rejects mock SMS and requires real payment credentials.
+
+The responsive Web client is also the shared installable PWA experience. PC and APP use the same UI code, creation modes and API contracts; only layout adapts to screen size. The service worker caches the static shell and frontend assets only, and excludes API, authentication, upload and media routes.
 
 ## Current milestone
 
-**Foundation / alpha.1** — independent repository, shared contracts/domain packages, secure API bootstrap, and responsive experience shell. Not production-ready and not connected to production services.
+**Alpha.1 — local integration available.** The independent V4 repository contains the authenticated upload/API flow, director planning, job queue/worker, FFmpeg renderer, Auto-QC, output delivery, local/COS storage adapters, and production guards. Build and automated test coverage exist, but this does not mean production deployment is complete: production still needs its own native PostgreSQL, durable media storage, live SMS/payment configuration, production secrets, and deployment verification.

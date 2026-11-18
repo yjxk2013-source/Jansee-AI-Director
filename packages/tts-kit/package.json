@@ -5,8 +5,12 @@
   "description": "简兮 (JANSEE) TTS 语音合成中台（腾讯云单通道，跨视频类型共用）",
   "type": "module",
   "main": "index.js",
+  "types": "index.d.ts",
   "exports": {
-    ".": "./index.js",
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
     "./tts.js": "./tts.js",
     "./voices.js": "./voices.js",
     "./ttsProvider.js": "./ttsProvider.js",

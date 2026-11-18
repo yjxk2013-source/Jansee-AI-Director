@@ -38,9 +38,26 @@ export function createPgOutputStore(pool: Pool): OutputStore {
     async createOutput(output: NewOutput) {
       const expiresAt = output.expiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000);
       const result = await pool.query<OutputRow>(
-        `INSERT INTO generated_outputs
+        `WITH owned_job AS (
+           SELECT id FROM generation_jobs
+           WHERE id = $1 AND user_id = $2 AND worker_id = $10 AND status = 'quality-check'
+           FOR UPDATE
+         )
+         INSERT INTO generated_outputs
           (job_id, user_id, storage_key, mime_type, size_bytes, duration_ms, width, height, status, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ready', $9)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, 'ready', $9
+         WHERE $10::text IS NULL OR EXISTS (SELECT 1 FROM owned_job)
+         ON CONFLICT (storage_key) DO UPDATE SET
+           job_id = EXCLUDED.job_id,
+           user_id = EXCLUDED.user_id,
+           mime_type = EXCLUDED.mime_type,
+           size_bytes = EXCLUDED.size_bytes,
+           duration_ms = EXCLUDED.duration_ms,
+           width = EXCLUDED.width,
+           height = EXCLUDED.height,
+           status = 'ready',
+           expires_at = EXCLUDED.expires_at,
+           deleted_at = NULL
          RETURNING *`,
         [
           output.jobId,
@@ -52,14 +69,16 @@ export function createPgOutputStore(pool: Pool): OutputStore {
           output.width ?? null,
           output.height ?? null,
           expiresAt,
+          output.workerId ?? null,
         ],
       );
-      return mapOutput(result.rows[0]!);
+      if (!result.rows[0]) throw new Error(output.workerId ? "WORKER_LEASE_LOST" : "OUTPUT_INSERT_FAILED");
+      return mapOutput(result.rows[0]);
     },
 
     async listUserOutputs(userId: string) {
       const result = await pool.query<OutputRow>(
-        "SELECT * FROM generated_outputs WHERE user_id = $1 AND status = 'ready' AND deleted_at IS NULL ORDER BY created_at DESC",
+        "SELECT * FROM generated_outputs WHERE user_id = $1 AND status = 'ready' AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > now()) ORDER BY created_at DESC",
         [userId],
       );
       return result.rows.map(mapOutput);
@@ -67,11 +86,33 @@ export function createPgOutputStore(pool: Pool): OutputStore {
 
     async findOutputById(userId: string, outputId: string) {
       const result = await pool.query<OutputRow>(
-        "SELECT * FROM generated_outputs WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL LIMIT 1",
+        "SELECT * FROM generated_outputs WHERE user_id = $1 AND id = $2 AND status = 'ready' AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > now()) LIMIT 1",
         [userId, outputId],
       );
       const row = result.rows[0];
       return row ? mapOutput(row) : null;
+    },
+
+    async incrementDownloadCount(userId: string, outputId: string) {
+      await pool.query(
+        "UPDATE generated_outputs SET download_count = download_count + 1 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL",
+        [outputId, userId],
+      );
+    },
+
+    async findExpiredOutputs(now: Date, limit = 100) {
+      const result = await pool.query<{ id: string; storage_key: string }>(
+        "SELECT id, storage_key FROM generated_outputs WHERE status = 'ready' AND deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= $1 ORDER BY expires_at ASC LIMIT $2",
+        [now, Math.max(1, Math.min(500, Math.trunc(limit)))],
+      );
+      return result.rows.map((row) => ({ id: row.id, storageKey: row.storage_key }));
+    },
+
+    async markOutputExpired(outputId: string, now: Date) {
+      await pool.query(
+        "UPDATE generated_outputs SET status = 'expired', deleted_at = $2 WHERE id = $1 AND status = 'ready' AND deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= $2",
+        [outputId, now],
+      );
     },
   };
 }

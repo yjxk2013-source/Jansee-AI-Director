@@ -263,7 +263,7 @@ export async function cutSegmentByRanges({ videoFile, keepRanges = [], taskDir, 
  *   onProgress    (stage:string) => void
  * @returns {Promise<{finalPath, durationSec, plannedSec, cutSec, cuesCount}>}
  */
-export async function composeSpeechcut({ videoFile, taskDir, words = [], deletedStarts = new Set(), durationSec = 0, pauseCuts = [], introFile = null, onProgress }) {
+export async function composeSpeechcut({ videoFile, taskDir, words = [], deletedStarts = new Set(), durationSec = 0, pauseCuts = [], introFile = null, subtitlesEnabled = true, bgmEnabled = true, onProgress }) {
   const setp = (s) => { if (typeof onProgress === 'function') onProgress(s); };
 
   // 0) 时长复核：以服务端探测为准（与传入值偏差大时以探测值纠正）
@@ -294,13 +294,15 @@ export async function composeSpeechcut({ videoFile, taskDir, words = [], deleted
   // 3) BGM：曲库缺失自动降级为无 BGM，不因此失败（任务书要求）
   setp('正在生成字幕和混合背景音乐');
   let bgm = null;
-  try {
-    bgm = await selectBgmByEmotion(
-      BGM_DEFAULT_EMOTION,
-      cues.map((c) => ({ start: c.audioStart, end: c.audioEnd })),
-    );
-  } catch (e) {
-    console.warn(`[speechcut] BGM 选曲失败，降级为无 BGM：${e.message}`);
+  if (bgmEnabled) {
+    try {
+      bgm = await selectBgmByEmotion(
+        BGM_DEFAULT_EMOTION,
+        cues.map((c) => ({ start: c.audioStart, end: c.audioEnd })),
+      );
+    } catch (e) {
+      console.warn(`[speechcut] BGM 选曲失败，降级为无 BGM：${e.message}`);
+    }
   }
 
   // 4) 单次 filter_complex：逐保留段 trim（v/a 同步）→ 双机位景别推拉跳切平滑 → 段首尾 15ms 微淡化防爆音 → concat → 烧字幕 → 混 BGM
@@ -357,11 +359,11 @@ export async function composeSpeechcut({ videoFile, taskDir, words = [], deleted
 
   // 2. 字幕（发丝字体，整句完整呈现，平稳淡入绝不逐字乱蹦；drawtext 的 fontfile 使用相对 cwd 路径规避 Windows 盘符冒号转义）
   const relFonts = path.relative(taskDir, FONTS_DIR).replace(/\\/g, '/');
-  const dtFilters = buildDrawtextFilters(cues, `${relFonts}/${FONT_FILE}`, {
+  const dtFilters = subtitlesEnabled ? buildDrawtextFilters(cues, `${relFonts}/${FONT_FILE}`, {
     motion: 'smooth_fade',
     layout: 'bottom_capsule',
     maxPerLine: 18,
-  });
+  }) : [];
   filters.push(`[vcat]${dtFilters.length ? dtFilters.join(',') + ',' : ''}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[vtxt]`);
 
   // 3. 开场微光花字包装（共享层 @jansee/intro-kit，前 2.5s 双向羽化微光排版）
@@ -433,5 +435,6 @@ export async function composeSpeechcut({ videoFile, taskDir, words = [], deleted
     plannedSec,
     cutSec: Number(plan.cutTotal.toFixed(3)),
     cuesCount: cues.length,
+    subtitleTimeline: subtitlesEnabled ? cues.map((cue) => ({ start: cue.audioStart, end: cue.audioEnd })) : [],
   };
 }

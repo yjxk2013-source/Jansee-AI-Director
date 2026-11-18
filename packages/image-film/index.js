@@ -135,6 +135,7 @@ export async function produceImageFilm({ taskId, taskDir, materials, cut, voiceI
         prep 失败不阻断——renderImageFilm 没拿到 prepared 会走自带的全流程内联路径。 —— */
   onStage({ progress: 25, stageText: '正在逐镜合成配音...' });
   const filmWorkDir = path.join(taskDir, '.film-work');
+  // 合规收束卡不是可选营销 CTA：导演模型不得通过 ending_on=false 将其省略。
   const filmCta = {
     scene: sceneForEngine(scene),
     endingId: cut?.ending_id || undefined,
@@ -154,6 +155,7 @@ export async function produceImageFilm({ taskId, taskDir, materials, cut, voiceI
     pairingId: effectivePairingId,
     seed: seedFromTaskId(taskId),
     cta: filmCta,
+    subtitles: cut?.subtitles_on !== false,
     workDir: filmWorkDir,
     onProgress: (e) => { if (e && e.stage) engineMark(e.stage); },
   }).catch((err) => {
@@ -245,6 +247,7 @@ export async function produceImageFilm({ taskId, taskDir, materials, cut, voiceI
       preset: PRESET_OVERRIDE,
       seed: seedFromTaskId(taskId),
       cta: filmCta,
+      subtitles: cut?.subtitles_on !== false,
       audio: { voiceClips, bgm },
       metaTags,
       outputPath: path.join(taskDir, 'final.mp4'),

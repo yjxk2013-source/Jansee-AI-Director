@@ -142,14 +142,16 @@ export function planImageFilm({
   pairingId,
   seed = 1,
   style = {},
-  fps = FILM_DEFAULTS.fps,
   cta = null,
+  subtitles = true,
 } = {}) {
   if (!Array.isArray(shots) || shots.length === 0) throw new Error('planImageFilm: shots 不能为空');
   if (!Array.isArray(images) || images.length !== shots.length) {
     throw new Error(`planImageFilm: images(${images?.length}) 必须与 shots(${shots.length}) 一一对应`);
   }
 
+  // V2 实测基线：1080P 图片成片固定 24 FPS，不开放逐任务覆盖。
+  const fps = FILM_DEFAULTS.fps;
   const rand = mulberry32(seed);
   /* 洞位按第一张图的比例定，全片锁定。逐镜换洞位等于每镜重新排版，画面会跳版。 */
   const firstRatio = images[0].width / images[0].height;
@@ -219,7 +221,7 @@ export function planImageFilm({
      末镜字幕要提前在 fadeBlack 之前收掉，否则它会跟着画面一起被淡掉，
      变成"字在变暗但还没消失"的糊状残影。 */
   const subtitleCards = [];
-  timeline.forEach((seg, i) => {
+  if (subtitles) timeline.forEach((seg, i) => {
     const text = String(shots[i].line ?? shots[i].subtitle ?? '').trim();
     if (!text) return;
     const prevTrans = i > 0 ? timeline[i - 1].transition : null;
@@ -234,8 +236,8 @@ export function planImageFilm({
     }
   });
 
-  /* 结尾卡：文案与骨架都由同一颗 seed 决定（传入 cta 才会抽） */
-  const ending = cta ? planEnding(rand, cta) : null;
+  /* 合规结尾收束卡：文案与骨架都由同一颗 seed 决定，始终生成。 */
+  const ending = planEnding(rand, cta || {});
   return {
     slot,
     layout,
@@ -654,10 +656,12 @@ export async function prepareImageFilm({
   seed = 1,
   style = {},
   cta = null,
+  subtitles = true,
   workDir,
   onProgress = null,
 } = {}) {
   if (!Array.isArray(shots) || !shots.length) throw new Error('prepareImageFilm: shots 不能为空');
+  cta = cta || {};
   if (!workDir) throw new Error('prepareImageFilm: 缺少 workDir（必须与 renderImageFilm 同一目录）');
   const dir = workDir;
   mkdirSync(dir, { recursive: true });
@@ -670,7 +674,7 @@ export async function prepareImageFilm({
     return { path: s.imagePath, width: meta.width, height: meta.height };
   }));
 
-  const plan = planImageFilm({ shots, images, layoutId, pairingId, seed, style, fps: FILM_DEFAULTS.fps, cta });
+  const plan = planImageFilm({ shots, images, layoutId, pairingId, seed, style, cta, subtitles });
   if (onProgress) onProgress({ stage: 'plan', plan });
 
   /* —— 预缩放源图（与 renderImageFilm 内联路径同口径，见其注释） —— */
@@ -756,8 +760,8 @@ export async function renderImageFilm({
    * 15 款成品资产（3 场景 × 5 款）按 seed 从对应场景里抽一款，引擎不自带任何尾句。
    */
   cta = null,
+  subtitles = true,
   audio = null,
-  fps = FILM_DEFAULTS.fps,
   crf = FILM_DEFAULTS.crf,
   preset = FILM_DEFAULTS.preset,
   ffmpegPath = ffmpegStatic,
@@ -767,6 +771,11 @@ export async function renderImageFilm({
 } = {}) {
   if (!outputPath) throw new Error('renderImageFilm: 缺少 outputPath');
   if (!Array.isArray(shots) || !shots.length) throw new Error('renderImageFilm: shots 不能为空');
+  // 合规收束卡始终存在；CTA 参数只提供场景与品牌信息，不承担开关职责。
+  cta = cta || {};
+
+  // 与 V2 图片成片的实测基线保持一致：1080P 固定 24 FPS，不接受调用方覆盖。
+  const fps = FILM_DEFAULTS.fps;
 
   let dir;
   let images;
@@ -794,7 +803,7 @@ export async function renderImageFilm({
     }));
   }
 
-  const plan = planImageFilm({ shots, images, layoutId, pairingId, seed, style, fps, cta });
+  const plan = planImageFilm({ shots, images, layoutId, pairingId, seed, style, cta, subtitles });
 
   /* 守卫：prepared 的产物是在"占位时长"下生成的，但几何/卡片/结尾都不依赖时长
      （随机抽取只吃 seed 与镜数，字幕分组只看字数）。两份 plan 必须一致，

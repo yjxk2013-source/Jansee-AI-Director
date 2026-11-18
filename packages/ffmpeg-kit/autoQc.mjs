@@ -32,6 +32,42 @@ function readMediaStderr(file) {
   }
 }
 
+
+function hasAigcMetadata(mediaStderr) {
+  const lines = String(mediaStderr || "").split(String.fromCharCode(10));
+  const tag = (key) => {
+    const line = lines.find((item) => item.trimStart().startsWith(key));
+    const colon = line ? line.indexOf(":") : -1;
+    return colon >= 0 ? line.slice(colon + 1).trim() : "";
+  };
+  const produceId = tag("ProduceID");
+  const comment = tag("comment");
+  return Boolean(
+    tag("Label") === "AIGC"
+    && tag("ContentProducer") === "Jansee"
+    && produceId
+    && tag("ReservedCode1") === "JANSEE"
+    && tag("title").includes("AI 生成视频")
+    && comment.includes("AI-Generated:true")
+    && comment.includes(`ContentID:${produceId}`)
+    && tag("ai_generated") === "1"
+    && tag("provider") === "Jansee"
+    && tag("content_id") === produceId
+  );
+}
+function validateSubtitleTimeline(timeline, durationSec) {
+  if (!Array.isArray(timeline)) return { checked: false, cueCount: 0, invalidCount: 0 };
+  let invalidCount = 0;
+  let previousEnd = -1;
+  for (const cue of timeline) {
+    const start = Number(cue?.start);
+    const end = Number(cue?.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > durationSec + 0.2 || (previousEnd >= 0 && start < previousEnd - 0.08)) invalidCount += 1;
+    if (Number.isFinite(end)) previousEnd = Math.max(previousEnd, end);
+  }
+  return { checked: true, cueCount: timeline.length, invalidCount };
+}
+
 /**
  * 对渲染生成的 MP4 文件执行自动质检 (Auto-QC)
  * @param {string} filePath 待检测的视频绝对路径
@@ -76,6 +112,12 @@ export async function performAutoQc(filePath, options = {}) {
   const durationSec = probeDurationSec(filePath);
   const videoSize = probeVideoSize(filePath);
   const hasAudio = hasAudioStream(filePath);
+
+  const subtitleCheck = validateSubtitleTimeline(options.subtitleTimeline, durationSec);
+  if (subtitleCheck.checked && subtitleCheck.invalidCount > 0) {
+    errors.push('[Auto-QC BLOCKER] Subtitle timeline contains ' + subtitleCheck.invalidCount + ' invalid or out-of-window cues');
+    suggestedCorrections.push({ issue: 'SUBTITLE_TIME_WINDOW_INVALID', action: 'REBUILD_SUBTITLE_TIMELINE' });
+  }
 
   if (!Number.isFinite(durationSec) || durationSec <= 0) {
     errors.push('[Auto-QC] 视频时长探测失败或为 0s（文件格式可能损坏）');
@@ -139,22 +181,8 @@ export async function performAutoQc(filePath, options = {}) {
     }
   }
 
-  // 3. 检查国标 AIGC 标识
-  let hasAigcUdta = false;
-  try {
-    if (mediaStderr.includes('AIGC') || mediaStderr.includes('Jansee') || mediaStderr.includes('ai-generated')) {
-      hasAigcUdta = true;
-    } else {
-      const fd = fs.openSync(filePath, 'r');
-      const buf = Buffer.alloc(Math.min(stat.size, 8192));
-      fs.readSync(fd, buf, 0, buf.length, 0);
-      fs.closeSync(fd);
-      const str = buf.toString('utf8');
-      if (str.includes('AIGC') || str.includes('Jansee') || str.includes('udta')) {
-        hasAigcUdta = true;
-      }
-    }
-  } catch { }
+  // Validate the complete JANSEE AIGC metadata set exposed by the MP4 container; no media decode is performed.
+  const hasAigcUdta = hasAigcMetadata(mediaStderr);
 
   if (options.requireUdtaAigc && !hasAigcUdta) {
     errors.push('[Auto-QC BLOCKER] 显式要求国标合规，但未能检测到 MP4 udta AIGC 隐式合规元数据');
@@ -192,6 +220,7 @@ export async function performAutoQc(filePath, options = {}) {
         codec: audioCodec,
       } : null,
       hasAigcUdta,
+      subtitleTimeline: subtitleCheck,
       checkedAt: new Date().toISOString()
     },
     warnings,

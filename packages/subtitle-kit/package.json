@@ -11,5 +11,8 @@
     "./subtitle.js": "./subtitle.js",
     "./plan.js": "./plan.js",
     "./*": "./*"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
   }
 }

@@ -7,6 +7,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
 import { mapVoiceFor, resolveTTSProvider } from './ttsProvider.js';
+import { markTencentVoiceUnavailable } from './voices.js';
 /* 不建缓存池（2026-10-25 定版）：台词是 LLM 每次现写的，同文本几乎不会复现，
    生产命中率≈0；缓存反而引入「缓存命中掩盖供应商失败」的 bug 类别（E5 教训）。
    每一 句都真实调腾讯，失败走既有重试 + 静音兜底。 */
@@ -20,9 +21,16 @@ import { mapVoiceFor, resolveTTSProvider } from './ttsProvider.js';
 // 正常语速对应约 4 字/秒 → 每字 0.25 秒。手动固定，避免纯经验值漂移。
 const SECONDS_PER_CHAR = 1 / 4;
 
+function clampSpeechSpeed(value) {
+  const speed = Number(value);
+  if (!Number.isFinite(speed) || speed <= 0) return 1;
+  return Math.min(1.25, Math.max(0.85, speed));
+}
+
 function resolveVoice(_mood, voiceId) {
   const vid = String(voiceId || '').trim();
-  return vid || 'f-warm';
+  if (!/^\d{4,9}$/.test(vid)) throw new Error('TTS_VOICE_ID_REQUIRED: 导演必须明确提供腾讯云真实 VoiceType 数字 ID');
+  return vid;
 }
 
 // 用 ffmpeg -i 解析音频时长（秒）；ffmpeg -i 无输出文件必然非零退出，需在 catch 里读 stderr
@@ -41,39 +49,47 @@ export function audioDurationSec(file) {
 // 句级配音统一出口：走「TTS 供应商抽线层」（ttsProvider.js）。
 // 收敛定版（2026-10-24）：唯一供应商=腾讯云，无主备链。
 // 返回 true=成功/生成出非空音频，false=失败（由调用方静音兜底）。签名与历史一致，供音色试听接口复用。
+function isVoiceUnavailableFailure(reason) {
+  return /InvalidParameterValue\.VoiceType|VoiceTypeNotFound|NoSuchVoice|VoiceNotFound|VoiceUnavailable|VoiceNotSupported|UnsupportedVoiceType/i.test(String(reason || ''));
+}
+
 export async function synthViaNode(text, mood, voiceId, outPath, speed = 1) {
   const semantic = resolveVoice(mood, voiceId);
   const { all } = resolveTTSProvider();
   for (const provider of all) {
-    const voice = mapVoiceFor(provider.name, semantic);
-    const res = await provider.synthesize({ text, mood, voiceId: voice, outPath, speed });
-    if (res?.ok) {
-      // 若实际走了备胎（不是列表第一个），记录一笔，便于确认兜底路径被触发
-      if (all.length > 1 && provider !== all[0]) {
-        console.warn(`[TTS] 供应商 "${all[0].name}" 失败，已自动回落 ${provider.name} 出音。`);
+    let lastReason = 'unknown';
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const voice = mapVoiceFor(provider.name, semantic, text);
+      const res = await provider.synthesize({ text, mood, voiceId: voice, outPath, speed });
+      if (res?.ok) return true;
+      lastReason = res?.reason || 'unknown';
+      if (!isVoiceUnavailableFailure(lastReason)) break;
+      try {
+        await markTencentVoiceUnavailable(voice, lastReason);
+      } catch (error) {
+        console.error('[TTS] voice disabled in memory, but health database update failed:', error);
       }
-      return true;
+      const replacement = mapVoiceFor(provider.name, semantic, text);
+      if (replacement === voice) break;
+      console.warn('[TTS] Tencent VoiceType ' + voice + ' failed live synthesis; disabled immediately and switched to ' + replacement + '.');
     }
     if (all.length > 1) {
-      console.warn(
-        `[TTS] 供应商 "${provider.name}" 配音失败（尝试第 ${all.indexOf(provider) + 1}/${all.length}）：`,
-        res?.reason || 'unknown',
-      );
+      console.warn('[TTS] provider ' + provider.name + ' failed (attempt ' + (all.indexOf(provider) + 1) + '/' + all.length + '):', lastReason);
     } else {
-      console.warn(`[TTS] 供应商 "${provider.name}" 配音失败：`, res?.reason || 'unknown');
+      console.warn('[TTS] provider ' + provider.name + ' failed:', lastReason);
     }
   }
   return false;
 }
-
-// 批量：逐句合成 → 落盘，返回 [{file, durationSec, shotIndex, content, audioStart, audioEnd}]
-// 每句失败静音兜底（file='' durationSec=0），不阻断出片。
 export async function synthesizeLines(shots, voiceControl, taskDir) {
   const ttsDir = path.join(taskDir, 'tts');
   await fs.mkdir(ttsDir, { recursive: true });
   const mood = voiceControl?.mood || '';
   const voiceId = voiceControl?.voiceId || '';
-  const speed = Number(voiceControl?.speed) > 0 ? Number(voiceControl.speed) : 1;
+  const speed = clampSpeechSpeed(voiceControl?.speed);
+  const firstText = shots.find((shot) => String(shot.content || '').trim())?.content || '';
+  const resolvedVoiceType = mapVoiceFor('tencent', resolveVoice(mood, voiceId), firstText);
+  console.info(`[TTS] selected voice_id=${voiceId} VoiceType=${resolvedVoiceType} speech_speed=${speed.toFixed(2)}`);
   const results = [];
   // 逐句 TTS 并行合成（执行层提速，不改变音色/时长/字幕逻辑）。
   // 不探测锁定：每句直接走 synthViaNode 的「主供应商→备供应商」failover，
@@ -83,7 +99,7 @@ export async function synthesizeLines(shots, voiceControl, taskDir) {
   const synthOne = async (i) => {
     const text = (shots[i].content || '').trim();
     // V2 逐镜语速：句级 speed 优先（结构骨架 fast 段微提/慢段微降），无句级值回落全片 speed
-    const shotSpeed = Number(shots[i].speed) > 0 ? Number(shots[i].speed) : speed;
+    const shotSpeed = clampSpeechSpeed(Number(shots[i].speed) > 0 ? Number(shots[i].speed) : speed);
     // 逐句独立子目录：部分供应商实现固定输出文件名再 rename，若并发句共用同一目录会互相覆盖
     // ⇒ 每句一个独立子目录，杜绝并发抢写同名文件。
     const dir = path.join(ttsDir, `s${String(i + 1).padStart(2, '0')}`);
@@ -239,7 +255,7 @@ export function fineSplit(text, targetSpan, speed = 1) {
 // opts.targetSpanSec>0：把文案「分句平铺」到该时长（每句原速、仅拉开句间留白，让最后一句恰在目标时长结尾），供铺满整段视频。
 export async function buildTtsAudio(cwd, text, voiceId, opts = {}) {
   // 语速（LLM 判定：>1 快语速、<1 慢语速）：直接影响每字实测朗读时长，故估算要用速度折算
-  const speed = Number(opts?.speed) > 0 ? Number(opts.speed) : 1;
+  const speed = clampSpeechSpeed(opts?.speed);
   // 文案明显短于目标时长时，自动切成更多小句，让分句平铺更均匀、句间留白不致过大
   const targetSpan0 = Number(opts?.targetSpanSec) > 0 ? Number(opts.targetSpanSec) : 0;
   const estVoice0 = (String(text || '').replace(/\s+/g, '').length * SECONDS_PER_CHAR) / speed;

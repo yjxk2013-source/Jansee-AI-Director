@@ -27,6 +27,7 @@ import { buildAtempoFilter } from '@jansee/ffmpeg-kit/atempo.mjs';
 import { buildIntroOverlayFilter } from '@jansee/intro-kit';
 import { buildSubtitleCues } from './keepOriginal.js'; // 「上传视频-保留原声-核对字幕」共享模块
 import { videoDurationSec } from './slicer.js';
+import { hasAudioStream } from '@jansee/ffmpeg-kit/probe.mjs';
 import { buildDrawtextFilters, buildAiBadgeOverlay } from '@jansee/subtitle-kit/subtitle.js';
 import { aiMetaArgs } from '@jansee/subtitle-kit/aiBadge.js';
 import { audioDurationSec, buildTtsAudio } from '@jansee/tts-kit/tts.js';
@@ -41,8 +42,15 @@ const COMMON_FPS = 25;
 
 // 简兮 (JANSEE) 短视频黄金标准规范：出片底座恒定硬锁定为 1080×1920 (9:16 竖屏)
 // 适配抖音、视频号、小红书、TikTok。横屏素材等比居中自适应适配，绝不拉伸变形
-const CANVAS_W = 1080;
-const CANVAS_H = 1920;
+function resolveCanvas(aspectRatio = '9:16') {
+  switch (aspectRatio) {
+    case '16:9': return { width: 1920, height: 1080 };
+    case '1:1': return { width: 1080, height: 1080 };
+    case '4:3': return { width: 1440, height: 1080 };
+    case '9:16':
+    default: return { width: 1080, height: 1920 };
+  }
+}
 
 function runFfmpeg(args, cwd) {
   return new Promise((resolve, reject) => {
@@ -64,7 +72,7 @@ function runFfmpeg(args, cwd) {
 const rel = (cwd, p) => path.relative(cwd, p).replace(/\\/g, '/');
 
 // 单图/多图 → 固定时长视频轨（每张 ~12s，恒定硬锁定 1080x1920 竖版画布）
-async function buildImageVideo(cwd, imageFiles) {
+async function buildImageVideo(cwd, imageFiles, canvas) {
   const tmp = path.join(cwd, 'sb_imgs');
   await fsp.mkdir(tmp, { recursive: true });
   await Promise.all(
@@ -74,7 +82,7 @@ async function buildImageVideo(cwd, imageFiles) {
     })
   );
   const pattern = rel(cwd, path.join(tmp, 'img%03d.png'));
-  const vf = `scale=${CANVAS_W}:${CANVAS_H}:force_original_aspect_ratio=decrease,pad=${CANVAS_W}:${CANVAS_H}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
+  const vf = `scale=${canvas.width}:${canvas.height}:force_original_aspect_ratio=decrease,pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
   const dur = (SB_PER_IMAGE_SEC * imageFiles.length).toFixed(2);
   const out = path.join(cwd, 'sb_img_seq.mp4');
   await runFfmpeg(
@@ -103,47 +111,36 @@ async function buildImageVideo(cwd, imageFiles) {
 }
 
 // 任意视频 → 统一 1080x1920 竖屏画布 / 25fps 的归一化视频（保证后续 concat 兼容）；默认保留原声音轨
-async function normalizeVideo(cwd, videoFile) {
+async function normalizeVideo(cwd, videoFile, canvas) {
   const out = path.join(cwd, `sb_norm_${Math.random().toString(36).slice(2, 8)}.mp4`);
-  const vf = `scale=${CANVAS_W}:${CANVAS_H}:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,pad=${CANVAS_W}:${CANVAS_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p`;
-  await runFfmpeg(
-    [
-      '-nostdin',
-      '-y',
-      '-i',
-      rel(cwd, videoFile),
-      '-vf',
-      vf,
-      '-r',
-      String(COMMON_FPS),
-      '-c:v',
-      'libx264',
-      '-pix_fmt',
-      'yuv420p',
-      '-colorspace',
-      'bt709',
-      '-color_primaries',
-      'bt709',
-      '-color_trc',
-      'bt709',
-      '-color_range',
-      'tv',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '20',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '160k',
-      '-ar',
-      '44100',
-      '-ac',
-      '2',
-      rel(cwd, out),
-    ],
-    cwd,
+  const vf = `scale=${canvas.width}:${canvas.height}:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p`;
+  const hasAudio = hasAudioStream(videoFile);
+  const args = ['-nostdin', '-y', '-i', rel(cwd, videoFile)];
+  if (!hasAudio) {
+    // 分镜素材可能没有音轨；补一条与画面等长的静音轨，保证后续 acrossfade/原声路径不会引用不存在的 [0:a]。
+    args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
+  }
+  args.push(
+    '-map', '0:v:0',
+    ...(hasAudio ? ['-map', '0:a:0'] : ['-map', '1:a:0']),
+    '-vf', vf,
+    '-r', String(COMMON_FPS),
+    '-c:v', 'libx264',
+    '-pix_fmt', 'yuv420p',
+    '-colorspace', 'bt709',
+    '-color_primaries', 'bt709',
+    '-color_trc', 'bt709',
+    '-color_range', 'tv',
+    '-preset', 'veryfast',
+    '-crf', '20',
+    '-c:a', 'aac',
+    '-b:a', '160k',
+    '-ar', '44100',
+    '-ac', '2',
+    ...(!hasAudio ? ['-shortest'] : []),
+    rel(cwd, out),
   );
+  await runFfmpeg(args, cwd);
   return out;
 }
 
@@ -269,7 +266,7 @@ async function composeShotWithSubs(cwd, baseVideo, baseDur, audioKind, audioFile
  *   subtitles   仅 asr 模式：逐镜校正后字幕分段 [{start,end,text}][]
  * @returns {Promise<{output, durationSec}>}
  */
-export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgmPath, subtitles, onProgress, speed = 1, introFile }) {
+export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgmPath, subtitles, onProgress, speed = 1, introFile, aspectRatio = '9:16' }) {
   const setp = (p, stage) => {
     if (typeof onProgress === 'function') onProgress(Math.max(0, Math.min(100, p)), stage);
   };
@@ -279,7 +276,8 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
   if (shots.length > 20) throw new Error('分镜数量不能超过 20');
 
   setp(5, '准备分镜素材');
-  console.log(`[JANSEE STORYBOARD] 出片底座恒定硬锁定: ${CANVAS_W}x${CANVAS_H} (9:16 竖屏带货黄金标准)`);
+  const canvas = resolveCanvas(aspectRatio);
+  console.log(`[JANSEE STORYBOARD] 输出画幅: ${canvas.width}x${canvas.height} (${aspectRatio})`);
 
   const bases = [];
   for (let i = 0; i < shots.length; i++) {
@@ -287,10 +285,10 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
     let baseVideo;
     if (s.mediaType === 'image') {
       if (!s.imageFiles?.length) throw new Error(`分镜 ${i + 1} 缺少图片素材`);
-      baseVideo = await buildImageVideo(taskDir, s.imageFiles);
+      baseVideo = await buildImageVideo(taskDir, s.imageFiles, canvas);
     } else {
       if (!s.file) throw new Error(`分镜 ${i + 1} 缺少视频素材`);
-      baseVideo = await normalizeVideo(taskDir, s.file); // 保留原声（asr/无台词分镜需要）
+      baseVideo = await normalizeVideo(taskDir, s.file, canvas); // 保留原声（asr/无台词分镜需要）
     }
     const d = videoDurationSec(baseVideo);
     if (!Number.isFinite(d) || d <= 0) throw new Error(`分镜 ${i + 1} 无法读取时长`);
@@ -411,7 +409,7 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
   // AI 显式标识（国标 GB 45438-2025 两段式）：开头2.5s「AI 生成」+ 结尾2.5s「本视频由 AI 生成 · JANSEE」，字号=短边5%
   const relFonts = path.relative(taskDir, FONTS_DIR).replace(/\\/g, '/');
   /* AI 角标：字体真源在共享层 aiBadge.js，不再传字体路径 */
-  const badgeSegs = buildAiBadgeOverlay(null, composedLen, Math.min(CANVAS_W, CANVAS_H), {
+  const badgeSegs = buildAiBadgeOverlay(null, composedLen, Math.min(canvas.width, canvas.height), {
     inLabel: currentVBase,
     outLabel: 'vout',
   });

@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomInt } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { CreationMode } from "@jansee/contracts";
 // @ts-expect-error anchor-kit has no bundled type declarations
 import { rankAnchors, HOST_LIBRARY, LOCAL_ROLES, LOCAL_ROLE_COMPAT, getAnchor, getDna, compatAnchors, SELL_VARIANTS, ANCHOR_REDLINE_MD } from "@jansee/anchor-kit";
-// @ts-expect-error tts-kit has no bundled type declarations
-import { detectUserVoiceIntent, TEMPERAMENTS, CANTONESE_DIALECT, ENGLISH_VOICES } from "@jansee/tts-kit";
+import { detectUserVoiceIntent, CANTONESE_DIALECT, ENGLISH_VOICES, getAvailableTencentVoiceCandidates } from "@jansee/tts-kit";
 // @ts-expect-error prompts/index.js is plain JS module
 import { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES } from "../prompts/index.js";
 import type { DirectorPlanResolvedInput } from "./director.ts";
@@ -46,6 +46,10 @@ const SELL_PERSONA_MD = safeReadFile("director-sell.md");
 const LOCAL_PERSONA_MD = safeReadFile("director-local.md");
 const STORYBOARD_DIRECTOR_MD = safeReadFile("storyboard-director.md");
 const PUBLISH_RULES_MD = safeReadFile("publish-rules.md");
+// Keep global constitution principles, excluding its legacy JSON schema (V4 owns the output contract).
+const CONSTITUTION_RULES_MD = CONSTITUTION_MD.split(/^# ==================== 2\..*$/m)[0]!.split(/\r?\n/).filter((line) => !/^[1357]\./.test(line.trim())).join("\n").trim();
+// Add storyboard constraints without the legacy output schema.
+const STORYBOARD_CORE_MD = STORYBOARD_DIRECTOR_MD.split(/^# ==================== 3\..*$/m)[0]!.trim();
 
 const COMMERCE_REGEX = /(保暖|打底|衣服|裤|裙|鞋|包|手表|机械表|数码|手机|电脑|美妆|护肤|面霜|精华|防晒|口红|耳机|音响|水杯|保温杯|炒锅|收纳|零食|特产|材质|做工|尺码|面料|版型|修身|显瘦|加厚|防风|防水|透气|现货|性价比|包邮|秒杀|福利|活动价|特惠|买一赠|拍下|下单|到手价|正品|专柜|带货|同款|推荐买|值得入|神器|好物)/i;
 const LOCAL_REGEX = /(老店|老字号|餐馆|火锅|烤鸭|烧烤|烤肉|咖啡|小酒馆|奶茶|甜品|门店|门头|档口|招牌菜|堂食|包间|人均|位置|同城|探店|打卡|免预约|地址|商圈|步行街|地铁站|营业时间|聚餐|约会|排队|环境好|到店|附近)/i;
@@ -53,8 +57,22 @@ const LOCAL_REGEX = /(老店|老字号|餐馆|火锅|烤鸭|烧烤|烤肉|咖啡
 /**
  * 智能识别文本中的商业实体属性（区分线上电商带货与同城探店）
  */
+export type CreationScene = "online-ecommerce" | "physical-store" | "personal-creation";
+
+/** Resolve explicit composer choice before any keyword inference. */
+export function detectCreationScene(text = "", mode: CreationMode = "image-film"): CreationScene {
+  const selected = text.match(/User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation)/i)?.[1]?.toLowerCase();
+  if (selected === "online-ecommerce" || selected === "physical-store" || selected === "personal-creation") return selected;
+  if (text.includes("physical-store")) return "physical-store";
+  if (text.includes("online-ecommerce")) return "online-ecommerce";
+  if (text.includes("personal-creation")) return "personal-creation";
+  return detectSceneIntent(text, mode) === "local" ? "physical-store" : "online-ecommerce";
+}
+
 export function detectSceneIntent(text = "", mode: CreationMode = "image-film"): "sell" | "local" {
   const clean = text.trim();
+  if (clean.includes("physical-store")) return "local";
+  if (["online-ecommerce", "personal-creation"].some((key) => clean.includes(key))) return "sell";
   const hasLocal = LOCAL_REGEX.test(clean);
   const hasCommerce = COMMERCE_REGEX.test(clean);
 
@@ -65,6 +83,27 @@ export function detectSceneIntent(text = "", mode: CreationMode = "image-film"):
     return "sell";
   }
   return mode === "image-film" ? "sell" : "local";
+}
+
+/** 导演路由解析结果：场景识别、人设方向与系统锁定变体，用于提示词组装与遥测上报。 */
+export interface DirectorRouteResolution {
+  creationScene: CreationScene;
+  scene: "sell" | "local";
+  isPersonal: boolean;
+  decidedVariant: string | null;
+  sceneSource: "user-selected" | "keyword-inferred";
+}
+
+/** 统一解析创建场景与锁定变体，供提示词组装与导演遥测共用，保证单一事实来源。 */
+export function resolveDirectorRoute(input: DirectorPlanResolvedInput): DirectorRouteResolution {
+  const userSelected = /User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation)/i.test(input.prompt)
+    || ["physical-store", "online-ecommerce", "personal-creation"].some((key) => input.prompt.includes(key));
+  const creationScene = detectCreationScene(input.prompt, input.mode);
+  const scene = creationScene === "physical-store" ? "local" : "sell";
+  const isPersonal = creationScene === "personal-creation";
+  // 普通任务由人设导演自主选择；仅批量赛马的服务端 variantOverride 锁定变体。
+  const decidedVariant = isPersonal ? null : input.variantOverride || null;
+  return { creationScene, scene, isPersonal, decidedVariant, sceneSource: userSelected ? "user-selected" : "keyword-inferred" };
 }
 
 /**
@@ -90,9 +129,10 @@ function buildAnchorBlock(scene: "sell" | "local", prompt: string, decidedVarian
     ];
   }
 
-  const variantType = decidedVariant || "A-痛点直击型";
-  const ranked = rankAnchors({ variantType, taskId: prompt }) || HOST_LIBRARY || [];
-  const poolLines = ranked.slice(0, 8).map((h: { id: string; name: string; temperaments?: string[] }, i: number) => {
+  const ranked = decidedVariant
+    ? rankAnchors({ variantType: decidedVariant, taskId: prompt }) || HOST_LIBRARY || []
+    : HOST_LIBRARY || [];
+  const poolLines = ranked.map((h: { id: string; name: string; temperaments?: string[] }, i: number) => {
     return `${i + 1}. ${h.id}（风格锚点：${h.name}）· 推荐音色气质：${(h.temperaments || []).join(" / ")}`;
   });
 
@@ -110,34 +150,49 @@ function buildAnchorBlock(scene: "sell" | "local", prompt: string, decidedVarian
 /**
  * 组装声音与音色指令
  */
-function buildVoiceInstructions(prompt: string): string[] {
+function buildVoiceInstructions(prompt: string, creationScene: CreationScene): string[] {
   const userIntent = detectUserVoiceIntent(prompt) || {};
-  const effectiveGender = userIntent.explicitGender || null;
+  const language = userIntent.isCantonese ? "yue" : userIntent.isEnglish ? "en" : "zh";
+  const preferredTemperament = userIntent.explicitTemperament || (creationScene === "physical-store" ? "f-soft" : creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
+  const candidates = getAvailableTencentVoiceCandidates({ language, gender: userIntent.explicitGender || null, limit: 8, preferredTemperament });
+  // 随机调整候选展示顺序，打破模型对固定首位音色的偏好；最终选择仍由 LLM 完成。
+  const shuffled = [...candidates];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  }
   const lines: string[] = [];
 
-  if (effectiveGender) {
-    lines.push(`[配音性别]：用户明确指定 = ${effectiveGender === "male" ? "男声" : "女声"}（最高铁律：voice_id 必须为该性别音色）`);
+  if (userIntent.explicitGender) {
+    lines.push(`[配音性别硬约束]：用户明确指定${userIntent.explicitGender === "male" ? "男声" : "女声"}；候选集已按性别过滤，不得选择其他性别。`);
   } else {
-    lines.push("[配音性别]：用户未指定性别，由你依据商品/门店调性与变体类型自主判定最贴合的男声或女声");
+    lines.push("[配音性别]：用户未指定性别，可从候选集中的男声或女声自主选择。");
+  }
+  if (language === "yue") {
+    lines.push(`[粤语语言硬约束]：用户明确指定${CANTONESE_DIALECT?.name || "粤语"}；${CANTONESE_DIALECT?.stylePrompt || "必须使用地道粤语"}。候选集只包含腾讯明确支持粤语的音色。`);
+  } else if (language === "en") {
+    lines.push(`[英语语言硬约束]：用户明确指定英文/外语配音；${ENGLISH_VOICES?.stylePrompt || "必须使用地道英语"}。候选集只包含腾讯明确支持英语的音色。`);
+  } else {
+    lines.push("[普通话语言约束]：本次使用腾讯明确支持普通话的健康音色候选。");
+  }
+  if (userIntent.explicitTemperament) {
+    lines.push(`[音色倾向]：用户表达了「${userIntent.explicitTemperament}」倾向；优先参考候选顺序，但仍由你结合场景、人设 DNA 和内容决定最终音色。`);
   }
 
-  if (userIntent.isCantonese && CANTONESE_DIALECT) {
-    lines.push(`[方言配音最高铁律]：用户明确指定【${CANTONESE_DIALECT.name}】！口播台词${CANTONESE_DIALECT.stylePrompt}；voice_id 必须输出 "${CANTONESE_DIALECT.voiceId}"。`);
-  } else if (userIntent.isEnglish && ENGLISH_VOICES) {
-    const chosenEn = userIntent.englishVoice || (effectiveGender === "male" ? ENGLISH_VOICES.male : ENGLISH_VOICES.female);
-    lines.push(`[英文配音最高铁律]：用户明确指定【英文/外语配音】！所有口播台词${ENGLISH_VOICES.stylePrompt}；voice_id 必须输出 "${chosenEn.voiceId}"。`);
-  } else if (userIntent.explicitTemperament) {
-    lines.push(`[音色气质指定]：用户明确要求【${userIntent.explicitTemperament}】气质，voice_id 请优先输出对应音色。`);
+  lines.push("[真实腾讯 TTS 动态候选集]：以下数字均为腾讯官方 VoiceType，且在本次提示词组装时健康状态明确为 healthy。只能从本次候选集选择一个 voice_id，必须原样输出数字 ID；禁止输出别名、旧 ID 或自行编造 ID。");
+  if (!candidates.length) {
+    lines.push("[无可用音色]：当前没有同时满足语言、性别与健康条件的腾讯音色。不得伪造 voice_id 或使用其他语言音色；必须返回无法满足配音条件。");
+  } else {
+    for (const gender of (randomInt(2) === 0 ? ["male", "female"] : ["female", "male"])) {
+      const group = shuffled.filter((item: { gender: string }) => item.gender === gender);
+      if (group.length) lines.push(`${gender === "male" ? "男声" : "女声"}候选：${group.map((item: { voiceType: number; label: string }) => `${item.voiceType}（${item.label}）`).join(" / ")}`);
+    }
+    lines.push(`本次候选数量：${candidates.length}；候选上限：8。候选不足时只提供全部合格音色，不得跨语言或跨性别凑数。`);
   }
-
-  lines.push("[推荐可选腾讯大模型精品音色 Key（填入 voice_id 字段）]：");
-  lines.push("  * m-warm: 温暖亲切男声 / m-calm: 沉稳叙事男声 / m-energy: 热情活力男声");
-  lines.push("  * f-warm: 温暖治愈女声 / f-lively: 欢快生动女声 / f-calm: 优雅沉静女声");
-  lines.push("  * m-story: 故事质感男声 / f-chic: 高级时尚女声");
-
+  lines.push("[导演音色决策]：必须结合当前场景、人设 DNA、旁白情绪与内容表达，从本次候选中明确选择 voice_id；不得使用固定默认音色，不得总是选择候选列表第一项。不同任务应根据内容主动变化，不能为了省事反复复用同一个音色。voice_id 必须是上方列出的数字 ID。");
+  lines.push("[语速控制]：必须输出 speech_speed，范围 0.85–1.25；1.00 为正常语速，低于 1.00 放慢，高于 1.00 加快。根据旁白情绪、信息密度和视频节奏选择，不得省略或超范围。");
   return lines;
 }
-
 const CANDIDATE_EMOTIONS = [
   "warm",
   "relaxed",
@@ -155,15 +210,25 @@ const CANDIDATE_EMOTIONS = [
  * 组装动态 System Prompt
  */
 export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): string {
-  const scene = detectSceneIntent(input.prompt, input.mode);
-  const decidedVariant = decideVariantLocal(input.prompt, scene) || undefined;
-  const personaMd = scene === "local" ? LOCAL_PERSONA_MD : SELL_PERSONA_MD;
-  const anchorBlock = buildAnchorBlock(scene, input.prompt, decidedVariant);
-  const voiceBlock = buildVoiceInstructions(input.prompt);
+  const { creationScene, scene, isPersonal, decidedVariant } = resolveDirectorRoute(input);
+  const personaMd = creationScene === "physical-store" ? LOCAL_PERSONA_MD : creationScene === "online-ecommerce" ? SELL_PERSONA_MD : "";
+  const anchorBlock = isPersonal
+    ? ["===== Personal creative direction =====", "Focus on the creator's own voice, knowledge, lifestyle or personal IP; do not use ecommerce host or store-tour personas."]
+    : buildAnchorBlock(scene, input.prompt, decidedVariant ?? undefined);
+  const voiceBlock = buildVoiceInstructions(input.prompt, creationScene);
 
   const sections: string[] = [
+    `Director route: ${creationScene}. The Constitution Director owns global rules and quality; persona directors operate only inside its boundaries.`,
+    CONSTITUTION_RULES_MD,
+    input.mode === "storyboard" ? STORYBOARD_CORE_MD : "",
+    creationScene === "online-ecommerce" ? "[DIRECTOR ROUTE] Online persona director only: use the 14 ecommerce variants and their compatible ecommerce hosts; never use store-tour roles." : "",
+    creationScene === "physical-store" ? "[DIRECTOR ROUTE] Local persona director only: use the 8 local variants and their compatible store-tour hosts; never use ecommerce hosts." : "",
+    creationScene === "personal-creation" ? "[DIRECTOR ROUTE] Personal creator path: Constitution Director directs knowledge, lifestyle, personal expression or personal IP. Do not use either commercial variant set or commercial hosts." : "",
     `你是简兮 JANSEE 的成熟商业短视频总导演。你具备顶尖短视频爆款网感，深谙 2025-2026 年最新流量与转化逻辑。`,
-    `当前成片模式：${input.mode === "image-film" ? "图片成片" : input.mode === "video-dub" ? "单视频配音" : "多视频分镜成片"}，当前创作场景：${scene === "local" ? "线下实体 / 本地生活同城探店" : "线上电商 / 种草带货"}。`,
+    `Mode: ${input.mode === "image-film" ? "image film" : input.mode === "video-dub" ? "single video dub" : "storyboard"}. User-selected scene: ${input.prompt.includes("online-ecommerce") ? "product sales" : input.prompt.includes("physical-store") ? "store attraction" : input.prompt.includes("personal-creation") ? "personal creation" : scene === "local" ? "local business" : "ecommerce"}.`,
+    input.prompt.includes("personal-creation") ? "[USER SCENE RULE] Personal creation: focus on the creator, knowledge, lifestyle or personal IP; do not default to product selling, store traffic or promotions." : "",
+    input.prompt.includes("online-ecommerce") ? "[USER SCENE RULE] Online ecommerce: use only supplied product facts and buyer needs; never invent specifications, effects, prices or credentials." : "",
+    input.prompt.includes("physical-store") ? "[USER SCENE RULE] Physical store: focus on the real venue, service and reasons to visit; never use ecommerce shipping or checkout language." : "",
     "",
     "===== 2025-2026 短视频爆款与情绪价值最高准则 =====",
     "1. 【黄金 3 秒法则（前 3 秒留存生死线）】：",
@@ -184,7 +249,7 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     "   * 绝对禁止把文件名推测为画面事实；没有视觉模型支撑时，scenes 仅描述节奏与镜头制作安排；",
     "",
     "===== 场景人设与变体规则 =====",
-    personaMd || (scene === "local" ? "【同城探店人设】：主打真实探店、烟火气、同城到店体验，严禁电商物流词！" : "【带货人设】：主打消费心理洞察、痛点共情、真实体验促单！"),
+    isPersonal ? "\u3010\u4e2a\u4eba\u521b\u4f5c\u5bfc\u6f14\u3011\u56f4\u7ed5\u521b\u4f5c\u8005\u672c\u4eba\u8868\u8fbe\u3001\u77e5\u8bc6\u5206\u4eab\u3001\u751f\u6d3b\u8bb0\u5f55\u6216\u4e2a\u4eba IP \u521b\u4f5c\uff1b\u4e0d\u52a0\u5165\u5546\u54c1\u6210\u4ea4\u6216\u95e8\u5e97\u5f15\u6d41\u8bdd\u672f\u3002" : personaMd || (scene === "local" ? "\u3010\u540c\u57ce\u63a2\u5e97\u4eba\u8bbe\u3011\uff1a\u4e3b\u6253\u771f\u5b9e\u63a2\u5e97\u3001\u70df\u706b\u6c14\u3001\u540c\u57ce\u5230\u5e97\u4f53\u9a8c\uff0c\u4e25\u7981\u7535\u5546\u7269\u6d41\u8bcd\uff01" : "\u3010\u5e26\u8d27\u4eba\u8bbe\u3011\uff1a\u4e3b\u6253\u6d88\u8d39\u5fc3\u7406\u6d1e\u5bdf\u3001\u75db\u70b9\u5171\u60c5\u3001\u771f\u5b9e\u4f53\u9a8c\u4fc3\u5355\uff01"),
     decidedVariant ? `【系统强信号锁定】：根据用户输入，系统已锁定变体类型为「${decidedVariant}」，请严格以此风格创作。` : "",
     "",
     ...anchorBlock,
@@ -208,6 +273,7 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       sliceSeconds: 20,
       title: "4~15字凝练主标题",
       concept: "结合变体与主播风格的情绪创作阐述（20~100字）",
+      note: "版式底部说明行：6~16字品牌感短句，与画面调性一致，不带句号，不写制作流程字眼，绝不复述旁白原文",
       durationSeconds: 15,
       narration: "完整的中文口播旁白原话（40~120字，必须有黄金前3秒抓人钩子，去播音腔，绝不复述用户制作指令）",
       scenes: [
@@ -217,10 +283,11 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       ],
       style: "简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）",
       soundtrack: "匹配主播与调性的 BGM 说明",
-      anchor: "选定的主播或角色 id（如 li-jiaqi, dong-yuhui, shopowner, local-friend 等）",
-      voice_id: "选定的音色 id（如 m-warm, f-warm 等）",
+      anchor: isPersonal ? "none" : "selected-compatible-host-from-current-director-route",
+      voice_id: "真实腾讯 TTS VoiceType 数字 ID（例如 403010、402001、404000、402000）",
+      speech_speed: 1.0,
       bgm_emotion: "从情绪池选 1 个",
-      variant_type: decidedVariant || "根据人设规则判定的变体类型（如 A-痛点直击型）",
+      variant_type: isPersonal ? "personal-creation" : decidedVariant || "selected-variant-from-current-persona-director",
       packaging: { intro: true, ending: true, subtitles: true, bgm: true },
       publish: {
         caption: "发布正文文案，带 3-5 个垂直长尾话题标签（如 #打工人救星 #私藏宝藏好物）",

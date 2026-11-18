@@ -57,6 +57,34 @@ test("production refuses to boot with an empty CORS allowlist", () => {
   );
 });
 
+test("one trusted reverse-proxy hop preserves the real client IP for rate limits", async (t) => {
+  const app = buildApp({
+    allowedOrigins: ["https://app.jansee.cn"],
+    logLevel: "silent",
+    production: true,
+    trustProxy: "172.30.250.2",
+  });
+  app.get("/test/client-ip", async (request) => ({ ip: request.ip }));
+  t.after(async () => app.close());
+
+  const response = await app.inject({
+    method: "GET",
+    url: "/test/client-ip",
+    remoteAddress: "172.30.250.2",
+    headers: { "x-forwarded-for": "198.51.100.66, 203.0.113.10" },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().ip, "203.0.113.10", "trust only the nearest Nginx hop, not client-supplied earlier XFF entries");
+
+  const untrustedPeer = await app.inject({
+    method: "GET",
+    url: "/test/client-ip",
+    remoteAddress: "172.30.250.9",
+    headers: { "x-forwarded-for": "203.0.113.99" },
+  });
+  assert.equal(untrustedPeer.json().ip, "172.30.250.9", "other containers and direct clients cannot spoof their IP with X-Forwarded-For");
+});
+
 
 test("readiness reports database connectivity separately from worker readiness", async (t) => {
   const app = buildApp({
@@ -68,4 +96,20 @@ test("readiness reports database connectivity separately from worker readiness",
   const response = await app.inject({ method: "GET", url: "/health/ready" });
   assert.equal(response.statusCode, 503);
   assert.deepEqual(response.json().checks, { database: true, worker: false });
+});
+
+
+test("production readiness remains closed until a real payment provider is configured", async (t) => {
+  const app = buildApp({
+    allowedOrigins: ["https://app.jansee.cn"],
+    logLevel: "silent",
+    production: true,
+    database: { async isHealthy() { return true; }, async close() {} },
+    workerReady: true,
+    paymentProviderReady: false,
+  });
+  t.after(async () => app.close());
+  const response = await app.inject({ method: "GET", url: "/health/ready" });
+  assert.equal(response.statusCode, 503);
+  assert.deepEqual(response.json().checks, { database: true, worker: true, payment: false });
 });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import Fastify from "fastify";
-import { registerAssetRoutes, cleanupExpiredAssets, type AssetRecord, type AssetStore } from "../apps/api/src/assets.js";
+import { registerAssetRoutes, cleanupExpiredAssets, isImageMetadataWithinLimits, resolveUploadConcurrencyLimit, type AssetRecord, type AssetStore } from "../apps/api/src/assets.js";
 import type { AuthStore, AuthUser } from "../apps/api/src/auth.js";
 import type { LocalObjectStorage } from "../apps/api/src/storage-local.js";
 
@@ -45,7 +45,26 @@ function multipart(file:Buffer,filename="sample.png",mime="image/png") {
  const tail=Buffer.from("\r\n--"+boundary+"--\r\n");
  return {boundary,payload:Buffer.concat([head,file,tail])};
 }
-function pngHeader(){return Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);}
+function pngHeader(){return Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nKkAAAAASUVORK5CYII=","base64");}
+
+test("upload concurrency is bounded for the 4-core production host and invalid settings fail safely", () => {
+ assert.equal(resolveUploadConcurrencyLimit(undefined), 2);
+ assert.equal(resolveUploadConcurrencyLimit("1"), 1);
+ assert.equal(resolveUploadConcurrencyLimit("4"), 4);
+ assert.equal(resolveUploadConcurrencyLimit("10"), 4);
+ assert.equal(resolveUploadConcurrencyLimit("0"), 1);
+ assert.equal(resolveUploadConcurrencyLimit("-5"), 1);
+ assert.equal(resolveUploadConcurrencyLimit("invalid"), 2);
+});
+
+test("image metadata limits reject decompression bombs and excessive dimensions", () => {
+ assert.equal(isImageMetadataWithinLimits({width: 1, height: 1}), true);
+ assert.equal(isImageMetadataWithinLimits({width: 12001, height: 1}), false);
+ assert.equal(isImageMetadataWithinLimits({width: 8000, height: 6000}), false);
+ assert.equal(isImageMetadataWithinLimits({width: 1000, height: 1000, pages: 101}), false);
+ assert.equal(isImageMetadataWithinLimits({width: 5000, pageHeight: 2000, pages: 5}), false);
+ assert.equal(isImageMetadataWithinLimits({width: 0, height: 10}), false);
+});
 
 test("asset upload requires an authenticated session",async()=>{
  const s=stores(),app=Fastify();
@@ -65,8 +84,22 @@ test("authenticated upload validates file signature, stores privately and record
   assert.equal(asset.mediaType,"image"); assert.equal(asset.mimeType,"image/png"); assert.equal(asset.status,"uploaded");
   assert.equal(s.inserted.length,1); assert.equal(s.inserted[0]!.originalName,"product.png");
   assert.equal(s.inserted[0]!.storageKey,"users/user-123/"+asset.assetId);
+  assert.ok(s.inserted[0]!.expiresAt instanceof Date);
+  assert.ok(s.inserted[0]!.expiresAt!.getTime() > Date.now());
   assert.equal(s.saved.size,1);
  } finally {await app.close();}
+});
+
+test("asset upload rejects truncated image data even when the file signature claims PNG", async () => {
+ const s=stores(),app=Fastify();
+ registerAssetRoutes(app,{authStore:s.auth,assetStore:s.assetStore,storage:s.storage,allowedOrigins:[origin],production:false});
+ try {
+  const form=multipart(Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]),"truncated.png","image/png");
+  const response=await app.inject({method:"POST",url:"/api/v1/assets",headers:{origin,cookie:"jansee_session="+token,"content-type":"multipart/form-data; boundary="+form.boundary},payload:form.payload});
+  assert.equal(response.statusCode,415);
+  assert.equal(response.json().error.code,"INVALID_IMAGE");
+  assert.equal(s.saved.size,0);
+ } finally { await app.close(); }
 });
 
 test("asset upload rejects a file with an unknown signature",async()=>{
@@ -93,7 +126,7 @@ test("storage objects are rolled back when the asset database transaction fails"
  try {
   const form=multipart(pngHeader());
   const response=await app.inject({method:"POST",url:"/api/v1/assets",headers:{origin,cookie:"jansee_session="+token,"content-type":"multipart/form-data; boundary="+form.boundary},payload:form.payload});
-  assert.equal(response.statusCode,500);
+  assert.equal(response.statusCode,500,response.body);
   assert.equal(s.saved.size,0);
  } finally {await app.close();}
 });
@@ -118,6 +151,7 @@ test("authenticated user can list own assets and delete an owned asset", async (
       headers: { cookie: `jansee_session=${token}` },
     });
     assert.equal(listRes.statusCode, 200);
+    assert.equal(listRes.headers["cache-control"], "no-store");
     assert.equal(listRes.json().assets.length, 1);
     assert.equal(listRes.json().assets[0].assetId, assetId);
 
@@ -176,4 +210,32 @@ test("cleanupExpiredAssets removes storage files and marks database assets", asy
   assert.equal(res.storageDeleted, 1);
   assert.equal(s.saved.size, 0);
   assert.equal(s.inserted.length, 0);
+});
+
+test("cleanupExpiredAssets keeps database rows retryable when object deletion fails", async () => {
+  const s = stores();
+  const assetId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const storageKey = `users/user-123/${assetId}`;
+  s.saved.set(storageKey, Buffer.from("test"));
+  await s.assetStore.createAssets("user-123", [{
+    id: assetId,
+    originalName: "expired.png",
+    mediaType: "image",
+    mimeType: "image/png",
+    sizeBytes: 4,
+    sha256: "dummy",
+    storageKey,
+  }]);
+  const failingStorage: LocalObjectStorage = {
+    async putFile() { throw new Error("not used"); },
+    async getFilePath() { throw new Error("not used"); },
+    async deleteObject() { throw new Error("COS unavailable"); },
+    async deleteExpired() { return 0; },
+  };
+
+  const res = await cleanupExpiredAssets(s.assetStore, failingStorage);
+  assert.equal(res.databaseMarked, 0);
+  assert.equal(res.storageDeleted, 0);
+  assert.equal(s.inserted.length, 1);
+  assert.equal(s.saved.size, 1);
 });

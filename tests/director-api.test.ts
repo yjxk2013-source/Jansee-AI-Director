@@ -1,11 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { TENCENT_VOICE_CANDIDATES, applyTencentVoiceHealthSnapshot } from "../packages/tts-kit/voices.js";
 import { buildApp } from "../apps/api/src/app.ts";
-import { createOpenAICompatiblePlanner, type DirectorPlan } from "../apps/api/src/director.ts";
-import { buildDirectorSystemPrompt, buildDirectorUserPrompt, detectSceneIntent } from "../apps/api/src/prompt-assembly.ts";
+import { createHeuristicDirectorPlanner, createOpenAICompatiblePlanner, DirectorPlanSchema, type DirectorPlan } from "../apps/api/src/director.ts";
+import { buildDirectorSystemPrompt, buildDirectorUserPrompt, detectCreationScene, detectSceneIntent, resolveDirectorRoute } from "../apps/api/src/prompt-assembly.ts";
 import type { AuthStore } from "../apps/api/src/auth.ts";
 import type { AssetStore } from "../apps/api/src/assets.ts";
+
+const healthyVoiceSnapshot = [...new Map(TENCENT_VOICE_CANDIDATES.map((voice) => [voice.voiceType, { voiceType: voice.voiceType, status: "healthy" }])).values()];
+applyTencentVoiceHealthSnapshot(healthyVoiceSnapshot);
 
 const validPlan: DirectorPlan = {
   title: "产品质感短片",
@@ -18,6 +22,10 @@ const validPlan: DirectorPlan = {
   ],
   style: "自然光、克制的商业电影感",
   soundtrack: "轻节奏、现代感纯音乐",
+  anchor: "yu-jie",
+  voice_id: "403010",
+  speech_speed: 1.0,
+  variant_type: "H-情感共鸣型",
 };
 
 const requestBody = {
@@ -26,6 +34,11 @@ const requestBody = {
   aspectRatio: "9:16",
   assets: [{ name: "product.jpg", kind: "image", size: 1024 }],
 };
+
+test("director output contract rejects FPS and keeps frame-rate decisions inside the renderer", () => {
+  const result = DirectorPlanSchema.safeParse({ ...validPlan, fps: 60 });
+  assert.equal(result.success, false, "导演输出不得包含 fps 字段");
+});
 
 test("director endpoint clearly reports when the provider is not configured", async (t) => {
   const app = buildApp({ allowedOrigins: [], logLevel: "silent", production: false });
@@ -50,15 +63,23 @@ test("director endpoint validates input before calling the provider", async (t) 
   assert.equal(called, false);
 });
 
-test("director endpoint returns a validated plan from the configured planner", async (t) => {
+test("director endpoint preserves provider telemetry with the validated plan for worker attribution", async (t) => {
+  const telemetry = {
+    providerMode: "fallback", requestedModel: "primary-model", selectedModel: "fallback-model",
+    modelsAttempted: ["primary-model", "fallback-model"], fallbackUsed: true,
+    promptTokens: 10, completionTokens: 20, totalTokens: 30, usageAvailable: true, costUsageAvailable: true,
+    scene: "online-ecommerce", sceneSource: "user-selected", anchorHit: true, variantMatched: null,
+    voiceId: "403010", voiceType: 403010, voiceCandidateIds: [403010, 403009],
+  };
   const app = buildApp({
     allowedOrigins: [], logLevel: "silent", production: false,
-    directorPlanner: { async createPlan() { return validPlan; } },
+    directorPlanner: { async createPlan() { return Object.assign({ ...validPlan }, { _providerTelemetry: telemetry }); } },
   });
   t.after(async () => app.close());
   const response = await app.inject({ method: "POST", url: "/api/v1/director/plan", payload: requestBody });
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().plan.title, validPlan.title);
+  assert.deepEqual(response.json().plan._providerTelemetry, telemetry);
 });
 
 test("OpenAI-compatible planner keeps the API key server-side and parses structured output", async () => {
@@ -68,6 +89,8 @@ test("OpenAI-compatible planner keeps the API key server-side and parses structu
     baseUrl: "https://provider.example/v1/",
     apiKey: "server-secret",
     model: "test-model",
+    maxTokens: 1_200,
+    thinkingBudget: 512,
     fetchImpl: async (_input, init) => {
       capturedHeaders = init?.headers;
       capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -80,6 +103,8 @@ test("OpenAI-compatible planner keeps the API key server-side and parses structu
   assert.equal(plan.title, validPlan.title);
   assert.equal((capturedHeaders as Record<string, string>).authorization, "Bearer server-secret");
   assert.equal(capturedBody?.model, "test-model");
+  assert.equal(capturedBody?.max_tokens, 1_200);
+  assert.equal(capturedBody?.thinking_budget, 512);
 });
 
 test("OpenAI-compatible planner records model usage and falls back to heuristic output after invalid provider responses", async () => {
@@ -231,6 +256,59 @@ test("OpenAI-compatible director fails over across configured models after provi
   assert.equal(telemetry?.fallbackUsed, true);
 });
 
+test("director fallback models receive their own longer timeout budget", async () => {
+  const attempted: string[] = [];
+  const planner = createOpenAICompatiblePlanner({
+    baseUrl: "https://provider.example/v1",
+    apiKey: "server-secret",
+    model: "primary-model",
+    fallbackModels: ["fallback-model"],
+    timeoutMs: 5,
+    fallbackTimeoutMs: 50,
+    fetchImpl: async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      attempted.push(body.model);
+      if (body.model === "primary-model") {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("primary timeout")), { once: true });
+        });
+      }
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 20);
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("fallback timeout"));
+        }, { once: true });
+      });
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(validPlan) } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    },
+  });
+
+  const plan = await planner.createPlan(requestBody as Parameters<typeof planner.createPlan>[0]);
+  const telemetry = (plan as typeof plan & { _providerTelemetry?: Record<string, unknown> })._providerTelemetry;
+  assert.equal(plan.title, validPlan.title);
+  assert.deepEqual(attempted, ["primary-model", "fallback-model"]);
+  assert.equal(telemetry?.providerMode, "fallback");
+  assert.equal(telemetry?.selectedModel, "fallback-model");
+});
+
+test("director provider hard timeout falls back even when fetch ignores abort", async () => {
+  const planner = createOpenAICompatiblePlanner({
+    baseUrl: "https://provider.example/v1",
+    apiKey: "server-secret",
+    model: "stalled-model",
+    timeoutMs: 10,
+    fetchImpl: async () => new Promise<Response>(() => undefined),
+  });
+  const plan = await planner.createPlan(requestBody as Parameters<typeof planner.createPlan>[0]);
+  const telemetry = (plan as typeof plan & { _providerTelemetry?: Record<string, unknown> })._providerTelemetry;
+  assert.equal(plan.title.length > 0, true);
+  assert.equal(telemetry?.providerMode, "heuristic");
+  assert.match(String(telemetry?.failureReason), /timed out after 10ms/);
+});
+
 test("prompt assembly generates rich 2025-2026 hooks, emotions and persona for sell scene", () => {
   const input = {
     mode: "image-film" as const,
@@ -246,6 +324,7 @@ test("prompt assembly generates rich 2025-2026 hooks, emotions and persona for s
   assert.equal(scene, "sell");
 
   const systemPrompt = buildDirectorSystemPrompt(input);
+  assert.doesNotMatch(systemPrompt, /\bfps\b|frame.?rate|帧率/i, "系统提示词不得向导演开放帧率决策");
   // 必须包含 2025-2026 黄金3秒与情绪价值
   assert.match(systemPrompt, /黄金 3 秒法则/);
   assert.match(systemPrompt, /反常识\/认知颠覆型/);
@@ -260,6 +339,7 @@ test("prompt assembly generates rich 2025-2026 hooks, emotions and persona for s
   assert.match(systemPrompt, /cover_title/);
 
   const userPrompt = buildDirectorUserPrompt(input);
+  assert.doesNotMatch(userPrompt, /\bfps\b|frame.?rate|帧率/i, "用户提示词不得传入帧率参数");
   const parsedUser = JSON.parse(userPrompt) as Record<string, unknown>;
   assert.equal(parsedUser.mode, "image-film");
   assert.equal((parsedUser.mediaFacts as Record<string, unknown>).assetCount, 2);
@@ -309,4 +389,42 @@ test("OpenAI-compatible planner passes assembled prompts into provider completio
   assert.match(systemMsg, /主播风格层|实体角色风格层/);
   assert.match(userMsg, /creationGoal/);
   assert.match(userMsg, /mediaFacts/);
+});
+
+
+
+
+test("personal creation fallback is isolated and ordinary commercial routes leave variant choice to the persona director", async () => {
+  const base = { mode: "image-film" as const, aspectRatio: "9:16" as const, assets: [{ name: "asset.jpg", kind: "image" as const, size: 1024 }] };
+  const sellPrompt = "[User-selected creation scene: online-ecommerce.]\nCreate a product video";
+  const personalPrompt = "[User-selected creation scene: personal-creation.]\nCreate a personal knowledge video";
+  const route = resolveDirectorRoute({ ...base, prompt: sellPrompt });
+  assert.equal(route.decidedVariant, null);
+  const plan = await createHeuristicDirectorPlanner().createPlan({ ...base, prompt: personalPrompt });
+  assert.equal(plan.anchor, "none");
+  assert.equal(plan.variant_type, undefined);
+});
+
+test("explicit creation scene selects isolated director routes under the Constitution Director", () => {
+  const base = { mode: "image-film" as const, aspectRatio: "9:16" as const, assets: [{ name: "asset.jpg", kind: "image" as const, size: 1024 }] };
+  const onlinePrompt = "[User-selected creation scene: online-ecommerce.]\nCreate a product video";
+  const localPrompt = "[User-selected creation scene: physical-store.]\nCreate a store visit video";
+  const personalPrompt = "[User-selected creation scene: personal-creation.]\nCreate a personal knowledge video";
+  assert.equal(detectCreationScene(onlinePrompt), "online-ecommerce");
+  assert.equal(detectCreationScene(localPrompt), "physical-store");
+  assert.equal(detectCreationScene(personalPrompt), "personal-creation");
+  const online = buildDirectorSystemPrompt({ ...base, prompt: onlinePrompt });
+  const local = buildDirectorSystemPrompt({ ...base, prompt: localPrompt });
+  const personal = buildDirectorSystemPrompt({ ...base, prompt: personalPrompt });
+  assert.match(online, /14 ecommerce variants/);
+  assert.match(online, /yu-jie|laoba-pingce|b-tai/);
+  assert.doesNotMatch(online, /local-friend|shopowner|craftsman|budget-guide/);
+  assert.match(local, /8 local variants/);
+  assert.match(local, /local-friend|shopowner|craftsman|budget-guide/);
+  assert.doesNotMatch(local, /li-jiaqi|dong-yuhui/);
+  assert.match(personal, /Personal creator path/);
+  assert.doesNotMatch(personal, /yu-jie|laoba-pingce|b-tai|shopowner|local-friend|craftsman|budget-guide/);
+  assert.match(personal, /\"anchor\": \"none\"/);
+  assert.match(online, /Constitution Director owns global rules/);
+  assert.doesNotMatch(online, /layout_id/);
 });

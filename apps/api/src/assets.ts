@@ -6,11 +6,20 @@ import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import multipart from "@fastify/multipart";
-import type { AuthStore, AuthUser } from "./auth.js";
+import { authenticatedSession, type AuthStore, type AuthUser } from "./auth.js";
 import type { LocalObjectStorage } from "./storage-local.js";
+import sharp from "sharp";
+const MAX_IMAGE_PIXELS = 40_000_000;
+const MAX_IMAGE_DIMENSION = 12_000;
 const IMAGE_LIMIT = 20 * 1024 * 1024, VIDEO_LIMIT = 200 * 1024 * 1024, REQUEST_LIMIT = 500 * 1024 * 1024, MAX_FILES = 9;
+const ASSET_RETENTION_MS = 24 * 60 * 60 * 1000;
 let activeUploads = 0;
-const MAX_CONCURRENT_UPLOADS = Number(process.env.MAX_CONCURRENT_UPLOADS || 10);
+export function resolveUploadConcurrencyLimit(value: string | undefined = process.env.MAX_CONCURRENT_UPLOADS): number {
+  const requested = Number(value);
+  if (!Number.isSafeInteger(requested)) return 2;
+  return Math.min(4, Math.max(1, requested));
+}
+const MAX_CONCURRENT_UPLOADS = resolveUploadConcurrencyLimit();
 export interface AssetRecord {
   id: string;
   originalName: string;
@@ -45,10 +54,19 @@ function detectFile(bytes: Buffer): Detected | null {
   return null;
 }
 function safeName(value: string): string { const name = basename(value.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").trim(); return (name || "upload").slice(0, 255); }
+
+export function isImageMetadataWithinLimits(metadata: { width?: number | undefined; height?: number | undefined; pageHeight?: number | undefined; pages?: number | undefined }): boolean {
+  const width = Number(metadata.width ?? 0);
+  const height = Number(metadata.pageHeight ?? metadata.height ?? 0);
+  const pages = Math.max(1, Number(metadata.pages ?? 1));
+  return Number.isSafeInteger(width) && width > 0 && width <= MAX_IMAGE_DIMENSION
+    && Number.isSafeInteger(height) && height > 0 && height <= MAX_IMAGE_DIMENSION
+    && Number.isSafeInteger(pages) && pages <= 100
+    && width * height * pages <= MAX_IMAGE_PIXELS;
+}
 export async function authenticatedUser(request: FastifyRequest, store: AuthStore): Promise<AuthUser | null> {
-  const header = request.headers.cookie; if (!header) return null; let token: string | null = null;
-  for (const part of header.split(";")) { const i = part.indexOf("="); if (i >= 0 && part.slice(0, i).trim() === "jansee_session") { const value = part.slice(i + 1).trim(); if (/^[A-Za-z0-9_-]{40,100}$/.test(value)) token = value; break; } }
-  if (!token) return null; const hash = createHash("sha256").update(token).digest("hex"); const session = await store.findSession(hash); return session && session.expiresAt > new Date() ? session.user : null;
+  const session = await authenticatedSession(request, store);
+  return session?.user ?? null;
 }
 export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions): void {
   app.register(multipart, { limits: { files: MAX_FILES, fileSize: VIDEO_LIMIT, fields: 0, parts: MAX_FILES } });
@@ -70,16 +88,40 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
         const handle = await import("node:fs/promises"); const fileHandle = await handle.open(path, "r"); const head = Buffer.alloc(32); try { await fileHandle.read(head, 0, 32, 0); } finally { await fileHandle.close(); }
         const detected = detectFile(head); if (!detected) return reply.code(415).send({ error: { code: "UNSUPPORTED_FILE", message: "\u6587\u4ef6\u683c\u5f0f\u65e0\u6cd5\u8bc6\u522b\u6216\u6682\u4e0d\u652f\u6301" } });
         const limit = detected.mediaType === "image" ? IMAGE_LIMIT : VIDEO_LIMIT; if (info.size > limit) return reply.code(413).send({ error: { code: "FILE_TOO_LARGE", message: detected.mediaType === "image" ? "\u5355\u5f20\u56fe\u7247\u4e0d\u80fd\u8d85\u8fc7 20 MB" : "\u5355\u4e2a\u89c6\u9891\u4e0d\u80fd\u8d85\u8fc7 200 MB" } });
+        if (detected.mediaType === "image") {
+          try {
+            const metadata = await sharp(path, { limitInputPixels: MAX_IMAGE_PIXELS, sequentialRead: true }).metadata();
+            if (!isImageMetadataWithinLimits(metadata)) {
+              return reply.code(413).send({ error: { code: "IMAGE_PIXEL_LIMIT", message: "图片尺寸或总像素过大，单张图片最多支持 4000 万像素" } });
+            }
+          } catch {
+            return reply.code(415).send({ error: { code: "INVALID_IMAGE", message: "图片文件损坏或格式无法安全解析" } });
+          }
+        }
         if (kind && kind !== detected.mediaType) return reply.code(400).send({ error: { code: "MIXED_MEDIA_TYPES", message: "\u4e00\u6b21\u4e0a\u4f20\u8bf7\u53ea\u9009\u62e9\u56fe\u7247\u6216\u89c6\u9891\u7d20\u6750" } }); kind = detected.mediaType;
         total += info.size; if (total > REQUEST_LIMIT) return reply.code(413).send({ error: { code: "REQUEST_TOO_LARGE", message: "\u672c\u6b21\u4e0a\u4f20\u603b\u5927\u5c0f\u4e0d\u80fd\u8d85\u8fc7 500 MB" } });
         const hash = createHash("sha256"); for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
         const id = randomUUID(); staged.push({ path, name: safeName(part.filename), size: info.size, detected, id, key: "users/" + user.id + "/" + id, sha256: hash.digest("hex") });
       }
       if (!staged.length) return reply.code(400).send({ error: { code: "NO_FILES", message: "\u8bf7\u9009\u62e9\u9700\u8981\u4e0a\u4f20\u7684\u7d20\u6750" } });
-      const records: AssetRecord[] = staged.map(x => ({ id: x.id, originalName: x.name, mediaType: x.detected.mediaType, mimeType: x.detected.mimeType, sizeBytes: x.size, sha256: x.sha256, storageKey: x.key }));
-      const stored: string[] = []; try { for (const item of staged) { await options.storage.putFile(item.key, item.path); stored.push(item.key); } await options.assetStore.createAssets(user.id, records); } catch (error) { await Promise.all(stored.map(key => options.storage.deleteObject(key).catch(() => undefined))); throw error; }
+      const expiresAt = new Date(Date.now() + ASSET_RETENTION_MS);
+      const records: AssetRecord[] = staged.map(x => ({ id: x.id, originalName: x.name, mediaType: x.detected.mediaType, mimeType: x.detected.mimeType, sizeBytes: x.size, sha256: x.sha256, storageKey: x.key, expiresAt }));
+      const stored: string[] = [];
+      try {
+        for (const item of staged) {
+          await options.storage.putFile(item.key, item.path);
+          stored.push(item.key);
+        }
+        await options.assetStore.createAssets(user.id, records);
+      } catch (error) {
+        await Promise.all(stored.map(key => options.storage.deleteObject(key).catch(() => undefined)));
+        throw error;
+      }
       return reply.code(201).send({ assets: records.map(x => ({ assetId: x.id, mediaType: x.mediaType, mimeType: x.mimeType, sizeBytes: x.sizeBytes, status: "uploaded" as const })) });
-    } finally { if (staging) await rm(staging, { recursive: true, force: true }).catch(() => undefined); activeUploads -= 1; }
+    } finally {
+      activeUploads -= 1;
+      if (staging) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    }
   });
 
   app.get("/api/v1/assets", async (request, reply) => {
@@ -87,7 +129,7 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
     if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED" } });
     if (!options.assetStore.listUserAssets) return reply.code(501).send({ error: { code: "NOT_IMPLEMENTED" } });
     const assets = await options.assetStore.listUserAssets(user.id);
-    return reply.send({
+    return reply.header("cache-control", "no-store").send({
       assets: assets.map((a) => ({
         assetId: a.id,
         originalName: a.originalName,
@@ -129,17 +171,19 @@ export async function cleanupExpiredAssets(
   let storageDeleted = 0;
   if (assetStore.findExpiredAssets && assetStore.markAssetsExpired) {
     const expired = await assetStore.findExpiredAssets(cutoff);
+    const deletedIds: string[] = [];
     for (const item of expired) {
       try {
         await storage.deleteObject(item.storageKey);
         storageDeleted += 1;
+        deletedIds.push(item.id);
       } catch {
-        // ignore if already deleted
+        // Keep failed objects eligible for the next cleanup pass.
       }
     }
-    if (expired.length > 0) {
-      await assetStore.markAssetsExpired(expired.map((x) => x.id));
-      databaseMarked = expired.length;
+    if (deletedIds.length > 0) {
+      await assetStore.markAssetsExpired(deletedIds);
+      databaseMarked = deletedIds.length;
     }
   }
   return { databaseMarked, storageDeleted };

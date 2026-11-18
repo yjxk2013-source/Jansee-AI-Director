@@ -102,7 +102,7 @@ async function cutSegments(taskDir, videoFile, segSec) {
  *   onProgress (progress:number, stage:string) => void
  * @returns {Promise<{segments:Array<{index,name,file,durationSec,text,words}>, count, passthrough}>}
  */
-export async function prepareSlicer({ taskDir, videoFile, segSec = 20, passthrough = false, onProgress }) {
+export async function prepareSlicer({ taskDir, videoFile, segSec = 20, passthrough = false, transcribe = true, onProgress }) {
   const setp = (p, stage) => {
     if (typeof onProgress === 'function') onProgress(Math.max(0, Math.min(100, p)), stage);
   };
@@ -124,19 +124,21 @@ export async function prepareSlicer({ taskDir, videoFile, segSec = 20, passthrou
     sliceNames = await cutSegments(taskDir, videoFile, segSec);
     if (!sliceNames.length) throw new Error('视频切割未产生任何切片');
   }
-  // 2. 逐段 ASR：词级时间戳 + 文字（进度 5→13，最终由路由卡在 15 等用户核对）
+  // 2. 逐段 ASR：仅在需要字幕核对/语音精剪时启用；纯固定时长切片不启动 Whisper。
   const segments = [];
   for (let i = 0; i < sliceNames.length; i++) {
-    setp(5 + Math.round((i / sliceNames.length) * 8), `正在识别第 ${i + 1}/${sliceNames.length} 段…`);
+    setp(5 + Math.round((i / sliceNames.length) * 8), transcribe
+      ? `正在识别第 ${i + 1}/${sliceNames.length} 段…`
+      : `正在整理第 ${i + 1}/${sliceNames.length} 段…`);
     const abs = path.join(slicesDir, sliceNames[i]);
-    const asrWork = path.join(slicesDir, `_asr_${i + 1}`);
-    let asr;
-    try {
-      asr = await runASR(abs, asrWork);
-    } catch (e) {
-      // 单条识别失败不阻断整批：该段文字留空，交给用户核对时手动填
-      console.warn(`[slicer] 第 ${i + 1}/${sliceNames.length} 段 ASR 失败，等待用户手动核对：${e.message}`);
-      asr = { text: '', words: [], segments: [], duration: 0 };
+    let asr = { text: '', words: [], segments: [], duration: 0 };
+    if (transcribe) {
+      const asrWork = path.join(slicesDir, `_asr_${i + 1}`);
+      try {
+        asr = await runASR(abs, asrWork);
+      } catch (e) {
+        console.warn(`[slicer] segment ${i + 1}/${sliceNames.length} ASR failed; leaving captions empty: ${e.message}`);
+      }
     }
     segments.push({
       index: i + 1,
@@ -160,7 +162,7 @@ export async function prepareSlicer({ taskDir, videoFile, segSec = 20, passthrou
  *   onProgress (progress, stage) => void
  * @returns {Promise<{slices:Array<{index,name,durationSec,text}>, count}>}
  */
-export async function composeSlicer({ taskDir, segments = [], onProgress }) {
+export async function composeSlicer({ taskDir, segments = [], bgmEnabled = true, subtitlesEnabled = true, onProgress }) {
   const setp = (p, stage) => {
     if (typeof onProgress === 'function') onProgress(Math.max(0, Math.min(100, p)), stage);
   };
@@ -172,7 +174,7 @@ export async function composeSlicer({ taskDir, segments = [], onProgress }) {
   const slices = [];
   for (let i = 0; i < count; i++) {
     setp(15 + Math.round((i / count) * 80), `正在合成第 ${i + 1}/${count} 段…`);
-    const r = await composeSlice(slicesDir, list[i], i + 1, count);
+    const r = await composeSlice(slicesDir, list[i], i + 1, count, { bgmEnabled, subtitlesEnabled });
     slices.push(r);
   }
 
@@ -181,7 +183,7 @@ export async function composeSlicer({ taskDir, segments = [], onProgress }) {
 }
 
 // 单条切片合成：决定音源（原音/修剪后）+ 字幕分段（用户最终文字）→ 烧字幕 + BGM 闪避 → final_%03d.mp4
-async function composeSlice(slicesDir, seg, index, total) {
+async function composeSlice(slicesDir, seg, index, total, { bgmEnabled = true, subtitlesEnabled = true } = {}) {
   const sliceAbs = seg.file;
   const sliceName = path.basename(sliceAbs);
   const sliceDur = seg.durationSec || videoDurationSec(sliceAbs) || 20;
@@ -192,33 +194,32 @@ async function composeSlice(slicesDir, seg, index, total) {
 
   // ① 决定音源与字幕分段
   let audioRel = sliceName; // 相对 slicesDir 的音频输入（默认原片音轨）
-  let cues = buildSegmentsFromFinalText(words, finalText);
+  let cues = subtitlesEnabled ? buildSegmentsFromFinalText(words, finalText) : [];
   if (deleted.length && hasA && words.length) {
     // 用户删了词 → 按时间戳修剪原声（同口播 trimFillerAudio）
     const trimmedMp3 = path.join(slicesDir, `_trim_${index}.mp3`);
     try {
       const tr = await trimFillerAudio(sliceAbs, words, trimmedMp3, { deleted, finalText });
       audioRel = path.relative(slicesDir, trimmedMp3).replace(/\\/g, '/');
-      cues = tr.segments;
+      cues = subtitlesEnabled ? tr.segments : [];
     } catch (e) {
       console.warn(`[slicer] 第 ${index}/${total} 段修剪失败，回退原音：${e.message}`);
       audioRel = sliceName;
-      cues = buildSegmentsFromFinalText(words, finalText);
+      cues = subtitlesEnabled ? buildSegmentsFromFinalText(words, finalText) : [];
     }
   }
   // 无词级时间戳但用户填了文字 → 整段铺一条字幕，避免丢失用户输入
-  if (!cues.length && finalText) {
+  if (subtitlesEnabled && !cues.length && finalText) {
     cues = [{ start: 0, end: sliceDur, text: finalText }];
   }
 
-  // ② BGM：默认轻快活泼 + 人声区间闪避
+  // ② BGM：默认轻快活泼 + 人声区间闪避（导演明确关闭时不选曲、不混音）
   const drawCues = cues
     .filter((c) => c && String(c.text || '').trim())
     .map((c) => ({ content: String(c.text).trim(), audioStart: Number(c.start) || 0, audioEnd: Number(c.end) || 0 }));
-  const bgm = await selectBgmByEmotion(
-    BGM_DEFAULT_EMOTION,
-    drawCues.map((c) => ({ start: c.audioStart, end: c.audioEnd })),
-  );
+  const bgm = bgmEnabled
+    ? await selectBgmByEmotion(BGM_DEFAULT_EMOTION, drawCues.map((c) => ({ start: c.audioStart, end: c.audioEnd })))
+    : null;
 
   // ③ drawtext 字幕（与第一/二阶段一致）；fontfile 相对 cwd=slicesDir
   const relFonts = path.relative(slicesDir, FONTS_DIR).replace(/\\/g, '/');
@@ -271,7 +272,7 @@ async function composeSlice(slicesDir, seg, index, total) {
     }
   }
 
-  const taskId = path.basename(taskDir);
+  const taskId = path.basename(path.dirname(slicesDir));
   const args = ['-nostdin', '-y', '-i', sliceName];
   if (useTrim) args.push('-i', audioRel);
   if (bgm) {

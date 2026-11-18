@@ -184,6 +184,7 @@ export async function produceVideoDub({ taskId, taskDir, videoFile, cut, voiceId
   /* —— 0.4 开场微光花字包装：共享层 @jansee/intro-kit，简兮经典 tpl_fashion_v1 上下双向微光排版 —— */
   let introFile = null;
   try {
+    if (cut?.intro_on !== false) {
     const introTitle = String(cut?.intro_title || cut?.title || cut?.publish?.cover_title || cut?.shots?.[0]?.line || '').trim();
     const introEn = String(cut?.intro_en || cut?.site || '').trim();
     const introNote = String(cut?.intro_note || cut?.shots?.[1]?.line || cut?.end_line || '留一席留白 · 慢下来品味').trim();
@@ -221,6 +222,7 @@ export async function produceVideoDub({ taskId, taskDir, videoFile, cut, voiceId
     } catch (coverErr) {
       console.error('[video-dub] 封面海报制作跳过（不阻断成片）:', coverErr?.message || coverErr);
     }
+    }
   } catch (err) {
     console.error('[video-dub] 开场花字制作失败，本条不出开场花字:', err?.message || err);
     introFile = null;
@@ -234,6 +236,7 @@ export async function produceVideoDub({ taskId, taskDir, videoFile, cut, voiceId
   let ctaFile = null;
   let endingUsed = null;
   try {
+    if (cut?.ending_on !== false) {
     const ending = pickEndingForTask(taskId, { scene: sceneForEngine(scene), endingId: endingId || cut?.ending_id || null });
     const endingPng = renderEndingPng({
       ending,
@@ -243,6 +246,7 @@ export async function produceVideoDub({ taskId, taskDir, videoFile, cut, voiceId
     });
     ctaFile = await fitEndingCard(workDir, endingPng, videoSize);
     endingUsed = ending.id;
+    }
   } catch (err) {
     /* 收束卡失败不阻断出片：配音成片是主交付，结尾卡是加分项 */
     console.error('[video-dub] 片尾收束卡制作失败，本条不出结尾卡:', err?.message || err);
@@ -310,7 +314,9 @@ export async function produceVideoDub({ taskId, taskDir, videoFile, cut, voiceId
     const gap = i < gapsCount ? actualPauses[i] : 0;
     acc = +(end + gap).toFixed(2);
   }
-  const narrationTotal = parts.length ? cues[cues.length - 1].audioEnd : 0;
+  if (cut?.subtitles_on === false) cues.length = 0;
+  const lastPart = parts[parts.length - 1];
+  const narrationTotal = parts.length ? (cues.length ? cues[cues.length - 1].audioEnd : (lastPart?.start || 0) + (ttsDurs[ttsDurs.length - 1] || 0)) : 0;
 
   /* —— 3. 拼接旁白音轨（段间呼吸停顿）—— */
   onStage({ progress: 40, stageText: '正在拼接旁白音轨...' });
@@ -351,6 +357,7 @@ export async function produceVideoDub({ taskId, taskDir, videoFile, cut, voiceId
   } finally {
     releaseSlot();
   }
+  mark('ffmpeg');
   // 运行时过渡文件自动 GC：清理 workDir 碎片目录，仅保留最终成片 final.mp4 与 cover.jpg
   try {
     if (workDir) rmSync(workDir, { recursive: true, force: true });

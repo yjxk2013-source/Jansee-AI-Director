@@ -1,10 +1,12 @@
-const CACHE_PREFIX = "jansee-v4-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}4.0.0-alpha.1`;
+﻿const CACHE_PREFIX = "jansee-v4-shell-";
+const CACHE_NAME = `${CACHE_PREFIX}4.0.0-alpha.1-dm-sans-wordmark`;
 const STATIC_ASSETS = [
   "/",
   "/offline.html",
   "/manifest.webmanifest",
   "/assets/jansee-mark.svg",
+  "/assets/jansee-wordmark.svg",
+
 ];
 const PRIVATE_PATH_PREFIXES = [
   "/api/",

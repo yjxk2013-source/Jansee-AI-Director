@@ -1,11 +1,12 @@
+import "./env.js";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Pool } from "pg";
 
 const MIGRATION_LOCK_ID = 741_202_611;
 
-export async function runMigrations(pool: Pool, directory = resolve(process.cwd(), "apps/api/migrations")) {
+export async function runMigrations(pool: Pool, directory = fileURLToPath(new URL("../migrations/", import.meta.url))) {
   const client = await pool.connect();
   const applied: string[] = [];
   try {

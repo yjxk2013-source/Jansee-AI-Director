@@ -45,6 +45,18 @@ test('洞位：按第一张图比例定档，全片锁定不逐镜跳', () => {
   assert.equal(plan.slot.bar, 240);
 });
 
+test('图片成片帧率锁定 V2 的 24 FPS，不接受任务参数覆盖', () => {
+  const plan = planImageFilm({
+    shots: [shot(2), shot(2)],
+    images: [img(1080, 1920), img(1080, 1920)],
+    layoutId: 'layout_t1',
+    pairingId: 'modern-editorial',
+    seed: 7,
+    fps: 60,
+  });
+  assert.equal(plan.fps, 24);
+});
+
 test('时长：按上游给的秒数累加，引擎不估算、不凑整', () => {
   const plan = planImageFilm({
     shots: [shot(3.2), shot(2.8), shot(3.4)],
@@ -52,6 +64,8 @@ test('时长：按上游给的秒数累加，引擎不估算、不凑整', () =>
     layoutId: 'layout_t1', pairingId: 'modern-editorial', seed: 1,
   });
   assert.equal(plan.totalSec.toFixed(3), '9.400');
+  assert.ok(plan.ending, '未传入 CTA 参数时也必须生成合规结尾收束卡');
+  assert.equal(plan.tailSec, FILM_DEFAULTS.fadeBlackSec + ENDING_TAIL.endHoldSec + ENDING_TAIL.ctaSec);
   assert.equal(plan.timeline[0].start, 0);
   assert.equal(plan.timeline[1].start.toFixed(1), '3.2');
   assert.equal(plan.timeline[2].start.toFixed(1), '6.0');

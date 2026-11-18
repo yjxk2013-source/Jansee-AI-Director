@@ -32,6 +32,7 @@ import { hasAudioStream, probeDurationSec, probeVideoSize } from '@jansee/ffmpeg
 
 // —— 分镜直出能力再导出（纯能力层，编排逻辑在 BFF）——
 export { detectRedundancy, planSegmentCut, shiftWordsToKeptTimeline, cutSegmentByRanges };
+export { composeSpeechcut, planCutRanges } from './compose.js';
 
 // —— 可调参数 ——
 const MAX_SPEECH_SEC = 180;          // 口播素材时长上限 3 分钟 (180秒)（黄金完播与 4核4G 极速交付约束，超出拒绝并提示）

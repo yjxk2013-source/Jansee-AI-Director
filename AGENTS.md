@@ -27,3 +27,11 @@
 - Use a refined, restrained, Gemini-inspired interface: generous whitespace, clear hierarchy, subtle surfaces, precise typography, and responsive layout.
 - No visual distinction in available creation capabilities between PC and APP.
 - Accessibility is part of definition of done: keyboard support, visible focus, semantic controls, labels, and adequate contrast.
+
+
+## Mandatory design-system rule
+- Before any UI, visual, responsive, component, or CSS change, read `docs/design/JANSEE_DESIGN_SYSTEM.md`.
+- That document is the normative visual source of truth for PC, mobile/PWA, and admin. Follow its tokens, dimensions, typography, spacing, responsive, accessibility, and review rules.
+- Same-role controls must have identical dimensions. Billing purchase buttons must remain exactly equal in width and height across all plans and breakpoints.
+- Do not introduce a new visual language, dominant gradients, neon/glow, decorative emoji, or arbitrary colors without explicit product-owner approval.
+- When an approved reusable pattern changes, update the design-system document and implementation tokens together.

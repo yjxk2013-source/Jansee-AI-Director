@@ -26,6 +26,7 @@ const WHISPER_CLI = process.env.JX_WHISPER_CLI || path.join(WHISPER_DIR, 'bin', 
 const WHISPER_MODEL = process.env.JX_WHISPER_MODEL || path.join(WHISPER_DIR, 'models', 'ggml-small.bin');
 
 const WHISPER_THREADS = 2; // 4 核服务器两路并行时每路 2 线程，避免 Whisper 总线程数翻倍过载
+const WHISPER_PROMPT = process.env.JX_WHISPER_PROMPT || "简兮 JANSEE，人工智能导演系统，口播视频，短视频，嗯，啊，那个，这个";
 
 // whisper 特殊 token（_[_BEG_] / [_TT_xxx] 等）与纯标点，不计入台词
 const PUNCT_RE = /^[，。？！、,.!?…\s'"“”‘’：:；;（）()\-—~]+$/;
@@ -36,6 +37,25 @@ function isNoiseToken(text) {
   return false;
 }
 
+function normalizeKnownBrandTokens(words) {
+  const normalized = [];
+  for (let i = 0; i < words.length; i++) {
+    const current = words[i];
+    const next = words[i + 1];
+    const first = String(current?.word || '');
+    const second = String(next?.word || '');
+    const brandLead = ['减', '简'].includes(first) && ['吸', '稀', '西', '溪', '兮'].includes(second);
+    const closeTogether = next && Number(next.start) - Number(current.end) <= 0.25;
+    const context = words.slice(i + 2, i + 10).map((item) => String(item.word || '')).join('');
+    if (brandLead && closeTogether && /(?:人工智能)?导演系统|AI导演系统/.test(context)) {
+      normalized.push({ ...current, word: '简兮', end: next.end, is_filler: false });
+      i += 1;
+      continue;
+    }
+    normalized.push(current);
+  }
+  return normalized;
+}
 // 新版 whisper.cpp（v1.6+）JSON 输出：transcription[]，词级时间戳在 tokens[].offsets（毫秒）
 // 从 tokens 提取规范词条 → { word, start, end }（秒）
 function normalizeWords(transcription) {
@@ -53,7 +73,7 @@ function normalizeWords(transcription) {
       words.push({ word: toSimplified(text), start, end, is_filler: isFillerWord(text) });
     }
   }
-  return words.sort((a, b) => a.start - b.start);
+  return normalizeKnownBrandTokens(words.sort((a, b) => a.start - b.start));
 }
 
 // 用 ffmpeg 把任意音频（webm/mp3/m4a/wav...）转成 whisper 需要的 16k 单声道 wav
@@ -137,6 +157,8 @@ async function runASRUnlocked(audioPath, workDir) {
     outBase,
     '--max-len',
     '30',
+    '--prompt',
+    WHISPER_PROMPT,
   ];
   await new Promise((resolve, reject) => {
     execFile(WHISPER_CLI, args, { maxBuffer: 50 * 1024 * 1024 }, (err, _stdout, stderr) => {
@@ -178,6 +200,7 @@ async function runASRUnlocked(audioPath, workDir) {
         .trim(),
     );
   }
+  text = text.replace(/(?:减吸|减稀|简西|简溪)(?=(?:人工智能)?导演系统)/g, '简兮');
   // 转录分段（whisper 自带分段，含时间戳）
   const segments = transcription
     .map((s) => ({

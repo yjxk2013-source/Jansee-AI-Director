@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runMigrations } from "../apps/api/src/migrate.ts";
@@ -40,4 +40,13 @@ test("migration runner applies ordered SQL files once and releases its connectio
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("user analytics migration adds structured province and city registration fields with lookup indexes", async () => {
+  const sql = await readFile(new URL("../apps/api/migrations/0012_user_analytics.sql", import.meta.url), "utf8");
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS register_province/);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS register_city/);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS register_region/);
+  assert.match(sql, /users_created_at_idx/);
+  assert.match(sql, /users_register_province_city_idx/);
 });

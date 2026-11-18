@@ -31,12 +31,36 @@ export interface NewOutput {
   width?: number | null;
   height?: number | null;
   expiresAt?: Date | null;
+  workerId?: string;
 }
 
 export interface OutputStore {
   createOutput(output: NewOutput): Promise<OutputRecord>;
   listUserOutputs(userId: string): Promise<OutputRecord[]>;
   findOutputById(userId: string, outputId: string): Promise<OutputRecord | null>;
+  incrementDownloadCount?(userId: string, outputId: string): Promise<void>;
+  findExpiredOutputs?(now: Date, limit?: number): Promise<Array<{ id: string; storageKey: string }>>;
+  markOutputExpired?(outputId: string, now: Date): Promise<void>;
+}
+
+export async function cleanupExpiredOutputs(
+  store: OutputStore,
+  storage: LocalObjectStorage,
+  now = new Date(),
+): Promise<number> {
+  if (!store.findExpiredOutputs || !store.markOutputExpired) return 0;
+  const expired = await store.findExpiredOutputs(now, 100);
+  let removed = 0;
+  for (const output of expired) {
+    try {
+      await storage.deleteObject(output.storageKey);
+      await store.markOutputExpired(output.id, now);
+      removed += 1;
+    } catch {
+      // Keep the row eligible for the next cleanup pass if either operation fails.
+    }
+  }
+  return removed;
 }
 
 export interface OutputRoutesOptions {
@@ -52,7 +76,7 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
     if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED" } });
 
     const outputs = await options.outputStore.listUserOutputs(user.id);
-    return reply.send({
+    return reply.header("cache-control", "no-store").send({
       works: outputs.map((out) => ({
         id: out.id,
         jobId: out.jobId,
@@ -79,7 +103,7 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
     if (!output) {
       return reply.code(404).send({ error: { code: "WORK_NOT_FOUND", message: "作品不存在或已过期" } });
     }
-    return reply.send({ work: output });
+    return reply.header("cache-control", "no-store").send({ work: output });
   });
 
   app.get("/api/v1/works/:id/stream", async (request, reply) => {
@@ -95,6 +119,11 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
     }
     const filePath = await options.storage.getFilePath(output.storageKey);
     const fileStat = await stat(filePath);
+    if (options.outputStore.incrementDownloadCount && (request.query as { download?: string }).download === "1") {
+      try { await options.outputStore.incrementDownloadCount(user.id, output.id); }
+      catch { /* 统计失败不影响作品下载 */ }
+    }
+    reply.header("cache-control", "private, no-store");
     reply.header("content-type", output.mimeType || "video/mp4");
     reply.header("content-length", fileStat.size);
     reply.header("accept-ranges", "bytes");

@@ -9,8 +9,8 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         await client.query("BEGIN");
         for (const a of assets) {
           await client.query(
-            "INSERT INTO assets (id,user_id,original_name,media_type,mime_type,size_bytes,sha256,storage_key,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'uploaded')",
-            [a.id, userId, a.originalName, a.mediaType, a.mimeType, a.sizeBytes, a.sha256, a.storageKey],
+            "INSERT INTO assets (id,user_id,original_name,media_type,mime_type,size_bytes,sha256,storage_key,status,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'uploaded',$9)",
+            [a.id, userId, a.originalName, a.mediaType, a.mimeType, a.sizeBytes, a.sha256, a.storageKey, a.expiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000)],
           );
         }
         await client.query("COMMIT");
@@ -84,7 +84,18 @@ export function createPgAssetStore(pool: Pool): AssetStore {
     },
     async findExpiredAssets(cutoff, limit = 100) {
       const result = await pool.query<{ id: string; user_id: string; storage_key: string }>(
-        "SELECT id, user_id, storage_key FROM assets WHERE ((expires_at IS NOT NULL AND expires_at <= $1) OR (status = 'deleted' AND deleted_at <= $1)) AND status != 'expired' LIMIT $2",
+        `SELECT a.id, a.user_id, a.storage_key
+         FROM assets a
+         WHERE ((a.expires_at IS NOT NULL AND a.expires_at <= $1) OR (a.status = 'deleted' AND a.deleted_at <= $1))
+           AND a.status != 'expired'
+           AND NOT EXISTS (
+             SELECT 1 FROM generation_job_assets ja
+             JOIN generation_jobs j ON j.id = ja.job_id
+             WHERE ja.asset_id = a.id
+               AND j.status IN ('queued', 'inspecting', 'planning', 'rendering', 'quality-check')
+           )
+         ORDER BY coalesce(a.expires_at, a.deleted_at) ASC
+         LIMIT $2`,
         [cutoff, limit],
       );
       return result.rows.map((r) => ({ id: r.id, userId: r.user_id, storageKey: r.storage_key }));

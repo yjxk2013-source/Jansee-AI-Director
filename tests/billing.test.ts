@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { InMemoryBillingStore, GENERATION_COST_CREDITS } from "../apps/api/src/billing.js";
@@ -15,6 +16,16 @@ const testUser: AuthUser = {
   displayName: "Billing Tester",
   createdAt: new Date().toISOString(),
 };
+
+test("manual job compensation is idempotent for a given job", async () => {
+  const store = new InMemoryBillingStore({ initialGrant: 0 });
+  await store.grantCredits(testUser.id, 200, "人工补偿", "job-compensate-once");
+  await store.grantCredits(testUser.id, 200, "人工补偿重复请求", "job-compensate-once");
+  const wallet = await store.getWallet(testUser.id);
+  assert.equal(wallet.availableCredits, 200);
+  const compensationEntries = (await store.getLedger(testUser.id)).filter((entry) => entry.type === "compensation");
+  assert.equal(compensationEntries.length, 1);
+});
 
 test("billing store initializes wallet with default grant and tracks two-phase credit lifecycle", async () => {
   const store = new InMemoryBillingStore({ initialGrant: 1000 });
@@ -224,6 +235,7 @@ test("billing endpoints support packages listing, checkout, simulate-pay and pri
     production: false,
     authStore,
     billingStore,
+    allowPaymentSimulation: true,
   });
 
   // 1. 获取套餐列表
@@ -251,6 +263,18 @@ test("billing endpoints support packages listing, checkout, simulate-pay and pri
   });
   assert.equal(payRes.statusCode, 200);
   assert.equal(payRes.json().wallet.availableCredits, 2000); // 1000 + 1000 = 2000
+  // 4. 订单与积分流水必须来自当前登录用户的持久化账本
+  const ordersRes = await app.inject({ method: "GET", url: "/api/v1/billing/orders", headers: { cookie: `jansee_session=${validToken}` } });
+  assert.equal(ordersRes.statusCode, 200);
+  assert.equal(ordersRes.json().orders.length, 1);
+  assert.equal(ordersRes.json().orders[0].id, orderId);
+  const ledgerRes = await app.inject({ method: "GET", url: "/api/v1/billing/ledger", headers: { cookie: `jansee_session=${validToken}` } });
+  assert.equal(ledgerRes.statusCode, 200);
+  assert.ok(ledgerRes.json().entries.some((entry: { orderId?: string; type: string }) => entry.orderId === orderId && entry.type === "recharge"));
+  const unauthOrders = await app.inject({ method: "GET", url: "/api/v1/billing/orders" });
+  const unauthLedger = await app.inject({ method: "GET", url: "/api/v1/billing/ledger" });
+  assert.equal(unauthOrders.statusCode, 401);
+  assert.equal(unauthLedger.statusCode, 401);
 
   // 4. 验证 /api/v1/pricing 包含 4 档会员与 1 个加油包
   const pricingRes = await app.inject({ method: "GET", url: "/api/v1/pricing" });
@@ -264,4 +288,226 @@ test("billing endpoints support packages listing, checkout, simulate-pay and pri
   );
   assert.equal(pricingData.boostPacks[0].id, "boost_small");
   assert.equal(pricingData.boostPacks[0].priceYuan, 9.9);
+  await app.close();
+
+  const productionApp = buildApp({
+    allowedOrigins: ["http://localhost:5173"],
+    logLevel: "silent",
+    production: true,
+    authStore,
+    billingStore,
+  });
+  const blockedSimulation = await productionApp.inject({
+    method: "POST",
+    url: `/api/v1/billing/orders/${orderId}/simulate`,
+    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
+  });
+  assert.equal(blockedSimulation.statusCode, 404);
+  const blockedProductionOrder = await productionApp.inject({
+    method: "POST",
+    url: "/api/v1/billing/orders",
+    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${validToken}` },
+    payload: { packageId: "boost_small" },
+  });
+  assert.equal(blockedProductionOrder.statusCode, 503);
+  assert.equal(blockedProductionOrder.json().error.code, "PAYMENT_PROVIDER_NOT_CONFIGURED");
+  await productionApp.close();
+});
+
+
+test("development payment simulation cannot fulfill another user's order", async (t) => {
+  const billingStore = new InMemoryBillingStore({ initialGrant: 1000 });
+  const owner: AuthUser = {
+    id: "55555555-5555-4555-8555-555555555555",
+    email: "order-owner@example.com",
+    displayName: "Order Owner",
+    createdAt: new Date().toISOString(),
+  };
+  const attackerToken = "x".repeat(43);
+  const authStore: AuthStore = {
+    async createUser() { throw new Error("not implemented"); },
+    async findUserByEmail() { return null; },
+    async createSession() {},
+    async findSession(hash) {
+      return hash === createHash("sha256").update(attackerToken).digest("hex")
+        ? { user: testUser, expiresAt: new Date(Date.now() + 60_000) }
+        : null;
+    },
+    async revokeSession() {},
+  };
+  const order = await billingStore.createOrder(owner.id, "boost_small");
+  const before = await billingStore.getWallet(owner.id);
+  const app = buildApp({
+    allowedOrigins: ["http://localhost:5173"],
+    logLevel: "silent",
+    production: false,
+    authStore,
+    billingStore,
+    allowPaymentSimulation: true,
+  });
+  t.after(async () => app.close());
+
+  const response = await app.inject({
+    method: "POST",
+    url: `/api/v1/billing/orders/${order.id}/simulate`,
+    headers: { origin: "http://localhost:5173", cookie: `jansee_session=${attackerToken}` },
+  });
+
+  assert.equal(response.statusCode, 404);
+  assert.equal((await billingStore.findOrderById(order.id))?.status, "pending");
+  assert.deepEqual(await billingStore.getWallet(owner.id), before);
+});
+
+test("billing history endpoints isolate orders and ledger entries by authenticated user", async () => {
+  const billingStore = new InMemoryBillingStore({ initialGrant: 0 });
+  const secondUser: AuthUser = { ...testUser, id: "55555555-5555-4555-8555-555555555555" };
+  const tokenA = "c".repeat(43);
+  const tokenB = "d".repeat(43);
+  const hashA = createHash("sha256").update(tokenA).digest("hex");
+  const hashB = createHash("sha256").update(tokenB).digest("hex");
+  const authStore: AuthStore = {
+    async createUser() { throw new Error("not implemented"); },
+    async findUserByEmail() { return null; },
+    async createSession() {},
+    async findSession(tokenHash) {
+      const user = tokenHash === hashA ? testUser : tokenHash === hashB ? secondUser : null;
+      return user ? { user, expiresAt: new Date(Date.now() + 60_000) } : null;
+    },
+    async revokeSession() {},
+  };
+
+  const orderA = await billingStore.createOrder(testUser.id, "boost_small");
+  const orderB = await billingStore.createOrder(secondUser.id, "boost_small");
+  await billingStore.grantCredits(testUser.id, 31, "用户 A 的测试流水");
+  await billingStore.grantCredits(secondUser.id, 47, "用户 B 的测试流水");
+
+  const app = buildApp({
+    allowedOrigins: ["http://localhost:5173"],
+    logLevel: "silent",
+    production: false,
+    authStore,
+    billingStore,
+  });
+
+  const ordersA = await app.inject({ method: "GET", url: "/api/v1/billing/orders", headers: { cookie: `jansee_session=${tokenA}` } });
+  const ordersB = await app.inject({ method: "GET", url: "/api/v1/billing/orders", headers: { cookie: `jansee_session=${tokenB}` } });
+  assert.deepEqual(ordersA.json().orders.map((order: { id: string }) => order.id), [orderA.id]);
+  assert.deepEqual(ordersB.json().orders.map((order: { id: string }) => order.id), [orderB.id]);
+
+  const ledgerA = await app.inject({ method: "GET", url: "/api/v1/billing/ledger", headers: { cookie: `jansee_session=${tokenA}` } });
+  const ledgerB = await app.inject({ method: "GET", url: "/api/v1/billing/ledger", headers: { cookie: `jansee_session=${tokenB}` } });
+  assert.ok(ledgerA.json().entries.some((entry: { description: string }) => entry.description === "用户 A 的测试流水"));
+  assert.ok(!ledgerA.json().entries.some((entry: { description: string }) => entry.description === "用户 B 的测试流水"));
+  assert.ok(ledgerB.json().entries.some((entry: { description: string }) => entry.description === "用户 B 的测试流水"));
+  assert.ok(!ledgerB.json().entries.some((entry: { description: string }) => entry.description === "用户 A 的测试流水"));
+
+  await app.close();
+});
+
+test("billing history endpoints return a controlled service error when the store fails", async () => {
+  const token = "e".repeat(43);
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const authStore: AuthStore = {
+    async createUser() { throw new Error("not implemented"); },
+    async findUserByEmail() { return null; },
+    async createSession() {},
+    async findSession(hash) { return hash === tokenHash ? { user: testUser, expiresAt: new Date(Date.now() + 60_000) } : null; },
+    async revokeSession() {},
+  };
+  const baseStore = new InMemoryBillingStore({ initialGrant: 0 });
+  const failingStore = new Proxy(baseStore, {
+    get(target, property) {
+      if (property === "listUserOrders" || property === "getLedger") return async () => { throw new Error("database unavailable"); };
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const app = buildApp({ allowedOrigins: [], logLevel: "silent", production: false, authStore, billingStore: failingStore });
+
+  const orders = await app.inject({ method: "GET", url: "/api/v1/billing/orders", headers: { cookie: `jansee_session=${token}` } });
+  const ledger = await app.inject({ method: "GET", url: "/api/v1/billing/ledger", headers: { cookie: `jansee_session=${token}` } });
+  assert.equal(orders.statusCode, 503);
+  assert.equal(orders.json().error.code, "BILLING_HISTORY_UNAVAILABLE");
+  assert.equal(ledger.statusCode, 503);
+  assert.equal(ledger.json().error.code, "BILLING_HISTORY_UNAVAILABLE");
+  await app.close();
+});
+
+
+test("public package catalogs work without auth or a database", async () => {
+  const app = buildApp({
+    allowedOrigins: [],
+    logLevel: "silent",
+    production: false,
+    billingStore: new InMemoryBillingStore(),
+  });
+  const packages = await app.inject({ method: "GET", url: "/api/v1/billing/packages" });
+  assert.equal(packages.statusCode, 200);
+  assert.ok(Array.isArray(packages.json().packages));
+  assert.ok(packages.json().packages.length > 0);
+  const pricing = await app.inject({ method: "GET", url: "/api/v1/pricing" });
+  assert.equal(pricing.statusCode, 200);
+  assert.ok(Array.isArray(pricing.json().members));
+  await app.close();
+});
+
+
+test("payment status GET is read-only; provider reconciliation requires same-origin POST", async (t) => {
+  const billingStore = new InMemoryBillingStore({ initialGrant: 0 });
+  const token = "p".repeat(43);
+  const order = await billingStore.createOrder(testUser.id, "boost_small");
+  let reconcileCalls = 0;
+  const authStore: AuthStore = {
+    async createUser() { throw new Error("not implemented"); },
+    async findUserByEmail() { return null; },
+    async createSession() {},
+    async findSession() { return { user: testUser, expiresAt: new Date(Date.now() + 60_000) }; },
+    async revokeSession() {},
+  };
+  const paymentProvider = {
+    isReady: true,
+    async reconcileOrder() { reconcileCalls += 1; return { paid: false, pending: true }; },
+  } as any;
+  const app = buildApp({
+    allowedOrigins: ["http://localhost:5173"],
+    logLevel: "silent",
+    production: false,
+    authStore,
+    billingStore,
+    paymentProvider,
+  });
+  t.after(async () => app.close());
+  const headers = { cookie: `jansee_session=${token}` };
+
+  const readOnly = await app.inject({ method: "GET", url: `/api/v1/billing/orders/${order.id}/status`, headers });
+  assert.equal(readOnly.statusCode, 200);
+  assert.equal(readOnly.json().order.status, "pending");
+  assert.equal(reconcileCalls, 0, "GET must never consume provider entitlements or fulfill orders");
+
+  const foreignOrigin = await app.inject({
+    method: "POST",
+    url: `/api/v1/billing/orders/${order.id}/reconcile`,
+    headers: { ...headers, origin: "https://attacker.example" },
+    payload: {},
+  });
+  assert.equal(foreignOrigin.statusCode, 403);
+  assert.equal(reconcileCalls, 0);
+
+  const noOrigin = await app.inject({
+    method: "POST",
+    url: `/api/v1/billing/orders/${order.id}/reconcile`,
+    headers,
+    payload: {},
+  });
+  assert.equal(noOrigin.statusCode, 403);
+  assert.equal(reconcileCalls, 0);
+
+  const accepted = await app.inject({
+    method: "POST",
+    url: `/api/v1/billing/orders/${order.id}/reconcile`,
+    headers: { ...headers, origin: "http://localhost:5173" },
+    payload: {},
+  });
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(reconcileCalls, 1);
 });
