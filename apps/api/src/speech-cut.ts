@@ -80,7 +80,13 @@ export function registerSpeechCutRoutes(app: FastifyInstance, options: SpeechCut
     if (!parsed.success) return reply.code(400).send({ error: { code: "INVALID_SPEECH_CUT_REQUEST" } });
     if (!options.assetStore.findUserAssets) return reply.code(503).send({ error: { code: "ASSET_STORE_UNAVAILABLE" } });
 
-    const assets = await options.assetStore.findUserAssets(user.id, [parsed.data.assetId]);
+    let assets = await options.assetStore.findUserAssets(user.id, [parsed.data.assetId]);
+    if (!assets[0]) {
+      for (let retry = 1; retry <= 3 && !assets[0]; retry += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 150 * retry));
+        assets = await options.assetStore.findUserAssets(user.id, [parsed.data.assetId]);
+      }
+    }
     const asset = assets[0];
     if (!asset) return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND" } });
     if (asset.mediaType !== "video") return reply.code(400).send({ error: { code: "VIDEO_REQUIRED", message: "语音精剪只支持视频素材" } });

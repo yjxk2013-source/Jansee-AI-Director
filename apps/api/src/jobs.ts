@@ -108,8 +108,19 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
     }
 
     if (options.assetStore.findUserAssets) {
-      const owned = await options.assetStore.findUserAssets(user.id, parsed.data.assetIds);
+      let owned = await options.assetStore.findUserAssets(user.id, parsed.data.assetIds);
       if (owned.length !== parsed.data.assetIds.length) {
+        for (let retry = 1; retry <= 3 && owned.length !== parsed.data.assetIds.length; retry += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 150 * retry));
+          owned = await options.assetStore.findUserAssets(user.id, parsed.data.assetIds);
+        }
+      }
+      if (owned.length !== parsed.data.assetIds.length) {
+        request.log.warn({
+          userId: user.id,
+          requestedIds: parsed.data.assetIds,
+          foundIds: owned.map((a) => a.id),
+        }, "findUserAssets count mismatch in jobs.create");
         return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "指定的部分素材不存在或不属于当前账号", requestId: request.id } });
       }
       const kinds = new Set(owned.map((a) => a.mediaType));

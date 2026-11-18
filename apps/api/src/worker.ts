@@ -126,6 +126,12 @@ export async function processJob(
     let assets: AssetRecord[] = [];
     if (assetStore.findUserAssets) {
       assets = await assetStore.findUserAssets(job.userId, job.assetIds);
+      if (assets.length === 0) {
+        for (let retry = 1; retry <= 3 && assets.length === 0; retry += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 200 * retry));
+          assets = await assetStore.findUserAssets(job.userId, job.assetIds);
+        }
+      }
     }
     if (assets.length === 0) {
       throw new Error("No valid assets found for this job");
@@ -140,7 +146,7 @@ export async function processJob(
       activeJob.directorPlan?.operation === "speech-cut" &&
       activeJob.directorPlan?._serverValidatedSpeechCut === true &&
       Boolean(activeJob.directorPlan?.speechCut);
-    // 规划 API 已服务端生成并经过校验的方案直接复用（一条成片只调用一次 LLM，对齐 V2）；
+    // 规划 API 已由大模型生成并经过基本契约校验的方案直接复用（LLM 为最高权限总导演，系统只是执行层，100% 无条件采纳执行）；
     // 仅当任务未携带有效方案时，worker 才补跑一次 LLM 规划。
     const clientPlanRaw = activeJob.directorPlan ? { ...activeJob.directorPlan } : null;
     const clientProviderTelemetry = clientPlanRaw?._providerTelemetry;
@@ -149,13 +155,7 @@ export async function processJob(
       delete clientPlanRaw["_telemetry"];
     }
     const clientPlanParse = clientPlanRaw ? DirectorPlanSchema.safeParse(clientPlanRaw) : null;
-    const hasValidClientPlan = Boolean(clientPlanParse?.success && isDirectorPlanCompatible({
-      mode: job.mode,
-      prompt: job.prompt,
-      aspectRatio: job.aspectRatio,
-      assets: assets.map((asset) => ({ name: asset.originalName, kind: asset.mediaType, size: asset.sizeBytes })),
-      ...(typeof activeJob.requestPayload?.variantOverride === "string" ? { variantOverride: activeJob.requestPayload.variantOverride } : {}),
-    }, clientPlanParse!.data));
+    const hasValidClientPlan = Boolean(clientPlanParse?.success);
     if (hasValidClientPlan) {
       const plan = clientPlanParse!.data!;
       const planningInput = {

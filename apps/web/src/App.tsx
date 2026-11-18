@@ -306,6 +306,7 @@ export default function App() {
   useEffect(() => {
     if (!authResolved) return;
     let active = true;
+    uploadPromisesRef.current.clear();
     setConversationsOwnerId(null);
     setConversations([]);
     setActiveConversationId(null);
@@ -351,6 +352,13 @@ export default function App() {
     if (!authResolved || authUser || conversationsOwnerId) return;
     persistSavedConversations(conversations);
   }, [authResolved, authUser, conversationsOwnerId, conversations]);
+
+  useEffect(() => {
+    if (authUser && authUser.id !== "local-preview-user" && files.length > 0) {
+      const missing = files.filter((file) => !uploadPromisesRef.current.has(fileKey(file)));
+      if (missing.length > 0) startUploads(missing);
+    }
+  }, [authUser]);
 
   useEffect(() => {
     const activeConversation = conversations.find((conversation) => conversation.id === activeConversationId);
@@ -889,21 +897,25 @@ export default function App() {
         void saveAccountConversation(conversationWithAck).catch((err) => {
           console.warn("[conversation-save] 创作需求静默存盘失败，已本地兜底，不阻断出片:", err);
         });
-        let assetIds: string[];
-        try {
-          assetIds = await Promise.all(submittingFiles.map(async (file) => {
-            let pending = uploadPromisesRef.current.get(fileKey(file));
-            if (!pending) {
-              startUploads([file]);
-              pending = uploadPromisesRef.current.get(fileKey(file));
-            }
+        const ensureUploads = async (filesToUpload: File[]) => {
+          const missing = filesToUpload.filter((file) => !uploadPromisesRef.current.has(fileKey(file)));
+          if (missing.length > 0) {
+            startUploads(missing);
+          }
+          return await Promise.all(filesToUpload.map(async (file) => {
+            const pending = uploadPromisesRef.current.get(fileKey(file));
             if (!pending) throw new Error("素材上传未就绪，请重新选择文件。");
             return await pending;
           }));
+        };
+
+        let assetIds: string[];
+        try {
+          assetIds = await ensureUploads(submittingFiles);
         } catch (uploadErr) {
           throw new Error(uploadErr instanceof Error ? uploadErr.message : "素材上传还没有完成，请在输入框确认素材状态后重新发送。");
         }
-        const attachments: Attachment[] = submittingFiles.map((file, index) => ({
+        let attachments: Attachment[] = submittingFiles.map((file, index) => ({
           name: file.name,
           kind: mediaKind(file)!,
           size: file.size,
@@ -915,13 +927,24 @@ export default function App() {
           : conversation));
 
         if (submittingMode === "video-dub" && isSpeechCutIntent(submittingDraft)) {
-          const speechResponse = await fetch("/api/v1/speech-cut/analyze", {
+          let speechResponse = await fetch("/api/v1/speech-cut/analyze", {
             method: "POST",
             credentials: "include",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ assetId: assetIds[0] }),
           });
-          const speechPayload = await speechResponse.json() as { session?: { id: string; status: string }; error?: { message?: string } };
+          let speechPayload = await speechResponse.json() as { session?: { id: string; status: string }; error?: { code?: string; message?: string } };
+          if (!speechResponse.ok && speechPayload.error?.code === "ASSET_NOT_FOUND") {
+            submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
+            assetIds = await ensureUploads(submittingFiles);
+            speechResponse = await fetch("/api/v1/speech-cut/analyze", {
+              method: "POST",
+              credentials: "include",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ assetId: assetIds[0] }),
+            });
+            speechPayload = await speechResponse.json();
+          }
           if (!speechResponse.ok || !speechPayload.session) throw new Error(speechPayload.error?.message || "语音分析任务创建失败，请稍后重试。");
           submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
           const directorMessage: ChatMessage = {
@@ -943,7 +966,7 @@ export default function App() {
           return;
         }
 
-        const response = await fetch("/api/v1/director/plan", {
+        let response = await fetch("/api/v1/director/plan", {
           method: "POST",
           credentials: "include",
           headers: { "content-type": "application/json" },
@@ -955,7 +978,7 @@ export default function App() {
             assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })),
           }),
         });
-        const payload = await response.json() as {
+        let payload = await response.json() as {
           plan?: {
             title: string;
             concept: string;
@@ -968,14 +991,39 @@ export default function App() {
             bgm_emotion?: string;
           };
           batch?: { total?: number };
-          error?: { message?: string };
+          error?: { code?: string; message?: string };
         };
+
+        if (!response.ok && payload.error?.code === "ASSET_NOT_FOUND") {
+          submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
+          assetIds = await ensureUploads(submittingFiles);
+          attachments = submittingFiles.map((file, index) => ({
+            name: file.name,
+            kind: mediaKind(file)!,
+            size: file.size,
+            assetId: assetIds[index]!,
+          }));
+          response = await fetch("/api/v1/director/plan", {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              mode: submittingMode,
+              prompt: submittingPrompt,
+              aspectRatio: "9:16",
+              assetIds,
+              assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })),
+            }),
+          });
+          payload = await response.json();
+        }
+
         if (!response.ok || !payload.plan) throw new Error(payload.error?.message || "导演服务暂时不可用，请稍后重试。");
         const plan = payload.plan;
         // 多版成片（批量赛马）：版数来自服务端对用户文字/语音输入的解析，非滑动条
         const batchTotal = Math.max(1, Math.min(10, Math.floor(payload.batch?.total ?? 1)));
         // 方案确认环节已下线：方案生成后直接创建制作任务，进度像聊天一样逐条汇报。
-        const jobResponse = await fetch("/api/v1/jobs", {
+        let jobResponse = await fetch("/api/v1/jobs", {
           method: "POST",
           credentials: "include",
           headers: { "content-type": "application/json" },
@@ -990,7 +1038,28 @@ export default function App() {
           }),
         });
         type CreatedJob = { id: string; status: string; progress: number };
-        const jobData = await jobResponse.json() as { job?: CreatedJob; jobs?: CreatedJob[]; batch?: { total?: number }; error?: { message?: string } };
+        let jobData = await jobResponse.json() as { job?: CreatedJob; jobs?: CreatedJob[]; batch?: { total?: number }; error?: { code?: string; message?: string } };
+
+        if (!jobResponse.ok && jobData.error?.code === "ASSET_NOT_FOUND") {
+          submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
+          assetIds = await ensureUploads(submittingFiles);
+          jobResponse = await fetch("/api/v1/jobs", {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              mode: submittingMode,
+              prompt: submittingPrompt,
+              aspectRatio: "9:16",
+              assetIds,
+              directorPlan: plan as Record<string, unknown>,
+              idempotencyKey: crypto.randomUUID(),
+              ...(batchTotal > 1 ? { versions: batchTotal } : {}),
+            }),
+          });
+          jobData = await jobResponse.json();
+        }
+
         const createdJobs: CreatedJob[] = jobData.jobs ?? (jobData.job ? [jobData.job] : []);
         if (!jobResponse.ok || createdJobs.length === 0) throw new Error(jobData.error?.message || "创建制作任务失败，请稍后重试。");
         submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
@@ -1000,14 +1069,16 @@ export default function App() {
           : submittingScene === "physical-store"
             ? "推荐实体角色：" + (plan.anchor || "未指定") + "（音色气质：" + (plan.voice_id || "温暖亲切") + "）"
             : null;
+        const planSite = (plan as Record<string, unknown>).site;
         const planList = [
-          ...plan.scenes.map((scene) => "镜头 " + scene.order + "（" + scene.durationSeconds + " 秒）：" + scene.description),
+          ...plan.scenes.map((scene) => "镜头 " + scene.order + "（" + scene.durationSeconds + " 秒" + ((scene as Record<string, unknown>).side_typo ? " · " + (scene as Record<string, unknown>).side_typo : "") + "）：" + scene.description),
+          ...(typeof planSite === "string" && planSite.trim() ? ["高奢英文署名：" + planSite.trim()] : []),
           "整体风格：" + plan.style,
           "配乐方向：" + plan.soundtrack,
           ...(directorRoleLine ? [directorRoleLine] : []),
           "BGM 情绪：" + (plan.bgm_emotion || "温和垫底") + "（两段式音量 0.10/0.22 避让人声）",
           "转场效果：0.7 秒柔和叠画（宪法级过渡）",
-          "建议成片时长：" + plan.durationSeconds + " 秒",
+          "总导演规划全片时长：" + plan.durationSeconds + " 秒",
         ];
         if (batchTotal > 1 && createdJobs.length > 1) {
           // 批量赛马：方案一条 + 每版独立进度卡片（每条各自轮询各自的 jobId）。
@@ -1068,14 +1139,16 @@ export default function App() {
         };
         if (!response.ok || !payload.plan) throw new Error(payload.error?.message || "导演服务暂时不可用，请稍后重试。");
         const plan = payload.plan;
+        const previewSite = (plan as Record<string, unknown>).site;
         const directorMessage: ChatMessage = {
           id: makeId(), role: "director",
           text: "方案排好了：" + plan.title + "。" + plan.concept + " 这是预览方案；登录后我就能正式开始制作。",
           plan: [
-            ...plan.scenes.map((scene) => "镜头 " + scene.order + "（" + scene.durationSeconds + " 秒）：" + scene.description),
+            ...plan.scenes.map((scene) => "镜头 " + scene.order + "（" + scene.durationSeconds + " 秒" + ((scene as Record<string, unknown>).side_typo ? " · " + (scene as Record<string, unknown>).side_typo : "") + "）：" + scene.description),
+            ...(typeof previewSite === "string" && previewSite.trim() ? ["高奢英文署名：" + previewSite.trim()] : []),
             "整体风格：" + plan.style,
             "配乐方向：" + plan.soundtrack,
-            "建议成片时长：" + plan.durationSeconds + " 秒",
+            "总导演规划全片时长：" + plan.durationSeconds + " 秒",
           ],
         };
         const nextMessages = [...messagesWithAck, directorMessage];
