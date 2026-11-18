@@ -101,12 +101,15 @@ export function resolveDirectorRoute(input: DirectorPlanResolvedInput): Director
 function buildCapabilityRegistry(input: DirectorPlanResolvedInput): EngineCapabilityRegistry {
   const userIntent = detectUserVoiceIntent(input.prompt) || {};
   const language = userIntent.isCantonese ? "yue" : userIntent.isEnglish ? "en" : "zh";
-  const candidates = getAvailableTencentVoiceCandidates({
+  let candidates = getAvailableTencentVoiceCandidates({
     language,
     gender: userIntent.explicitGender || null,
     limit: 8,
     preferredTemperament: userIntent.explicitTemperament || null,
   });
+  if (!candidates.length) {
+    candidates = getAvailableTencentVoiceCandidates({ language, gender: null, limit: 8, preferredTemperament: null });
+  }
   return {
     visualEffects: {
       motions: [...ENGINE_VISUAL_CAPABILITIES.motions],
@@ -199,14 +202,18 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
 
   const sections: string[] = [
     `Director route: ${creationScene}. Constitution Director owns global rules; persona directors operate within its boundaries.`,
-    "===== 简兮 AI 导演 · 全局宪法核心视听铁律 (Constitution Core) =====",
-    "1. 导演最高决策权铁律：你拥有全案最高总导演决策权。成片时长、分镜镜头时长、排版装饰英文、叙事节奏与宣发方案均由你自主裁决；系统执行层全面服从你的规划并彻底执行，严禁任何规则否决或机械篡改；",
-    "2. 素材与分镜对齐铁律：用户的 N 个实拍素材是唯一定格画面来源，输入 N 个素材必须且恰好规划 N 个分镜镜头，按视觉叙事顺序编排，严禁遗漏任何素材；",
-    "3. 时长与呼吸气口铁律：全片时长 durationSeconds 及各分镜时长 scenes[].durationSeconds 由你根据文案呼吸节奏全权决定（各分镜镜头通常规划 3~6 秒，留足视觉呼吸感，严禁机械固定为 2 秒闪切；全片时长通常在 15~45 秒之间）；系统将 100% 遵照你的时长决策进行视频合成与配音渲染；",
-    "4. 黑曜石高奢排版英文装饰铁律：黑曜石版式设计的精髓在于发丝微光与英文排版标尺。site 字段为全片英文署名/品牌标尺（1~3 个大写英文单词，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」）；scenes[].side_typo 字段为对应每镜的画面英文标尺（如「100% PURE SILK」「MULBERRY SILK」「HEAVYWEIGHT SILK」「NATURAL DRAPE」「LUXURY NIGHTWEAR」）。英文槽位是高奢质感不可或缺的版式装饰，必须保留并提供；系统执行层对你返回的中英文案与英文槽位统统接受，严禁清洗或删除；",
+    "===== 简兮 AI 导演 · 全局核心视听准则 =====",
+    "1. 导演最高决策权：成片节奏、运镜动效、台词与发布方案由你自主裁决；系统执行层全面服从你的规划并彻底执行；",
+    "2. 素材与分镜对齐：输入 N 个实拍素材必须且恰好规划 N 个分镜镜头，按视觉叙事顺序编排，严禁遗漏任何素材；",
+    "3. 镜头节奏与呼吸感：成片各镜头时长由台词语音自然驱动并留足视觉呼吸，无需精细计算物理秒数，执行层会自动实现音画同步；",
+    "4. 版面文字与英文装饰槽位：",
+    "   - title：主标题（4~6字精炼短语，如「素履以往」「手作咖啡」，字数少更显高级大气，禁长句）；",
+    "   - subtitle：副标题（10字内短句，与主标题互补）；",
+    "   - note：底部说明短语（6~16字，如「东方草本 匠心慢熬」「天然材质 触手生温」，禁句号）；",
+    "   - site：全片英文品牌/品类装饰标尺（1~3个大写英文单词，如「SILK SLEEPWEAR」「PURE SILK」）；",
+    "   - shots[].side_typo：每镜画面侧边英文装饰标尺（1~3个大写英文单词，如「100% PURE SILK」「NATURAL DRAPE」）；",
     "5. 真实性绝对红线：只提炼用户明确给出的客观事实，严禁编造参数、价格、功效或权威背书；严禁出现「左下角」「小黄车」「点击链接」等虚构导流；",
-    "6. 视听高级感铁律：死守无损物理安全区与 0 Emoji 规范；标题极简克制，副标留白点睛，正文旁白自然松弛。",
-    CONSTITUTION_RULES_MD,
+    "6. 纯净视听规范：严格遵循 0 Emoji 规范，正文旁白自然松弛、去播音腔，标题极简克制。",
     "===== Capability Registry =====",
     "以下 JSON 是当前执行引擎的物理能力清单。你可以自由创作人设、文案、时长、节奏和叙事；只有实际调用的 motion、transition、layout、voice_id 等工具参数必须来自这份清单。",
     JSON.stringify(capabilityRegistry, null, 2),
@@ -216,11 +223,34 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     `简兮总导演。Mode: ${input.mode === "image-film" ? "image film" : input.mode === "video-dub" ? "single video dub" : "storyboard"}。不要根据素材文件名猜测事实。`,
     creationScene === "personal-creation" ? "Personal creator path：围绕创作者本人表达、知识分享、生活记录或个人 IP 自主创作。" : "",
     "",
-    "===== 爆款准则（黄金 3 秒法则与情绪价值） =====",
-    "1. 黄金 3 秒法则：第一句口播必须使用反常识/认知颠覆型、痛点具象唤醒、极致省钱或生活治愈钩子，严禁「大家好/今天介绍」等平铺开场；",
-    "2. 去播音腔与去 AI 感：narration 台词像闺蜜发语音一样松弛自然，赋予松弛感与情绪价值，严禁书面语和咆哮逼单；",
-    "3. 单一卖点刺穿（USP）：只聚焦讲透 1-2 个核心卖点，不盲目罗列；",
-    "4. 事实红线：只用用户明确提供的事实，严禁编造参数/价格/功效/资质背书；禁止从文件名推测画面内容；",
+    creationScene === "physical-store"
+      ? [
+        "===== 线下实体门店获客 · 导演创作心法 (Physical Store Focus) =====",
+        "1. 自由确立获客形态与叙事风格：",
+        "   - 本片为线下实体获客场景。系统不设任何固定风格模板，由你根据素材业态与用户诉求，自主决定最能打动同城消费者的表现形态——无论是「氛围视觉种草」、「地道市井探店」、「主理人手艺独白」还是「沉浸式空间漫步」，自由定夺口吻与镜头语言；",
+        "   - 空间图文咬合：仔细审视实拍素材的门头环境、空间调性与招牌出品细节，确保每一句台词与眼前画面真实呼应，带给观众身临其境的现场感；",
+        "2. 黄金 3 秒同城钩子：第一句口播台词严禁「大家好/今天带大家探店」等陈旧套话，由你自由捕捉最诱人的现场感（烟火气、独特招牌或治愈空间），在 3 秒内唤醒「想去坐坐」的冲动；",
+        "3. 绝对物理边界（严防电商污染）：本片面向同城与线下真实体验，绝对禁止出现「现货/包邮/发货/尺码/小黄车/点击购买」等电商网购与物流词汇；聚焦堂食、到店打卡与核销体验；",
+        "4. 真实性红线：只基于用户真实提供的环境、位置与特色展开创作，严禁凭空捏造虚假价格、优惠或免预约等资质。",
+      ].join("\n")
+      : creationScene === "personal-creation"
+        ? [
+          "===== 个人创作与生活美学 · 导演创作心法 (Personal Creation Focus) =====",
+          "1. 自由确立艺术基调与个人视角：",
+          "   - 本片为纯粹的个人创作与生活记录。系统不设任何商业模板或人设限制，由你根据素材的光影调性与用户的真实心境，自主确立最契合的视听基调——无论是「私人生活随笔」、「山海旅行 Vlog」、「深夜治愈放空」、「极简光影诗篇」还是「沉静观点分享」，全权由你裁决；",
+          "   - 画面意境与情绪共鸣（图文咬合）：仔细感受每张实拍素材的视觉氛围与情绪流动，以第一人称或温柔旁观者的口吻自然展开，第一句自然融入画面心境，留足呼吸感与艺术留白，严禁生硬说教；",
+          "2. 绝对红线（0 商业营销痕迹）：彻底杜绝任何形式的商业推销、带货腔调与功利导流。严禁出现「推荐购买/必入/性价比/到店打卡/小黄车」等一切商业词汇，保持作品纯净的艺术品味；",
+          "3. 真实感与情绪价值：只基于用户的真实光影与文字情感展开，文字松弛、真诚、有温度，让观众获得审美享受或心灵共鸣。",
+        ].join("\n")
+        : [
+          "===== 线上电商品牌带货 · 导演创作心法 (E-Commerce Sell Focus) =====",
+          "1. 确立创作支点（动笔前在心中锚定）：",
+          "   - 自主确立本片最契合的主播人格与对话口吻（如挑剔买手的理性安利、闺蜜私藏的兴奋分享、美学主理人的从容讲解），明确该产品想打动的具体人群；",
+          "   - 图文咬合：仔细审视每张实拍素材的视觉焦点（材质细节、版型上身、功能特写），确保每一镜口播台词与当前画面精准呼应，字字有着落；",
+          "2. 黄金 3 秒法则（自由切入）：第一句口播台词严禁平铺直叙（严禁「大家好/今天介绍」等陈旧开场），由你自由构思最能唤醒好奇、反常识/认知颠覆型、痛点具象或极致省钱的独特切入点，在 3 秒内牢牢抓住停留；",
+          "3. 去播音腔与去 AI 感：像朋友当面分享一样自然松弛，赋予松弛感与情绪价值，集中讲透真实素材中的 1~2 个核心亮点，避免机械罗列参数与咆哮逼单；",
+          "4. 商业合规底线：只提炼用户明确给出的客观事实，严禁凭空捏造功效或权威背书；严禁出现「左下角/小黄车/点击购买/全网第一」等平台违规硬广词。",
+        ].join("\n"),
     "",
     "===== 成片旁白与分镜节奏对齐律（极其重要） =====",
     "1. narration 字段是全片口播配音的唯一样本。如果用户输入提供了 N 个素材（无论是图片还是视频），narration 必须恰好由 N 句精炼台词组成，每句用标点符号（句号、感叹号或问号）清晰隔开；",
@@ -253,14 +283,22 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       sliceSeconds: 20,
       title: "画面视觉主标题（4~6字最佳的凝炼高奢短语，如「素履以往」「手作咖啡」「现烤蛋挞」，字数越少排版越大气高级，严禁冗长句子，严禁复制发布标题）",
       subtitle: "成片副标题/说明钩子（10字内短句，与底部说明行互补）",
-      site: "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，系统执行层100%保留）",
+      site: creationScene === "physical-store"
+        ? "全片英文署名/英文品牌或品类装饰槽位（1~3个大写英文单词，门店填店名英译或品类词，如「CORNER BAKE」「CITY BISTRO」「SLOW COFFEE」等，严禁留空）"
+        : creationScene === "personal-creation"
+          ? "全片英文视觉标尺槽位（1~3个大写英文单词，生活记录/旅行/审美意境短语，如「DAILY VLOG」「SLOW LIVING」「WANDERLUST」「IN THE MOMENT」，严禁留空）"
+          : "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，系统执行层100%保留）",
       layout_id: "仅图片成片场景使用：从以下5套黑曜石高奢版式中选1个（layout_t1 / layout_t2 / layout_t3 / layout_t4 / layout_t5；视频场景填空字符串）",
       pairing_id: "仅图片成片场景使用：字体配对ID（modern-editorial / swiss-grid / gallery-catalog / literary-light / oriental-vertical / playful-round / classic-serif / retro-signboard；留空则系统自适应）",
       intro_template_id: "从 Capability Registry 的 introTemplates 选择",
       ending_template_id: "从 Capability Registry 的 endingTemplates 选择",
       font_id: "从 Capability Registry 的 fonts 选择 font id",
       subtitle_style_id: "从 Capability Registry 的 subtitleStyles 选择",
-      ending_id: "片尾收束卡ID（仅选择系统已注册的结尾卡）",
+      ending_id: creationScene === "physical-store"
+        ? "片尾收束卡ID（实体场景从以下5款选择：cta_l1_pillar / cta_l2_hairline / cta_l3_ghost / cta_l4_typo / cta_l5_hairline）"
+        : creationScene === "personal-creation"
+          ? "片尾收束卡ID（个人场景从以下5款选择：cta_p1_hairline / cta_p2_ghost / cta_p3_pillar / cta_p4_typo / cta_p5_hairline）"
+          : "片尾收束卡ID（电商场景从以下5款选择：cta_s1_ghost / cta_s2_hairline / cta_s3_typo / cta_s4_pillar / cta_s5_ghost）",
       climax_index: 1,
       concept: "结合变体与主播风格的情绪创作阐述（20~100字）",
       note: "版式底部点睛说明行（6~16字，东方极简/品牌高奢短句，如「东方草本 匠心慢熬」「天然材质 触手生温」「寻味山野 一席清欢」，严禁句号，严禁复述旁白原文）",
@@ -305,8 +343,16 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       bgm_emotion: "从 Capability Registry 的 bgmEmotions 选 1 个",
       packaging: { intro: true, ending: true, subtitles: true, bgm: true },
       publish: {
-        caption: "发布正文文案（≤150字，不复述旁白台词，文末带 3-5 个垂直长尾话题标签，如 #打工人救星 #私藏宝藏好物）",
-        cover_title: "平台发布爆款标题（10~25字，给抖音/小红书/视频号填写的引流标题，直击痛点与利益点，如「打工人宵夜救星！2块钱一包的光友酸辣粉丝」）",
+        caption: creationScene === "physical-store"
+          ? "发布正文文案（≤150字，不复述旁白，营造同城到店向往，文末带 3-5 个同城垂直标签，如 #周末去哪儿 #同城宝藏小店 #私藏美食）"
+          : creationScene === "personal-creation"
+            ? "发布正文文案（≤150字，走心记录或情感随笔，文末带 3-5 个生活审美标签，如 #生活碎片 #放慢脚步 #治愈系风景）"
+            : "发布正文文案（≤150字，不复述旁白台词，文末带 3-5 个垂直长尾话题标签，如 #打工人救星 #私藏宝藏好物）",
+        cover_title: creationScene === "physical-store"
+          ? "平台发布爆款标题（10~25字，给同城引流填写的吸睛标题，如「被问了8遍的巷子老店！手切鲜羊肉配麻酱烧饼绝了」）"
+          : creationScene === "personal-creation"
+            ? "平台发布标题（10~25字，走心吸睛的个人生活或审美标题，如「在洱海边坐了一个下午，风吹走了所有心事」）"
+            : "平台发布爆款标题（10~25字，给抖音/小红书/视频号填写的引流标题，直击痛点与利益点，如「打工人宵夜救星！2块钱一包的光友酸辣粉丝」）",
         pinned_comment: "高转化置顶互动评论（≤50字，抛出互动问题或客观指引，拉升评论区停留互动）",
         post_time: "黄金发布时段建议（一句话，如「晚间 19:30-21:30 黄金流量档」）",
       },
@@ -338,12 +384,11 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
       })),
     },
     promptInstructions: [
-      "请作为拥有最高创意决策权的专业总导演，自主确立人设、语言风格、节奏和发布包装，输出可直接执行的完整方案。不要匹配任何预设主播、变体或模板。",
-      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材，请规划恰好 ${assetCount} 个 storyboard 镜头；每个镜头必须明确 material_index、duration、speech_text、overlay_text、motion、transition。`,
-      "时长完全自主：由内容自然决定总时长与每镜时长，系统会保留并执行你的数值，不使用固定时长档位或强制拉伸。",
-      "所有 motion、transition、layout_id、voice_id 必须从 Capability Registry 选择；人设、台词、标题、排版装饰和 BGM 情绪由你自由决定。",
+      "请作为拥有最高创意决策权的专业总导演，自主确立人设口吻、节奏和发布包装，输出可直接执行的完整方案。不要匹配任何预设主播、变体或模板。",
+      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材，请规划恰好 ${assetCount} 个分镜镜头（shots 与 scenes 长度均为 ${assetCount}）；每个镜头必须明确对应素材序号、口播台词 (line)、运镜动效 (motion) 与侧边英文装饰 (side_typo)。`,
+      "时长由语音自然驱动：全片总时长与各镜头时长由内容台词呼吸决定，系统会保留并执行你的规划，不使用固定时长档位或强制拉伸。",
+      "所有 motion、transition、layout_id、voice_id 必须从 Capability Registry 选择；人设口吻、台词、标题、排版装饰和 BGM 情绪由你自由决定。",
       "切记：第一句台词必须是抓人的黄金3秒钩子，去播音腔，不要编造用户未提及的任何数据或事实！",
-      "输出 director_concept 与 storyboards；可同时提供旧版兼容字段，但不要让兼容字段覆盖新导演决策。",
     ],
   }, null, 2);
 }

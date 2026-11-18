@@ -274,14 +274,26 @@ export async function processJob(
         const sourcePath = await storage.getFilePath(assets[0]!.storageKey);
         const sourceDuration = videoDurationSec(sourcePath);
         if (!Number.isFinite(sourceDuration) || sourceDuration <= 0 || sourceDuration > 20 * 60) throw new Error("VIDEO_SLICE_DURATION_UNSUPPORTED: source video must be between 0 and 20 minutes");
-        const segmentSeconds = Number(activeJob.directorPlan?.sliceSeconds ?? 20);
-        if (!Number.isInteger(segmentSeconds) || segmentSeconds < 5 || segmentSeconds > 120) throw new Error("VIDEO_SLICE_INTERVAL_INVALID: segment interval must be 5 to 120 seconds");
-        if (Math.ceil(sourceDuration / segmentSeconds) > 20) throw new Error("VIDEO_SLICE_TOO_MANY: maximum 20 segments per job; increase the segment interval");
         const plan = (activeJob.directorPlan ?? {}) as Record<string, unknown>;
+        const rawRanges = Array.isArray(plan.timeRanges) ? (plan.timeRanges as Array<{ start: number; end: number }>) : null;
+        const validRanges = rawRanges && rawRanges.length > 0
+          ? rawRanges.filter((r) => Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start)
+          : null;
+        const segmentSeconds = Number(activeJob.directorPlan?.sliceSeconds ?? 20);
+        if (!validRanges) {
+          if (!Number.isInteger(segmentSeconds) || segmentSeconds < 5 || segmentSeconds > 120) throw new Error("VIDEO_SLICE_INTERVAL_INVALID: segment interval must be 5 to 120 seconds");
+          if (Math.ceil(sourceDuration / segmentSeconds) > 20) throw new Error("VIDEO_SLICE_TOO_MANY: maximum 20 segments per job; increase the segment interval");
+        }
         const packaging = plan.packaging && typeof plan.packaging === "object" ? plan.packaging as Record<string, unknown> : {};
         const subtitlesEnabled = packagingEnabled(packaging.subtitles, job.prompt, "字幕");
         const bgmEnabled = packagingEnabled(packaging.bgm, job.prompt, "背景音乐|BGM|配乐|音乐");
-        const prepared = await prepareSlicer({ taskDir, videoFile: sourcePath, segSec: segmentSeconds, transcribe: subtitlesEnabled });
+        const prepared = await prepareSlicer({
+          taskDir,
+          videoFile: sourcePath,
+          segSec: segmentSeconds,
+          ranges: validRanges,
+          transcribe: subtitlesEnabled,
+        });
         const composed = await composeSlicer({
           taskDir,
           bgmEnabled,

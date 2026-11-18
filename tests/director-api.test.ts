@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { TENCENT_VOICE_CANDIDATES, applyTencentVoiceHealthSnapshot } from "../packages/tts-kit/voices.js";
 import { buildApp } from "../apps/api/src/app.ts";
-import { createHeuristicDirectorPlanner, createOpenAICompatiblePlanner, DirectorPlanSchema, extractJsonFromLlmOutput, type DirectorPlan } from "../apps/api/src/director.ts";
+import { createHeuristicDirectorPlanner, createOpenAICompatiblePlanner, DirectorPlanSchema, extractJsonFromLlmOutput, parseCustomTimeRanges, isDirectConcatRequest, resolveDeterministicOperation, type DirectorPlan } from "../apps/api/src/director.ts";
 import { buildDirectorSystemPrompt, buildDirectorUserPrompt, detectCreationScene, detectSceneIntent, resolveDirectorRoute } from "../apps/api/src/prompt-assembly.ts";
 import type { AuthStore } from "../apps/api/src/auth.ts";
 import type { AssetStore } from "../apps/api/src/assets.ts";
@@ -445,4 +445,30 @@ test("extractJsonFromLlmOutput resiliently extracts structured JSON across reaso
   // 4. 末尾缺少闭合大括号自动修补
   const truncated = extractJsonFromLlmOutput('{"title": "修补闭合"');
   assert.equal(truncated.title, "修补闭合");
+});
+
+test("natural language video cutting and concat parse deterministically without LLM tokens", () => {
+  // 1. 测试时间段提取："把这段视频的3-12秒 18-32秒帮我切出来"
+  const text1 = "把这段视频的3-12秒 18-32秒帮我切出来";
+  const ranges1 = parseCustomTimeRanges(text1);
+  assert.deepEqual(ranges1, [
+    { start: 3, end: 12 },
+    { start: 18, end: 32 },
+  ]);
+
+  // 2. 混合格式测试："帮我剪第5秒到第20秒、以及 01:10-01:45"
+  const text2 = "帮我剪第5秒到第20秒、以及 01:10-01:45";
+  const ranges2 = parseCustomTimeRanges(text2);
+  assert.deepEqual(ranges2, [
+    { start: 70, end: 105 },
+    { start: 5, end: 20 },
+  ]);
+
+  // 3. 测试纯合并意图："把这几段视频帮我合并成一段长视频"
+  const text3 = "把这几段视频帮我合并成一段长视频";
+  assert.equal(isDirectConcatRequest(text3), true);
+  assert.equal(resolveDeterministicOperation("storyboard", text3), "keep-original");
+
+  // 4. 自然语言切片无需 LLM，直接返回确定性操作
+  assert.equal(resolveDeterministicOperation("video-dub", text1), "video-slice");
 });

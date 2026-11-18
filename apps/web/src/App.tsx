@@ -109,7 +109,12 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const messages = conversations.find((conversation) => conversation.id === activeConversationId)?.messages ?? [];
   const [draft, setDraft] = useState("");
-  const scenePlaceholder = "说说你想创作什么，以及希望打动谁";
+  const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation">("online-ecommerce");
+  const scenePlaceholders: Record<typeof creationScene, string> = {
+    "online-ecommerce": "说说产品卖点，想打动谁（线上带货）",
+    "physical-store": "聊聊店铺特色、招牌与想吸引的客人（同城到店）",
+    "personal-creation": "描述素材故事、心情感受与期待画面（个人创作）",
+  };
   const [files, setFiles] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const uploadPromisesRef = useRef<Map<string, Promise<string>>>(new Map());
@@ -798,7 +803,7 @@ export default function App() {
     const firstFile = files[0]; if (!firstFile) return;
     const kind = mediaKind(firstFile); if (!kind) return;
     const mode: CreationMode = kind === "image" ? "image-film" : files.length === 1 ? "video-dub" : "storyboard";
-    const directorPrompt = trimmed;
+    const directorPrompt = `[User-selected creation scene: ${creationScene}. Treat this scene as authoritative; never reclassify it from keywords or filenames. If the request conflicts with the selected scene, ask for clarification.]\n${trimmed}`;
     if (mode === "storyboard" && files.length < 2) { setFileError("分镜成片至少需要两个视频素材。"); return; }
     if (!authUser) {
       setFileError("\u8bf7\u5148\u767b\u5f55\u6216\u6ce8\u518c\uff0c\u518d\u4e0a\u4f20\u7d20\u6750\u5e76\u5f00\u59cb\u521b\u4f5c\u3002");
@@ -1625,6 +1630,35 @@ export default function App() {
             </div>
           )}
           {fileError && <p className="composer-error" role="alert">{fileError}</p>}
+          <div className="creation-scene-picker" role="group" aria-label="选择创作场景">
+            <span className="creation-scene-label">创作场景</span>
+            <div className="creation-scene-options">
+              <button
+                type="button"
+                className={creationScene === "online-ecommerce" ? "is-selected" : ""}
+                aria-pressed={creationScene === "online-ecommerce"}
+                onClick={() => { setCreationScene("online-ecommerce"); setFileError(""); }}
+              >
+                带货视频
+              </button>
+              <button
+                type="button"
+                className={creationScene === "physical-store" ? "is-selected" : ""}
+                aria-pressed={creationScene === "physical-store"}
+                onClick={() => { setCreationScene("physical-store"); setFileError(""); }}
+              >
+                门店获客
+              </button>
+              <button
+                type="button"
+                className={creationScene === "personal-creation" ? "is-selected" : ""}
+                aria-pressed={creationScene === "personal-creation"}
+                onClick={() => { setCreationScene("personal-creation"); setFileError(""); }}
+              >
+                个人创作
+              </button>
+            </div>
+          </div>
           <div className="composer-main">
             <div className="upload-menu-anchor">
               <button
@@ -1662,7 +1696,7 @@ export default function App() {
               value={draft}
               rows={1}
               maxLength={2000}
-              placeholder={scenePlaceholder}
+              placeholder={scenePlaceholders[creationScene]}
               onChange={(event) => {
                 setDraft(event.target.value);
                 event.currentTarget.style.height = "auto";
