@@ -316,7 +316,9 @@ function motionExpr(motion, boxW, boxH, durationSec, overscan, isClimax = false)
   const ampY = Math.max(0, Math.round(boxH * (effOverscan - 1) / 2));
   const cx = `(iw-${boxW})/2`;
   const cy = `(ih-${boxH})/2`;
-  const progress = `min(t/${durationSec.toFixed(3)},1)`;
+  /* 摄影滑轨级平滑缓动（Smoothstep Ease-in-out）：起步平缓加速，临界平稳微缓冲，打破机械匀速感，0 额外算力开销 */
+  const u = `min(t/${durationSec.toFixed(3)},1)`;
+  const progress = `(${u}*${u}*(3-2*${u}))`;
   if (motion === 'sweep_lr') {
     /* 起手在右，向左扫。t 是相对本段输入的秒数，每段都从 0 开始。 */
     return { x: `${cx}+${ampX}*(1-${progress})`, y: `${cy}` };
@@ -335,8 +337,9 @@ function motionExpr(motion, boxW, boxH, durationSec, overscan, isClimax = false)
 }
 
 function textAnimOverlayXY(textAnim, start) {
-  /* 位移只在入场 0.42s 内发生，之后恒为 0。t < start 时 alpha 已是 0，位移量不影响观感。 */
-  const p = `max(0,min((t-${start.toFixed(3)})/${FILM_DEFAULTS.textInSec},1))`;
+  /* 位移只在入场 0.42s 内发生，之后恒为 0。入场升级为 Smoothstep 缓入微阻尼，停驻平稳自然，0 额外算力开销 */
+  const u = `max(0,min((t-${start.toFixed(3)})/${FILM_DEFAULTS.textInSec},1))`;
+  const p = `(${u}*${u}*(3-2*${u}))`;
   if (textAnim === 'fade_up') return { x: '0', y: `'24*(1-${p})'` };
   if (textAnim === 'slide_in') return { x: `'-56*(1-${p})'`, y: '0' };
   return { x: '0', y: '0' };
