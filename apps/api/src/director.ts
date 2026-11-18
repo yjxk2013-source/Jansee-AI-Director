@@ -177,6 +177,11 @@ const KEEP_ORIGINAL_TERMS = [
   String.fromCharCode(0x4e0d, 0x9700, 0x8981, 0x914d, 0x97f3),
   String.fromCharCode(0x539f, 0x58f0, 0x76f4, 0x51fa),
   String.fromCharCode(0x539f, 0x7247, 0x76f4, 0x51fa),
+  // 口播原声自然语言表达
+  "用我的声音", "用原声音频", "不用AI配音", "不用机器配音", "原汁原味", "原音直出",
+  // 智能口播消卡顿与精剪
+  "精剪", "口播精剪", "删语气词", "去语气词", "去停顿", "删停顿", "消停顿", "去空白",
+  "剔除卡顿", "剪掉卡顿", "剪掉停顿", "去口误", "去废话", "剪掉重复",
 ];
 function isVideoSliceRequest(prompt: string): boolean {
   if (explicitlyDisabled(prompt, "切片|拆条|分段|拆分|分割|切段|切成|分成|拆成|剪成|拆为|分为|多段|多条|多个视频|多个片段")) return false;
@@ -189,7 +194,11 @@ function isVideoSliceRequest(prompt: string): boolean {
   return perSegmentDuration || perSegmentInterval || (splitVerb && (multipleOutputs || interval));
 }
 function isKeepOriginalRequest(prompt: string): boolean {
-  return KEEP_ORIGINAL_TERMS.some((term) => prompt.includes(term));
+  if (explicitlyDisabled(prompt, "保留原声|原声直出|用我的声音|不用配音")) return false;
+  return KEEP_ORIGINAL_TERMS.some((term) => prompt.includes(term)) ||
+    /(?:保留|用|只要).{0,4}(?:原声|自己的声音|原音|原片声音)/.test(prompt) ||
+    /(?:不用|不需要|不要|别用).{0,4}(?:配音|AI配音|机器配音|TTS)/.test(prompt) ||
+    /(?:删|去|消除|剔除|剪掉).{0,4}(?:语气词|卡顿|停顿|空白|废话|口误|嗯啊)/.test(prompt);
 }
 function parseChineseNumber(value: string): number {
   const digits: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
