@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { TENCENT_VOICE_CANDIDATES, applyTencentVoiceHealthSnapshot } from "../packages/tts-kit/voices.js";
 import { buildApp } from "../apps/api/src/app.ts";
-import { createHeuristicDirectorPlanner, createOpenAICompatiblePlanner, DirectorPlanSchema, extractJsonFromLlmOutput, parseCustomTimeRanges, isDirectConcatRequest, resolveDeterministicOperation, type DirectorPlan } from "../apps/api/src/director.ts";
+import { createHeuristicDirectorPlanner, createOpenAICompatiblePlanner, DirectorPlanSchema, extractJsonFromLlmOutput, parseCustomTimeRanges, isDirectConcatRequest, shouldConcatTimeRanges, resolveDeterministicOperation, type DirectorPlan } from "../apps/api/src/director.ts";
 import { buildDirectorSystemPrompt, buildDirectorUserPrompt, detectCreationScene, detectSceneIntent, resolveDirectorRoute } from "../apps/api/src/prompt-assembly.ts";
 import type { AuthStore } from "../apps/api/src/auth.ts";
 import type { AssetStore } from "../apps/api/src/assets.ts";
@@ -471,4 +471,9 @@ test("natural language video cutting and concat parse deterministically without 
 
   // 4. 自然语言切片无需 LLM，直接返回确定性操作
   assert.equal(resolveDeterministicOperation("video-dub", text1), "video-slice");
+
+  // 5. 切割后合并成一段长视频意图
+  const text4 = "把3-12秒和18-32秒切出来并合并成一段视频";
+  assert.equal(shouldConcatTimeRanges(text4), true);
+  assert.equal(resolveDeterministicOperation("video-dub", text4), "video-slice");
 });

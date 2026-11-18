@@ -363,3 +363,43 @@ async function composeSlice(slicesDir, seg, index, total, { bgmEnabled = true, s
   const name = `final_${String(index).padStart(3, '0')}.mp4`;
   return { index, name, durationSec: sliceDur, text: finalText };
 }
+
+/**
+ * 将多个已生成的切片快速拼接为一个完整成片（0 重编码快速直出）
+ * @param {string} taskDir
+ * @param {Array<{ name: string }>} slices
+ * @param {string} outName
+ */
+export async function concatSlices(taskDir, slices, outName = 'final_merged.mp4') {
+  if (!slices || slices.length === 0) throw new Error('没有可合并的切片');
+  if (slices.length === 1) {
+    const src = path.join(taskDir, 'slices', slices[0].name);
+    const dst = path.join(taskDir, 'slices', outName);
+    if (src !== dst) {
+      await fs.copyFile(src, dst);
+    }
+    return { name: outName, durationSec: videoDurationSec(dst) };
+  }
+  const slicesDir = path.join(taskDir, 'slices');
+  const listFile = path.join(slicesDir, `concat_list_${Date.now()}.txt`);
+  const lines = slices.map((s) => `file '${s.name}'`).join('\n');
+  await fs.writeFile(listFile, lines, 'utf8');
+
+  const dst = path.join(slicesDir, outName);
+  const release = await acquireComposeSlot(`slicer_concat:${path.basename(taskDir)}`);
+  try {
+    await runFfmpeg([
+      '-nostdin',
+      '-y',
+      '-f', 'concat',
+      '-safe', '0',
+      '-i', path.basename(listFile),
+      '-c', 'copy',
+      outName,
+    ], slicesDir);
+  } finally {
+    release();
+    await fs.unlink(listFile).catch(() => {});
+  }
+  return { name: outName, durationSec: videoDurationSec(dst) };
+}

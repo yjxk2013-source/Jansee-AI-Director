@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 // @ts-expect-error video-creator exports its mature JavaScript slicer
-import { prepareSlicer, composeSlicer, videoDurationSec } from "@jansee/video-creator/video/slicer.js";
+import { prepareSlicer, composeSlicer, concatSlices, videoDurationSec } from "@jansee/video-creator/video/slicer.js";
 import { probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 // @ts-expect-error Auto-QC is a JavaScript workspace package
 import { performAutoQc } from "@jansee/ffmpeg-kit/autoQc.mjs";
@@ -302,17 +302,38 @@ export async function processJob(
         });
         const uploadedSliceKeys: string[] = [];
         try {
-            for (const slice of composed.slices) {
-            const outputPath = path.join(taskDir, "slices", slice.name);
+          if (Boolean(plan.concatRanges) && composed.slices.length > 1) {
+            // 用户明确要求合并区间（如“切出来并合并成一段视频”）
+            const merged = await concatSlices(taskDir, composed.slices, "final_merged.mp4");
+            const outputPath = path.join(taskDir, "slices", merged.name);
             const fileStat = await stat(outputPath);
-            if (!fileStat.size) throw new Error(`VIDEO_SLICE_EMPTY: ${slice.name}`);
-            const storageKey = `users/${job.userId}/outputs/${job.id}_slice_${String(slice.index).padStart(3, "0")}`;
+            if (!fileStat.size) throw new Error(`VIDEO_SLICE_EMPTY: ${merged.name}`);
+            const storageKey = `users/${job.userId}/outputs/${job.id}`;
             const stored = await storage.putFile(storageKey, outputPath);
             uploadedSliceKeys.push(storageKey);
             stagedStorageKeys.push(storageKey);
             const dimensions = probeVideoSize(outputPath);
-            renderResults.push({ storageKey, mimeType: "video/mp4", sizeBytes: stored.sizeBytes, durationMs: Math.round(slice.durationSec * 1000), width: dimensions?.width ?? 1080, height: dimensions?.height ?? 1920 });
-        }
+            renderResults.push({
+              storageKey,
+              mimeType: "video/mp4",
+              sizeBytes: stored.sizeBytes,
+              durationMs: Math.round(merged.durationSec * 1000),
+              width: dimensions?.width ?? 1080,
+              height: dimensions?.height ?? 1920,
+            });
+          } else {
+            for (const slice of composed.slices) {
+              const outputPath = path.join(taskDir, "slices", slice.name);
+              const fileStat = await stat(outputPath);
+              if (!fileStat.size) throw new Error(`VIDEO_SLICE_EMPTY: ${slice.name}`);
+              const storageKey = `users/${job.userId}/outputs/${job.id}_slice_${String(slice.index).padStart(3, "0")}`;
+              const stored = await storage.putFile(storageKey, outputPath);
+              uploadedSliceKeys.push(storageKey);
+              stagedStorageKeys.push(storageKey);
+              const dimensions = probeVideoSize(outputPath);
+              renderResults.push({ storageKey, mimeType: "video/mp4", sizeBytes: stored.sizeBytes, durationMs: Math.round(slice.durationSec * 1000), width: dimensions?.width ?? 1080, height: dimensions?.height ?? 1920 });
+            }
+          }
         } catch (error) {
           await Promise.all(uploadedSliceKeys.map((key) => storage.deleteObject(key).catch(() => undefined)));
           throw error;

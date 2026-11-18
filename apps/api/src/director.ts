@@ -68,6 +68,7 @@ export const DirectorPlanSchema = z.object({
     start: z.number().min(0),
     end: z.number().min(0),
   })).optional(),
+  concatRanges: z.boolean().optional(),
   title: z.string().trim().min(1).max(120),
   subtitle: z.string().trim().max(120).optional(),
   site: z.string().trim().max(100).optional(),
@@ -232,6 +233,10 @@ export function parseCustomTimeRanges(prompt: string): Array<{ start: number; en
 export function isDirectConcatRequest(prompt: string): boolean {
   return /(?:合并|拼起来|拼接|连成一段|串起来|直接拼|合在一起|接起来|缝合)/.test(prompt) &&
     !explicitlyDisabled(prompt, "合并|拼接|拼起来");
+}
+
+export function shouldConcatTimeRanges(prompt: string): boolean {
+  return /(?:合并|拼起来|连成|连在一起|串成|接成一段|合为一段|整合成)/.test(prompt);
 }
 
 function parseSliceSeconds(prompt: string): number {
@@ -614,6 +619,7 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       const totalDuration = scenes.reduce((sum, s) => sum + s.durationSeconds, 0);
       const sliceSeconds = parseSliceSeconds(text);
       const timeRanges = parseCustomTimeRanges(text);
+      const concatRanges = timeRanges.length > 0 && shouldConcatTimeRanges(text);
       const deterministicOperation = resolveDeterministicOperation(mode, text);
 
       const cleanText = cleanUserPrompt(text);
@@ -631,6 +637,7 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
         operation: deterministicOperation ?? "standard",
         sliceSeconds,
         ...(timeRanges.length > 0 ? { timeRanges } : {}),
+        ...(concatRanges ? { concatRanges: true } : {}),
         title: displayTitle,
         site: "JANSEE STUDIO",
         concept: route.isPersonal ? "围绕创作者个人表达与素材节奏组织成片。" : "根据素材与创作目标自主组织叙事。",
@@ -826,7 +833,12 @@ export function createOpenAICompatiblePlanner(config: {
         if (deterministicOperation === "video-slice") {
           parsed.sliceSeconds = parseSliceSeconds(input.prompt);
           const timeRanges = parseCustomTimeRanges(input.prompt);
-          if (timeRanges.length > 0) parsed.timeRanges = timeRanges;
+          if (timeRanges.length > 0) {
+            parsed.timeRanges = timeRanges;
+            if (shouldConcatTimeRanges(input.prompt)) {
+              parsed.concatRanges = true;
+            }
+          }
         }
         if (!parsed.packaging || typeof parsed.packaging !== "object") {
           parsed.packaging = { intro: true, ending: true, subtitles: true, bgm: true };
