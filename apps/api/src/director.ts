@@ -734,19 +734,19 @@ export function createOpenAICompatiblePlanner(config: {
         const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
         const allowedVoiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, limit: 8, preferredTemperament });
         let selectedVoiceType = Number(validatedPlan.voice_id);
-        if (!isTencentVoiceAvailable(selectedVoiceType)) {
-          let selectedCandidate = allowedVoiceCandidates.find((candidate: { voiceType: number }) => candidate.voiceType === selectedVoiceType);
-          if (!selectedCandidate && allowedVoiceCandidates.length > 0) {
+        let selectedCandidate = allowedVoiceCandidates.find((candidate: { voiceType: number; gender?: string }) => candidate.voiceType === selectedVoiceType);
+        if (!selectedCandidate || !isTencentVoiceAvailable(selectedVoiceType)) {
+          if (allowedVoiceCandidates.length > 0) {
             selectedCandidate = allowedVoiceCandidates[0]!;
             selectedVoiceType = selectedCandidate.voiceType;
             validatedPlan.voice_id = String(selectedVoiceType);
-          } else if (!selectedCandidate) {
+          } else {
             validatedPlan.voice_id = "403010";
             selectedVoiceType = 403010;
           }
         }
-        if (voiceIntent.explicitGender && selectedCandidate.gender !== voiceIntent.explicitGender) {
-          const genderMatched = allowedVoiceCandidates.find((c) => c.gender === voiceIntent.explicitGender);
+        if (voiceIntent.explicitGender && selectedCandidate && selectedCandidate.gender !== voiceIntent.explicitGender) {
+          const genderMatched = allowedVoiceCandidates.find((c: { voiceType: number; gender?: string }) => c.gender === voiceIntent.explicitGender);
           if (genderMatched) {
             selectedCandidate = genderMatched;
             selectedVoiceType = genderMatched.voiceType;

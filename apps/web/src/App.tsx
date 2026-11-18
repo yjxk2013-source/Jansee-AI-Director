@@ -1381,53 +1381,64 @@ export default function App() {
 
 
                     {message.jobWorkId ? (
-                      <div className="job-delivery-notice">
-                        <div className="job-delivery-notice-main">
-                          <div className="job-delivery-notice-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m10 9 5 3-5 3z" /></svg>
-                          </div>
-                          <div className="job-delivery-notice-meta">
-                            <span className="job-delivery-notice-title">商业成片制作完成</span>
-                            <span className="job-delivery-notice-desc">已安全归档至「我的作品」，宣发方案已同步就绪</span>
-                          </div>
-                        </div>
+                      <div className="job-delivery">
+                        <video
+                          className="job-delivery-video"
+                          src={"/api/v1/works/" + message.jobWorkId + "/stream"}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          onLoadedMetadata={(event) => { event.currentTarget.currentTime = 0.1; }}
+                          aria-label="简兮成片视频播放器"
+                        />
                         <div className="job-delivery-notice-actions">
-                          <button
-                            type="button"
+                          <a
                             className="job-delivery-action-primary"
-                            onClick={() => {
-                              setHighlightWorkId(message.jobWorkId!);
-                              setActiveHeaderPanel("works");
-                            }}
+                            href={`/api/v1/works/${message.jobWorkId}/stream?download=1`}
+                            download={`jansee-${message.jobWorkId}.mp4`}
                           >
-                            在我的作品中查看成片与宣发
-                          </button>
-                          <button
-                            type="button"
-                            className="job-delivery-action-secondary"
-                            onClick={() => {
-                              setInlinePreviewWorkIds((prev) => ({
-                                ...prev,
-                                [message.jobWorkId!]: !prev[message.jobWorkId!],
-                              }));
-                            }}
-                          >
-                            {inlinePreviewWorkIds[message.jobWorkId] ? "收起预览" : "快速预览"}
-                          </button>
+                            下载原片 MP4
+                          </a>
                         </div>
-                        {inlinePreviewWorkIds[message.jobWorkId] && (
-                          <div className="job-delivery-inline-stream">
-                            <video
-                              className="job-delivery-video"
-                              src={"/api/v1/works/" + message.jobWorkId + "/stream"}
-                              controls
-                              playsInline
-                              preload="metadata"
-                              onLoadedMetadata={(event) => { event.currentTarget.currentTime = 0.1; }}
-                              aria-label="简兮导演发来的成片，点击播放"
-                            />
-                          </div>
-                        )}
+                        {(() => {
+                          const publish = (message.jobDirectorPlan?.publish ?? {}) as Record<string, unknown>;
+                          const caption = typeof publish.caption === "string" && publish.caption.trim() ? publish.caption.trim() : "";
+                          const coverTitle = typeof publish.cover_title === "string" && publish.cover_title.trim() ? publish.cover_title.trim() : "";
+                          const pinnedComment = typeof publish.pinned_comment === "string" && publish.pinned_comment.trim() ? publish.pinned_comment.trim() : "";
+                          const postTime = typeof publish.post_time === "string" && publish.post_time.trim() ? publish.post_time.trim() : "";
+                          if (!caption && !coverTitle) return null;
+                          return (
+                            <div className="job-publish">
+                              {coverTitle && (
+                                <div className="job-publish-fields">
+                                  <p><span>发布标题：</span><strong>{coverTitle}</strong></p>
+                                </div>
+                              )}
+                              {caption && (
+                                <div className="job-publish-caption">
+                                  <span>{caption}</span>
+                                  <button
+                                    type="button"
+                                    className="job-publish-copy"
+                                    onClick={() => {
+                                      void navigator.clipboard.writeText(caption).then(() => {
+                                        alert("宣发文案已复制到剪贴板");
+                                      });
+                                    }}
+                                  >
+                                    复制文案
+                                  </button>
+                                </div>
+                              )}
+                              {(pinnedComment || postTime) && (
+                                <div className="job-publish-fields">
+                                  {pinnedComment && <p><span>置顶评论：</span>{pinnedComment}</p>}
+                                  {postTime && <p><span>建议发布：</span>{postTime}</p>}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ) : (
                       (() => {
