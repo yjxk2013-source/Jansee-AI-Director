@@ -232,11 +232,12 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
         ].join("\n")
       : creationScene === "personal-creation"
         ? [
-            "===== 个人创作与生活记录准则 (Personal Creation Focus) =====",
-            "1. 自然共鸣开篇：拒绝任何咆哮逼单或生硬推销，第一句以「生活感受/审美金句/情绪共鸣/私人叙事」自然切入；",
-            "2. 绝对禁区：彻底杜绝商业广告腔、推销词与引流套路，严禁「爆款/必入/强烈推荐」等商业带货术语；",
-            "3. 叙事核心：围绕创作者本人的真实表达、视觉审美、旅行见闻或日常思考，赋予成片松弛感、呼吸感与高级艺术质感；",
-            "4. 事实红线：只提炼画面和真实经历，严禁任何商业捏造。",
+            "===== 个人创作与生活美学 · 导演创作心法 (Personal Creation Focus) =====",
+            "1. 自由确立艺术基调与个人视角：",
+            "   - 本片为纯粹的个人创作与生活记录。系统不设任何商业模板或人设限制，由你根据素材的光影调性与用户的真实心境，自主确立最契合的视听基调——无论是「私人生活随笔」、「山海旅行 Vlog」、「深夜治愈放空」、「极简光影诗篇」还是「沉静观点分享」，全权由你裁决；",
+            "   - 画面意境与情绪共鸣（图文咬合）：仔细感受每张实拍素材的视觉氛围与情绪流动，以第一人称或温柔旁观者的口吻自然展开，第一句自然融入画面心境，留足呼吸感与艺术留白，严禁生硬说教；",
+            "2. 绝对红线（0 商业营销痕迹）：彻底杜绝任何形式的商业推销、带货腔调与功利导流。严禁出现「推荐购买/必入/性价比/到店打卡/小黄车」等一切商业词汇，保持作品纯净的艺术品味；",
+            "3. 真实感与情绪价值：只基于用户的真实光影与文字情感展开，文字松弛、真诚、有温度，让观众获得审美享受或心灵共鸣。",
           ].join("\n")
         : [
             "===== 线上电商品牌带货 · 导演创作心法 (E-Commerce Sell Focus) =====",
@@ -281,7 +282,9 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       subtitle: "成片副标题/说明钩子（10字内短句，与底部说明行互补）",
       site: creationScene === "physical-store"
         ? "全片英文署名/英文品牌或品类装饰槽位（1~3个大写英文单词，门店填店名英译或品类词，如「CORNER BAKE」「CITY BISTRO」「SLOW COFFEE」等，严禁留空）"
-        : "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，系统执行层100%保留）",
+        : creationScene === "personal-creation"
+          ? "全片英文视觉标尺槽位（1~3个大写英文单词，生活记录/旅行/审美意境短语，如「DAILY VLOG」「SLOW LIVING」「WANDERLUST」「IN THE MOMENT」，严禁留空）"
+          : "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，系统执行层100%保留）",
       layout_id: "仅图片成片场景使用：从以下5套黑曜石高奢版式中选1个（layout_t1 / layout_t2 / layout_t3 / layout_t4 / layout_t5；视频场景填空字符串）",
       pairing_id: "仅图片成片场景使用：字体配对ID（modern-editorial / swiss-grid / gallery-catalog / literary-light / oriental-vertical / playful-round / classic-serif / retro-signboard；留空则系统自适应）",
       intro_template_id: "从 Capability Registry 的 introTemplates 选择",
@@ -335,10 +338,14 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       publish: {
         caption: creationScene === "physical-store"
           ? "发布正文文案（≤150字，不复述旁白，营造同城到店向往，文末带 3-5 个同城垂直标签，如 #周末去哪儿 #同城宝藏小店 #私藏美食）"
-          : "发布正文文案（≤150字，不复述旁白台词，文末带 3-5 个垂直长尾话题标签，如 #打工人救星 #私藏宝藏好物）",
+          : creationScene === "personal-creation"
+            ? "发布正文文案（≤150字，走心记录或情感随笔，文末带 3-5 个生活审美标签，如 #生活碎片 #放慢脚步 #治愈系风景）"
+            : "发布正文文案（≤150字，不复述旁白台词，文末带 3-5 个垂直长尾话题标签，如 #打工人救星 #私藏宝藏好物）",
         cover_title: creationScene === "physical-store"
           ? "平台发布爆款标题（10~25字，给同城引流填写的吸睛标题，如「被问了8遍的巷子老店！手切鲜羊肉配麻酱烧饼绝了」）"
-          : "平台发布爆款标题（10~25字，给抖音/小红书/视频号填写的引流标题，直击痛点与利益点，如「打工人宵夜救星！2块钱一包的光友酸辣粉丝」）",
+          : creationScene === "personal-creation"
+            ? "平台发布标题（10~25字，走心吸睛的个人生活或审美标题，如「在洱海边坐了一个下午，风吹走了所有心事」）"
+            : "平台发布爆款标题（10~25字，给抖音/小红书/视频号填写的引流标题，直击痛点与利益点，如「打工人宵夜救星！2块钱一包的光友酸辣粉丝」）",
         pinned_comment: "高转化置顶互动评论（≤50字，抛出互动问题或客观指引，拉升评论区停留互动）",
         post_time: "黄金发布时段建议（一句话，如「晚间 19:30-21:30 黄金流量档」）",
       },
