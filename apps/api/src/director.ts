@@ -74,7 +74,7 @@ export const DirectorPlanSchema = z.object({
     order: z.number().int().positive(),
     description: z.string().trim().min(2).max(180),
     durationSeconds: z.number().int().min(1).max(30),
-  }).strict()).min(2).max(12),
+  }).strict()).min(1).max(12),
   style: z.string().trim().min(2).max(100),
   soundtrack: z.string().trim().min(2).max(100),
   anchor: z.string().trim().min(1).max(50),

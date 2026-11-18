@@ -431,6 +431,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
       outputStore: config.outputStore,
       storage: config.mediaStorage,
       allowedOrigins: config.allowedOrigins,
+      jobStore: config.jobStore,
     });
   }
   app.get("/api/v1/capabilities", async () => ({ capabilities: CAPABILITIES }));

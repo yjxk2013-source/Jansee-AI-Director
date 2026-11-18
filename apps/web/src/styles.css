@@ -4771,3 +4771,399 @@ html, body, #root {
   background: #f3f3f1 !important;
   border-color: #d6d7d4 !important;
 }
+
+/* ==========================================================================
+   Chat Delivery Notice & Works Studio Delivery Card (Normative Gemini Theme)
+   ========================================================================== */
+
+/* 1. Chat Flow: Lightweight compact delivery card (Mobile-first, non-blocking) */
+.job-delivery-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+  border-radius: 12px;
+  background: var(--jansee-surface-subtle, #f7f7f5);
+  box-sizing: border-box;
+}
+
+.job-delivery-notice-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.job-delivery-notice-icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+  flex-shrink: 0;
+}
+
+.job-delivery-notice-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--jansee-text-primary, #202124);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.job-delivery-notice-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.job-delivery-notice-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--jansee-text-primary, #202124);
+  line-height: 1.4;
+}
+
+.job-delivery-notice-desc {
+  font-size: 12px;
+  color: var(--jansee-text-secondary, #5f6368);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.job-delivery-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.job-delivery-action-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--jansee-action, #252629);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.job-delivery-action-primary:hover {
+  background: var(--jansee-action-hover, #111214);
+}
+
+.job-delivery-action-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--jansee-text-secondary, #5f6368);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.job-delivery-action-secondary:hover {
+  background: #f1f3f4;
+  color: var(--jansee-text-primary, #202124);
+  border-color: #d1d5db;
+}
+
+.job-delivery-notice-pending {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f7f7f5;
+  color: #80868b;
+  font-size: 12px;
+}
+
+.job-delivery-inline-stream {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--jansee-border, #e5e7eb);
+}
+
+/* 2. Works Panel & Publish-Kit Studio (Editorial card presentation) */
+.header-panel:has(.works-panel) {
+  width: min(100%, 640px);
+  max-height: min(90vh, 840px);
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.works-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.works-copy-toast {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  align-self: center;
+  margin: 0 0 12px 0;
+  padding: 6px 16px;
+  border-radius: 20px;
+  background: var(--jansee-action, #252629);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  animation: nav-fade-in 0.16s ease-out;
+}
+
+.works-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: min(65vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 12px 0 16px;
+  padding-right: 4px;
+}
+
+.work-delivery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+  border-radius: 12px;
+  background: #ffffff;
+  box-sizing: border-box;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.work-delivery-card.is-highlighted {
+  border-color: var(--jansee-text-primary, #202124);
+  box-shadow: 0 0 0 1px var(--jansee-text-primary, #202124), 0 4px 16px rgba(0, 0, 0, 0.06);
+}
+
+.work-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.work-card-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.work-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--jansee-text-primary, #202124);
+}
+
+.work-card-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #eef0f2;
+  color: var(--jansee-text-secondary, #5f6368);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.work-card-size {
+  font-size: 12px;
+  color: var(--jansee-text-muted, #80868b);
+}
+
+.work-card-time {
+  font-size: 12px;
+  color: var(--jansee-text-muted, #80868b);
+}
+
+.work-card-player video {
+  width: 100%;
+  max-height: 260px;
+  border-radius: 8px;
+  background: #000000;
+  object-fit: contain;
+  display: block;
+}
+
+.work-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.work-btn-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--jansee-text-primary, #202124);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.work-btn-download:hover {
+  background: #f7f7f5;
+  border-color: #d1d5db;
+}
+
+.work-btn-download svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 3. Publish-Kit Studio (Clean form-block presentation) */
+.work-publish-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+  border-radius: 10px;
+  background: var(--jansee-surface-subtle, #f7f7f5);
+}
+
+.work-publish-studio-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #ededeb;
+}
+
+.work-publish-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--jansee-text-primary, #202124);
+}
+
+.work-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--jansee-text-secondary, #5f6368);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.work-copy-btn:hover {
+  background: #f1f3f4;
+  color: var(--jansee-text-primary, #202124);
+  border-color: #d1d5db;
+}
+
+.work-copy-all-btn {
+  background: var(--jansee-action, #252629);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.work-copy-all-btn:hover {
+  background: var(--jansee-action-hover, #111214);
+  color: #ffffff;
+}
+
+.work-publish-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.work-publish-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--jansee-text-muted, #80868b);
+}
+
+.work-publish-content {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid #ededeb;
+  border-radius: 6px;
+}
+
+.work-publish-text {
+  font-size: 12px;
+  color: var(--jansee-text-primary, #202124);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.work-publish-caption-text {
+  margin: 0;
+  font-size: 12px;
+  color: var(--jansee-text-primary, #202124);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.work-publish-time-hint {
+  font-size: 11px;
+  color: var(--jansee-text-muted, #80868b);
+}
+
+@media (max-width: 640px) {
+  .header-panel:has(.works-panel) {
+    width: 100%;
+    padding: 20px 14px;
+    max-height: calc(100dvh - 20px);
+  }
+  .work-delivery-card {
+    padding: 12px;
+  }
+  .work-publish-studio {
+    padding: 10px 12px;
+  }
+}
+

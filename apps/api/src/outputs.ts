@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import type { AuthStore } from "./auth.js";
 import { authenticatedUser } from "./assets.js";
 import type { LocalObjectStorage } from "./storage-local.js";
+import type { JobStore } from "./jobs.js";
 
 export interface OutputRecord {
   id: string;
@@ -68,6 +69,7 @@ export interface OutputRoutesOptions {
   outputStore: OutputStore;
   storage: LocalObjectStorage;
   allowedOrigins: string[];
+  jobStore?: JobStore | undefined;
 }
 
 export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutesOptions): void {
@@ -76,20 +78,40 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
     if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED" } });
 
     const outputs = await options.outputStore.listUserOutputs(user.id);
-    return reply.header("cache-control", "no-store").send({
-      works: outputs.map((out) => ({
-        id: out.id,
-        jobId: out.jobId,
-        mimeType: out.mimeType,
-        sizeBytes: out.sizeBytes,
-        durationMs: out.durationMs,
-        width: out.width,
-        height: out.height,
-        status: out.status,
-        createdAt: out.createdAt.toISOString(),
-        expiresAt: out.expiresAt?.toISOString() ?? null,
-      })),
-    });
+    const works = await Promise.all(
+      outputs.map(async (out) => {
+        let publish: Record<string, unknown> | undefined;
+        let directorPlan: Record<string, unknown> | undefined;
+        if (options.jobStore) {
+          try {
+            const job = await options.jobStore.findJobById(user.id, out.jobId);
+            if (job?.directorPlan) {
+              directorPlan = job.directorPlan;
+              if (job.directorPlan.publish && typeof job.directorPlan.publish === "object") {
+                publish = job.directorPlan.publish as Record<string, unknown>;
+              }
+            }
+          } catch {
+            // 优雅降级，不阻断作品基础信息展示
+          }
+        }
+        return {
+          id: out.id,
+          jobId: out.jobId,
+          mimeType: out.mimeType,
+          sizeBytes: out.sizeBytes,
+          durationMs: out.durationMs,
+          width: out.width,
+          height: out.height,
+          status: out.status,
+          createdAt: out.createdAt.toISOString(),
+          expiresAt: out.expiresAt?.toISOString() ?? null,
+          publish,
+          directorPlan,
+        };
+      }),
+    );
+    return reply.header("cache-control", "no-store").send({ works });
   });
 
   app.get("/api/v1/works/:id", async (request, reply) => {

@@ -10,6 +10,27 @@ type Attachment = {
   assetId?: string;
 };
 
+export type WorkItem = {
+  id: string;
+  jobId: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  status: string;
+  createdAt: string;
+  expiresAt: string | null;
+  publish?: {
+    caption?: string;
+    cover_title?: string;
+    pinned_comment?: string;
+    post_time?: string;
+    tags?: string[];
+  };
+  directorPlan?: Record<string, unknown>;
+};
+
 type ChatMessage = {
   id: string;
   role: "user" | "director";
@@ -150,6 +171,8 @@ export default function App() {
     }
     return null;
   });
+  const [highlightWorkId, setHighlightWorkId] = useState<string | null>(null);
+  const [inlinePreviewWorkIds, setInlinePreviewWorkIds] = useState<Record<string, boolean>>({});
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [conversationsOwnerId, setConversationsOwnerId] = useState<string | null>(null);
@@ -1284,51 +1307,70 @@ export default function App() {
                     <p>{message.text}</p>
 
 
-                    {message.jobWorkId && (
-                      <div className="job-delivery">
-                        <video
-                          className="job-delivery-video"
-                          src={"/api/v1/works/" + message.jobWorkId + "/stream"}
-                          controls
-                          playsInline
-                          preload="metadata"
-                          onLoadedMetadata={(event) => { event.currentTarget.currentTime = 0.1; }}
-                          aria-label="简兮导演发来的成片，点击播放"
-                        />
-                      </div>
-                    )}
-
-                    {(() => {
-                      const publish = (message.jobDirectorPlan?.publish ?? {}) as Record<string, unknown>;
-                      const caption = typeof publish.caption === "string" && publish.caption.trim() ? publish.caption.trim() : "";
-                      const fields = [["封面标题", publish.cover_title], ["置顶评论", publish.pinned_comment], ["建议发布时间", publish.post_time]].filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim().length > 0);
-                      if (!caption && !fields.length) return null;
-                      return (
-                        <div className="job-publish" style={{ marginTop: "10px" }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
-                            <span style={{ fontSize: "12px", fontWeight: 600, color: "#202124" }}>宣发策划方案</span>
-                            {!message.jobWorkId && message.jobStatus !== "failed" && message.jobStatus !== "cancelled" && (
-                              <span style={{ fontSize: "11px", color: "#80868b" }}>成片正在压制合成中…</span>
-                            )}
+                    {message.jobWorkId ? (
+                      <div className="job-delivery-notice">
+                        <div className="job-delivery-notice-main">
+                          <div className="job-delivery-notice-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m10 9 5 3-5 3z" /></svg>
                           </div>
-                          {caption && (
-                            <p className="job-publish-caption">
-                              <span>{caption}</span>
-                              <button
-                                type="button"
-                                className="job-publish-copy"
-                                onClick={() => { if (!navigator.clipboard) { setFileError("当前浏览器不支持一键复制，请手动选择文案。"); return; } void navigator.clipboard.writeText(caption).then(() => setFileError("发布文案已复制。")).catch(() => setFileError("复制失败，请手动选择文案。")); }}
-                              >复制</button>
-                            </p>
-                          )}
-                          {fields.length > 0 && (
-                            <div className="job-publish-fields">
-                              {fields.map(([label, value]) => <p key={label}><span>{label}</span>{value}</p>)}
-                            </div>
-                          )}
+                          <div className="job-delivery-notice-meta">
+                            <span className="job-delivery-notice-title">商业成片制作完成</span>
+                            <span className="job-delivery-notice-desc">已安全归档至「我的作品」，宣发方案已同步就绪</span>
+                          </div>
                         </div>
-                      );
-                    })()}
+                        <div className="job-delivery-notice-actions">
+                          <button
+                            type="button"
+                            className="job-delivery-action-primary"
+                            onClick={() => {
+                              setHighlightWorkId(message.jobWorkId!);
+                              setActiveHeaderPanel("works");
+                            }}
+                          >
+                            在我的作品中查看成片与宣发
+                          </button>
+                          <button
+                            type="button"
+                            className="job-delivery-action-secondary"
+                            onClick={() => {
+                              setInlinePreviewWorkIds((prev) => ({
+                                ...prev,
+                                [message.jobWorkId!]: !prev[message.jobWorkId!],
+                              }));
+                            }}
+                          >
+                            {inlinePreviewWorkIds[message.jobWorkId] ? "收起预览" : "快速预览"}
+                          </button>
+                        </div>
+                        {inlinePreviewWorkIds[message.jobWorkId] && (
+                          <div className="job-delivery-inline-stream">
+                            <video
+                              className="job-delivery-video"
+                              src={"/api/v1/works/" + message.jobWorkId + "/stream"}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              onLoadedMetadata={(event) => { event.currentTarget.currentTime = 0.1; }}
+                              aria-label="简兮导演发来的成片，点击播放"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      (() => {
+                        const publish = (message.jobDirectorPlan?.publish ?? {}) as Record<string, unknown>;
+                        const caption = typeof publish.caption === "string" && publish.caption.trim() ? publish.caption.trim() : "";
+                        if (!caption && !publish.cover_title) return null;
+                        if (message.jobStatus !== "failed" && message.jobStatus !== "cancelled") {
+                          return (
+                            <div className="job-delivery-notice-pending">
+                              <span>成片正在压制合成中，宣发方案已在后台生成…</span>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()
+                    )}
 
                     {message.plan && (
                       <div className="director-plan">
@@ -1704,6 +1746,9 @@ export default function App() {
                 <WorksPanel
                   user={authUser}
                   onNew={() => { setActiveHeaderPanel(null); startNewConversation(); }}
+                  conversations={conversations}
+                  highlightWorkId={highlightWorkId}
+                  onClearHighlight={() => setHighlightWorkId(null)}
                 />
               ) : activeHeaderPanel === "recharge" ? (
                 <RechargePanel
@@ -2578,23 +2623,51 @@ function AuthPanel({ user, onSuccess, onProfileUpdated, onLogout, onWalletRefres
   </>;
 }
 
-type WorkItem = {
-  id: string;
-  jobId: string;
-  mimeType: string;
-  sizeBytes: number;
-  durationMs: number | null;
-  width: number | null;
-  height: number | null;
-  status: string;
-  createdAt: string;
-  expiresAt: string | null;
-};
+function resolvePublishForWork(work: WorkItem, conversations: SavedConversation[]): {
+  caption?: string;
+  cover_title?: string;
+  pinned_comment?: string;
+  post_time?: string;
+} | null {
+  if (work.publish && (work.publish.caption || work.publish.cover_title || work.publish.pinned_comment)) {
+    return work.publish;
+  }
+  for (const conv of conversations) {
+    for (const msg of conv.messages) {
+      if (msg.jobWorkId === work.id || (msg.jobId && msg.jobId === work.jobId)) {
+        const p = msg.jobDirectorPlan?.publish as Record<string, unknown> | undefined;
+        if (p && (p.caption || p.cover_title || p.pinned_comment || p.post_time)) {
+          return {
+            caption: typeof p.caption === "string" ? p.caption : undefined,
+            cover_title: typeof p.cover_title === "string" ? p.cover_title : undefined,
+            pinned_comment: typeof p.pinned_comment === "string" ? p.pinned_comment : undefined,
+            post_time: typeof p.post_time === "string" ? p.post_time : undefined,
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
 
-function WorksPanel({ user, onNew }: { user: AuthUser | null; onNew: () => void }) {
+function WorksPanel({
+  user,
+  onNew,
+  conversations = [],
+  highlightWorkId,
+  onClearHighlight,
+}: {
+  user: AuthUser | null;
+  onNew: () => void;
+  conversations?: SavedConversation[];
+  highlightWorkId?: string | null;
+  onClearHighlight?: () => void;
+}) {
   const [works, setWorks] = useState<WorkItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<string>("");
 
   useEffect(() => {
     if (!user) return;
@@ -2609,40 +2682,183 @@ function WorksPanel({ user, onNew }: { user: AuthUser | null; onNew: () => void 
       .finally(() => setLoading(false));
   }, [user]);
 
+  useEffect(() => {
+    if (!highlightWorkId || works.length === 0) return;
+    const targetEl = document.getElementById(`work-card-${highlightWorkId}`);
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [highlightWorkId, works]);
+
+  const copyText = (key: string, text: string, label: string) => {
+    if (!navigator.clipboard) {
+      setCopyFeedback("当前浏览器不支持一键复制，请手动选中文案复制。");
+      return;
+    }
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedKey(key);
+      setCopyFeedback(`${label}已复制到剪贴板`);
+      setTimeout(() => {
+        setCopiedKey((curr) => (curr === key ? null : curr));
+        setCopyFeedback("");
+      }, 2500);
+    }).catch(() => {
+      setCopyFeedback("复制失败，请手动选择复制。");
+    });
+  };
+
   if (!user) {
     return (
-      <>
+      <div className="works-panel">
         <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg></div>
         <h2 id="header-panel-title">我的成片</h2>
-        <p className="header-panel-copy">请先登录，即可查看你生成的所有商业短视频成片。</p>
+        <p className="header-panel-copy">请先登录，即可查看你生成的所有商业短视频成片与宣发方案。</p>
         <button className="panel-primary-action" type="button" onClick={onNew}>开始创作</button>
-      </>
+      </div>
     );
   }
 
   return (
-    <>
+    <div className="works-panel">
       <div className="panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M8 5v4m4-4v4m4-4v4M8 15h8" /></svg></div>
       <h2 id="header-panel-title">我的成片</h2>
-      <p className="header-panel-copy">已制作完成的视频成片集中保存在这里（成片文件将保留 24 小时）。</p>
+      <p className="header-panel-copy">已制作完成的商业成片与配套宣发套件集中保存在这里（文件保留 24 小时）。</p>
       {error && <p className="composer-error" role="alert">{error}</p>}
+      {copyFeedback && <p className="works-copy-toast" role="status">{copyFeedback}</p>}
       {loading ? (
         <p style={{ textAlign: "center", color: "#666", padding: "24px 0" }}>正在加载作品库…</p>
       ) : works.length > 0 ? (
-        <div className="works-list" style={{ display: "flex", flexDirection: "column", gap: "12px", maxHeight: "360px", overflowY: "auto", margin: "16px 0" }}>
-          {works.map((work) => (
-            <article key={work.id} style={{ border: "1px solid rgba(0,0,0,0.08)", borderRadius: "8px", padding: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong>{works.filter((item) => item.jobId === work.jobId).length > 1 ? `\u5207\u7247 ${works.filter((item) => item.jobId === work.jobId).findIndex((item) => item.id === work.id) + 1}/${works.filter((item) => item.jobId === work.jobId).length}` : "\u6210\u7247 MP4"}</strong>
-                <span style={{ fontSize: "12px", color: "#888" }}>{(work.sizeBytes / 1024 / 1024).toFixed(2)} MB</span>
-              </div>
-              <video src={`/api/v1/works/${work.id}/stream`} controls style={{ width: "100%", maxHeight: "200px", borderRadius: "4px", backgroundColor: "#000" }} preload="metadata" />
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", color: "#666" }}>
-                <span>生成时间: {new Date(work.createdAt).toLocaleDateString()}</span>
-                <a href={`/api/v1/works/${work.id}/stream?download=1`} download={works.filter((item) => item.jobId === work.jobId).length > 1 ? `jansee-slice-${String(works.filter((item) => item.jobId === work.jobId).findIndex((item) => item.id === work.id) + 1).padStart(2, "0")}-of-${works.filter((item) => item.jobId === work.jobId).length}.mp4` : `jansee-${work.id}.mp4`} style={{ color: "#1a73e8", textDecoration: "none", fontWeight: 500 }}>下载成片</a>
-              </div>
-            </article>
-          ))}
+        <div className="works-list">
+          {works.map((work) => {
+            const isHighlighted = work.id === highlightWorkId;
+            const isMultiSlice = works.filter((item) => item.jobId === work.jobId).length > 1;
+            const sliceIndex = works.filter((item) => item.jobId === work.jobId).findIndex((item) => item.id === work.id) + 1;
+            const totalSlices = works.filter((item) => item.jobId === work.jobId).length;
+            const titleLabel = isMultiSlice ? `分镜切片 ${sliceIndex}/${totalSlices}` : "商业视频成片 (MP4)";
+            const filename = isMultiSlice
+              ? `jansee-slice-${String(sliceIndex).padStart(2, "0")}-of-${totalSlices}.mp4`
+              : `jansee-${work.id}.mp4`;
+            const publishKit = resolvePublishForWork(work, conversations);
+
+            return (
+              <article
+                key={work.id}
+                id={`work-card-${work.id}`}
+                className={`work-delivery-card${isHighlighted ? " is-highlighted" : ""}`}
+              >
+                <div className="work-card-header">
+                  <div className="work-card-header-left">
+                    <span className="work-card-title">{titleLabel}</span>
+                    <span className="work-card-badge">1080P</span>
+                    <span className="work-card-size">{(work.sizeBytes / 1024 / 1024).toFixed(2)} MB</span>
+                  </div>
+                  <div className="work-card-header-right">
+                    <span className="work-card-time">{new Date(work.createdAt).toLocaleDateString()}</span>
+                  </div>
+                </div>
+
+                <div className="work-card-player">
+                  <video
+                    src={`/api/v1/works/${work.id}/stream`}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    onLoadedMetadata={(event) => { event.currentTarget.currentTime = 0.1; }}
+                    aria-label={titleLabel}
+                  />
+                </div>
+
+                <div className="work-card-actions">
+                  <a
+                    className="work-btn-download"
+                    href={`/api/v1/works/${work.id}/stream?download=1`}
+                    download={filename}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3" />
+                    </svg>
+                    下载原片 MP4
+                  </a>
+                </div>
+
+                {publishKit && (publishKit.cover_title || publishKit.caption || publishKit.pinned_comment) && (
+                  <div className="work-publish-studio">
+                    <div className="work-publish-studio-top">
+                      <span className="work-publish-tag">发布套件 (小红书 · 抖音)</span>
+                      <button
+                        type="button"
+                        className="work-copy-btn work-copy-all-btn"
+                        onClick={() => {
+                          const blocks: string[] = [];
+                          if (publishKit.cover_title) blocks.push(`【封面标题】\n${publishKit.cover_title}`);
+                          if (publishKit.caption) blocks.push(`【发布文案】\n${publishKit.caption}`);
+                          if (publishKit.pinned_comment) blocks.push(`【置顶评论】\n${publishKit.pinned_comment}`);
+                          if (publishKit.post_time) blocks.push(`【建议发布时段】\n${publishKit.post_time}`);
+                          copyText(`all-${work.id}`, blocks.join("\n\n"), "完整宣发包");
+                        }}
+                      >
+                        {copiedKey === `all-${work.id}` ? "已复制全部" : "一键复制全部"}
+                      </button>
+                    </div>
+
+                    {publishKit.cover_title && (
+                      <div className="work-publish-row">
+                        <div className="work-publish-label">建议封面标题</div>
+                        <div className="work-publish-content">
+                          <span className="work-publish-text">{publishKit.cover_title}</span>
+                          <button
+                            type="button"
+                            className="work-copy-btn"
+                            onClick={() => copyText(`title-${work.id}`, publishKit.cover_title!, "封面标题")}
+                          >
+                            {copiedKey === `title-${work.id}` ? "已复制" : "复制"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {publishKit.caption && (
+                      <div className="work-publish-row">
+                        <div className="work-publish-label">发布文案与话题标签</div>
+                        <div className="work-publish-content">
+                          <p className="work-publish-caption-text">{publishKit.caption}</p>
+                          <button
+                            type="button"
+                            className="work-copy-btn"
+                            onClick={() => copyText(`caption-${work.id}`, publishKit.caption!, "发布文案")}
+                          >
+                            {copiedKey === `caption-${work.id}` ? "已复制" : "复制"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {publishKit.pinned_comment && (
+                      <div className="work-publish-row">
+                        <div className="work-publish-label">黄金置顶评论</div>
+                        <div className="work-publish-content">
+                          <span className="work-publish-text">{publishKit.pinned_comment}</span>
+                          <button
+                            type="button"
+                            className="work-copy-btn"
+                            onClick={() => copyText(`pinned-${work.id}`, publishKit.pinned_comment!, "置顶评论")}
+                          >
+                            {copiedKey === `pinned-${work.id}` ? "已复制" : "复制"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {publishKit.post_time && (
+                      <div className="work-publish-time-hint">
+                        <span>建议发布时间：{publishKit.post_time}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       ) : (
         <div className="panel-empty-state">
@@ -2652,7 +2868,7 @@ function WorksPanel({ user, onNew }: { user: AuthUser | null; onNew: () => void 
         </div>
       )}
       <button className="panel-primary-action" type="button" onClick={onNew}>开始新创作</button>
-    </>
+    </div>
   );
 }
 
