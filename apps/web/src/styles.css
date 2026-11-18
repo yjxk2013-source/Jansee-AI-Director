@@ -5115,6 +5115,121 @@ html, body, #root {
   gap: 4px;
 }
 
+/* Publish-Kit: Cover & Title Presentation */
+.work-publish-cover-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid #ededeb;
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+
+.work-publish-cover-preview {
+  position: relative;
+  width: 76px;
+  aspect-ratio: 9 / 16;
+  max-height: 120px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #111214;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+}
+
+.work-cover-thumbnail {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.work-cover-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #80868b;
+  font-size: 10px;
+}
+
+.work-cover-placeholder svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.work-publish-cover-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.work-publish-cover-headline {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.work-publish-cover-title-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--jansee-text-primary, #202124);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.work-cover-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.work-cover-btn-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--jansee-border, #e5e7eb);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--jansee-text-secondary, #5f6368);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.work-cover-btn-action:hover {
+  background: #f7f7f5;
+  color: var(--jansee-text-primary, #202124);
+  border-color: #d1d5db;
+}
+
+.work-cover-btn-action svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .work-publish-label {
   font-size: 11px;
   font-weight: 600;
@@ -5164,6 +5279,18 @@ html, body, #root {
   }
   .work-publish-studio {
     padding: 10px 12px;
+  }
+  .work-publish-cover-card {
+    gap: 10px;
+    padding: 8px 10px;
+  }
+  .work-publish-cover-preview {
+    width: 64px;
+  }
+  .work-cover-btn-action {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 10.5px;
   }
 }
 
