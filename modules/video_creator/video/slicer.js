@@ -92,6 +92,51 @@ async function cutSegments(taskDir, videoFile, segSec) {
   return names;
 }
 
+// 1.1 按自定义指定时间区间切割（毫秒级精准裁剪，-ss 与 -to 快速截取）
+// ranges: Array<{ start: number, end: number }>，单位为秒
+async function cutCustomSegments(taskDir, videoFile, ranges) {
+  const slicesDir = path.join(taskDir, 'slices');
+  await fs.mkdir(slicesDir, { recursive: true });
+  const relVideo = path.relative(taskDir, videoFile).replace(/\\/g, '/');
+  const release = await acquireComposeSlot(`slicer_custom_cut:${path.basename(taskDir)}`);
+  const names = [];
+  try {
+    for (let i = 0; i < ranges.length; i++) {
+      const range = ranges[i];
+      const start = Math.max(0, Number(range.start) || 0);
+      const end = Number(range.end);
+      const outName = `slice_${String(i + 1).padStart(3, '0')}.mp4`;
+      const outPath = `slices/${outName}`;
+      
+      const args = [
+        '-nostdin',
+        '-y',
+        '-ss',
+        String(start),
+      ];
+      if (Number.isFinite(end) && end > start) {
+        args.push('-to', String(end));
+      }
+      args.push(
+        '-i',
+        relVideo,
+        '-map',
+        '0',
+        '-c',
+        'copy',
+        '-avoid_negative_ts',
+        'make_zero',
+        outPath,
+      );
+      await runFfmpeg(args, taskDir);
+      names.push(outName);
+    }
+  } finally {
+    release();
+  }
+  return names;
+}
+
 /**
  * 阶段一：切割 + 逐段 ASR，返回供前端核对的片段（含词级时间戳）
  * @param {object} opts
@@ -102,7 +147,7 @@ async function cutSegments(taskDir, videoFile, segSec) {
  *   onProgress (progress:number, stage:string) => void
  * @returns {Promise<{segments:Array<{index,name,file,durationSec,text,words}>, count, passthrough}>}
  */
-export async function prepareSlicer({ taskDir, videoFile, segSec = 20, passthrough = false, transcribe = true, onProgress }) {
+export async function prepareSlicer({ taskDir, videoFile, segSec = 20, ranges = null, passthrough = false, transcribe = true, onProgress }) {
   const setp = (p, stage) => {
     if (typeof onProgress === 'function') onProgress(Math.max(0, Math.min(100, p)), stage);
   };
@@ -112,7 +157,11 @@ export async function prepareSlicer({ taskDir, videoFile, segSec = 20, passthrou
 
   const slicesDir = path.join(taskDir, 'slices');
   let sliceNames;
-  if (passthrough) {
+  if (Array.isArray(ranges) && ranges.length > 0) {
+    setp(3, '正在按指定时间区间裁剪视频…');
+    sliceNames = await cutCustomSegments(taskDir, videoFile, ranges);
+    if (!sliceNames.length) throw new Error('视频时间区间裁剪未产生任何切片');
+  } else if (passthrough) {
     // 原片直出：不切割，把原片作为唯一一段
     await fs.mkdir(slicesDir, { recursive: true });
     const name = 'slice_001.mp4';

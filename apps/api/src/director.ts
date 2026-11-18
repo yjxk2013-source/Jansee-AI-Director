@@ -64,6 +64,10 @@ export interface DirectorPlanResolvedInput {
 export const DirectorPlanSchema = z.object({
   operation: z.enum(["standard", "video-slice", "keep-original"]).default("standard"),
   sliceSeconds: z.number().int().min(5).max(120).default(20),
+  timeRanges: z.array(z.object({
+    start: z.number().min(0),
+    end: z.number().min(0),
+  })).optional(),
   title: z.string().trim().min(1).max(120),
   subtitle: z.string().trim().max(120).optional(),
   site: z.string().trim().max(100).optional(),
@@ -198,6 +202,38 @@ function parseChineseNumber(value: string): number {
   return total + current;
 }
 
+export function parseCustomTimeRanges(prompt: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  // 匹配类似 "3-12秒", "3到12秒", "3~12s", "第3-12秒", "0:03-0:12", "01:20至02:30"
+  // 1. 分:秒 格式匹配
+  const timestampRegex = /(?:([0-9]{1,2}):([0-9]{2}))\s*[-~到至与和、,，\s]+\s*(?:([0-9]{1,2}):([0-9]{2}))/g;
+  let match: RegExpExecArray | null;
+  while ((match = timestampRegex.exec(prompt)) !== null) {
+    const start = parseInt(match[1]!, 10) * 60 + parseInt(match[2]!, 10);
+    const end = parseInt(match[3]!, 10) * 60 + parseInt(match[4]!, 10);
+    if (end > start) {
+      ranges.push({ start, end });
+    }
+  }
+
+  // 2. 秒数区间匹配，如 "3-12秒", "18-32秒", "3到12s", "3~12" (当提示词带有秒/切出/剪出等上下文时)
+  const secondRangeRegex = /(?:第)?\s*([0-9]{1,4})\s*(?:秒|s)?\s*[-~到至与和、,，\s]+\s*(?:第)?\s*([0-9]{1,4})\s*(?:秒|s)/gi;
+  while ((match = secondRangeRegex.exec(prompt)) !== null) {
+    const start = parseInt(match[1]!, 10);
+    const end = parseInt(match[2]!, 10);
+    if (end > start && !ranges.some((r) => r.start === start && r.end === end)) {
+      ranges.push({ start, end });
+    }
+  }
+
+  return ranges;
+}
+
+export function isDirectConcatRequest(prompt: string): boolean {
+  return /(?:合并|拼起来|拼接|连成一段|串起来|直接拼|合在一起|接起来|缝合)/.test(prompt) &&
+    !explicitlyDisabled(prompt, "合并|拼接|拼起来");
+}
+
 function parseSliceSeconds(prompt: string): number {
   const secondMatch = /([0-9]{1,3}|[一二两三四五六七八九十百]+)\s*秒/.exec(prompt);
   const minuteMatch = /([0-9]{1,2}|[一二两三四五六七八九十百]+|半)\s*分钟/.exec(prompt);
@@ -212,8 +248,12 @@ function parseSliceSeconds(prompt: string): number {
 
 /** 切片与保留原声是确定性剪辑决策，由本地规则直接产出方案，不消耗 LLM 调用（对齐 V2：切片口播不进大模型）。 */
 export function resolveDeterministicOperation(mode: DirectorPlanResolvedInput["mode"], prompt: string): "video-slice" | "keep-original" | null {
-  if (mode !== "image-film" && isVideoSliceRequest(prompt)) return "video-slice";
+  if (mode !== "image-film") {
+    // 命中自然语言自定义时间段（如“3-12秒 18-32秒切出来”）或通用切片指令
+    if (parseCustomTimeRanges(prompt).length > 0 || isVideoSliceRequest(prompt)) return "video-slice";
+  }
   if (mode === "video-dub" && isKeepOriginalRequest(prompt)) return "keep-original";
+  if (mode === "storyboard" && isDirectConcatRequest(prompt)) return "keep-original";
   return null;
 }
 
@@ -573,6 +613,7 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
 
       const totalDuration = scenes.reduce((sum, s) => sum + s.durationSeconds, 0);
       const sliceSeconds = parseSliceSeconds(text);
+      const timeRanges = parseCustomTimeRanges(text);
       const deterministicOperation = resolveDeterministicOperation(mode, text);
 
       const cleanText = cleanUserPrompt(text);
@@ -589,6 +630,7 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       return {
         operation: deterministicOperation ?? "standard",
         sliceSeconds,
+        ...(timeRanges.length > 0 ? { timeRanges } : {}),
         title: displayTitle,
         site: "JANSEE STUDIO",
         concept: route.isPersonal ? "围绕创作者个人表达与素材节奏组织成片。" : "根据素材与创作目标自主组织叙事。",
@@ -781,7 +823,11 @@ export function createOpenAICompatiblePlanner(config: {
         const parsed = extractJsonFromLlmOutput(content);
         // A clear slicing request is a deterministic operation decision, even if the LLM omits it.
         if (deterministicOperation) parsed.operation = deterministicOperation;
-        if (deterministicOperation === "video-slice") parsed.sliceSeconds = parseSliceSeconds(input.prompt);
+        if (deterministicOperation === "video-slice") {
+          parsed.sliceSeconds = parseSliceSeconds(input.prompt);
+          const timeRanges = parseCustomTimeRanges(input.prompt);
+          if (timeRanges.length > 0) parsed.timeRanges = timeRanges;
+        }
         if (!parsed.packaging || typeof parsed.packaging !== "object") {
           parsed.packaging = { intro: true, ending: true, subtitles: true, bgm: true };
         }
