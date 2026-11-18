@@ -476,4 +476,11 @@ test("natural language video cutting and concat parse deterministically without 
   const text4 = "把3-12秒和18-32秒切出来并合并成一段视频";
   assert.equal(shouldConcatTimeRanges(text4), true);
   assert.equal(resolveDeterministicOperation("video-dub", text4), "video-slice");
+
+  // 6. 口播与 ASR 自然语言原声意图（消语气词、去停顿、原声直出）
+  const text5 = "帮我把口播里的嗯啊语气词和停顿全删掉，保留我的原声";
+  assert.equal(resolveDeterministicOperation("video-dub", text5), "keep-original");
+
+  const text6 = "不用AI配音，原汁原味原音直出，自动生成字幕";
+  assert.equal(resolveDeterministicOperation("video-dub", text6), "keep-original");
 });
