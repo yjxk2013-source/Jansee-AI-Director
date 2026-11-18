@@ -212,6 +212,43 @@ function explicitlyDisabled(prompt: string, terms: string): boolean {
   return new RegExp(`(?:${stop})${bridge}(?:${terms})|(?:${terms})${bridge}(?:${stop})`, "i").test(prompt);
 }
 
+export function extractJsonFromLlmOutput(rawContent: string): Record<string, unknown> {
+  if (typeof rawContent !== "string" || !rawContent.trim()) {
+    throw new Error("Director provider returned no structured content");
+  }
+  // 1. 过滤思考链标签（如 <think>...</think>）
+  let cleaned = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  // 2. 剥离 Markdown 代码块标记（包括前置空白或换行）
+  cleaned = cleaned.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
+
+  // 3. 优先直接解析
+  try {
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  } catch (firstErr) {
+    // 4. 贪婪提取最外层的 { ... }，剥离模型可能附带的自然语言前言后语
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      const candidate = cleaned.slice(firstBrace, lastBrace + 1);
+      try {
+        return JSON.parse(candidate) as Record<string, unknown>;
+      } catch {}
+    }
+
+    // 5. 应对尾部微小截断：尝试自动修补可能缺失的闭合符
+    if (firstBrace !== -1) {
+      const candidate = cleaned.slice(firstBrace);
+      for (const suffix of ["}", "]}", "]}}", "\"}}", "\"]}}", "}\n}", "}\n}}"]) {
+        try {
+          return JSON.parse(candidate + suffix) as Record<string, unknown>;
+        } catch {}
+      }
+    }
+
+    throw firstErr;
+  }
+}
+
 /** 校验时使用导演最终选定变体对应的兼容主播/角色集合；个人创作强制 anchor=none。 */
 function anchorPoolForRoute(route: DirectorRouteResolution, taskId: string): string[] {
   if (route.isPersonal) return [];
@@ -492,8 +529,7 @@ export function createOpenAICompatiblePlanner(config: {
         };
         const content = responseData.choices?.[0]?.message?.content;
         if (typeof content !== "string") throw new Error("Director provider returned no structured content");
-        const cleanJson = content.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
-        const parsed = JSON.parse(cleanJson) as Record<string, unknown>;
+        const parsed = extractJsonFromLlmOutput(content);
         // A clear slicing request is a deterministic operation decision, even if the LLM omits it.
         if (deterministicOperation) parsed.operation = deterministicOperation;
         if (deterministicOperation === "video-slice") parsed.sliceSeconds = parseSliceSeconds(input.prompt);

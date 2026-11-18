@@ -78,7 +78,7 @@ const directorPlanner = directorBaseUrl && directorApiKey && directorModel ? cre
   fallbackModels: directorFallbackModels,
   timeoutMs: Number(process.env.DIRECTOR_TIMEOUT_MS ?? 12_000),
   fallbackTimeoutMs: Number(process.env.DIRECTOR_FALLBACK_TIMEOUT_MS ?? 18_000),
-  maxTokens: Number(process.env.DIRECTOR_MAX_TOKENS ?? 1_200),
+  maxTokens: Number(process.env.DIRECTOR_MAX_TOKENS ?? 3_000),
   thinkingBudget: Number(process.env.DIRECTOR_THINKING_BUDGET ?? 512),
 }) : undefined;
 const effectiveDirectorPlanner = directorPlanner ?? createHeuristicDirectorPlanner();
