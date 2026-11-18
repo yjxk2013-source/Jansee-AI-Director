@@ -266,7 +266,7 @@ async function composeShotWithSubs(cwd, baseVideo, baseDur, audioKind, audioFile
  *   subtitles   仅 asr 模式：逐镜校正后字幕分段 [{start,end,text}][]
  * @returns {Promise<{output, durationSec}>}
  */
-export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgmPath, subtitles, onProgress, speed = 1, introFile, aspectRatio = '9:16' }) {
+export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgmPath, subtitles, onProgress, speed = 1, introFile, aspectRatio = '9:16', subtitlesEnabled = true }) {
   const setp = (p, stage) => {
     if (typeof onProgress === 'function') onProgress(Math.max(0, Math.min(100, p)), stage);
   };
@@ -327,7 +327,7 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
         await fsp.copyFile(t.audioFile, perShot);
         const al = await alignTtsToVideo(taskDir, perShot, baseDur, i);
         audioFile = al.file;
-        cues = buildDubbedCuesFromText(text, al.dur);
+        cues = subtitlesEnabled !== false ? buildDubbedCuesFromText(text, al.dur) : [];
         audioKind = 'tts';
       } else {
         // 写了台词的分镜板里，某镜没写 → 保留原视频原声（如有），不叠新配音
@@ -336,7 +336,7 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
     } else {
       // asr：字幕来自前端「核对字幕」窗的结果（ASR 词 + 删除集 + 用户改后文本），复用 buildSubtitleCues 重建；原声不动
       const data = Array.isArray(subtitles) && subtitles[i] ? subtitles[i] : null;
-      cues = buildSubtitleCues(data?.words || [], data?.deleted || [], data?.finalText || '');
+      cues = subtitlesEnabled !== false ? buildSubtitleCues(data?.words || [], data?.deleted || [], data?.finalText || '') : [];
       audioKind = shots[i].mediaType === 'image' ? 'none' : 'original';
     }
 

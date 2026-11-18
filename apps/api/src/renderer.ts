@@ -11,6 +11,7 @@ import { produceImageFilm } from "@jansee/image-film";
 // @ts-expect-error ffmpeg-kit is a JavaScript workspace module
 import { probeDurationSec, probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 import { BGM, XFADE } from "@jansee/domain";
+import { packagingEnabled } from "./engine-adapters.js";
 // @ts-expect-error audio-kit has no bundled type declarations
 import { selectBgmByEmotion, buildDuckFilter } from "@jansee/audio-kit";
 import { buildTtsAudio } from "@jansee/tts-kit";
@@ -131,12 +132,13 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             bgm_on: (plan?.packaging as Record<string, unknown> | undefined)?.bgm !== false,
             speech_speed: speechSpeed,
             intro_on: (plan?.packaging as Record<string, unknown> | undefined)?.intro !== false,
-            ending_on: true,
+            ending_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.ending, job.prompt, "结尾|片尾"),
             subtitles_on: (plan?.packaging as Record<string, unknown> | undefined)?.subtitles !== false,
             shots: assets.map((_, index) => ({
               asset: index + 1,
               line: shotLines[index] || "",
-              side_typo: "",
+              motion: index % 2 === 0 ? "zoom_in" : "zoom_out",
+              side_typo: "JANSEE",
               climax: index === assets.length - 1,
             })),
           };
@@ -191,17 +193,22 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         const outputKey = `users/${job.userId}/outputs/${job.id}`;
         try {
           const scene = renderScene;
+          const rawSentences = narration.split(/(?<=[。！？；])/).map((s) => s.trim()).filter(Boolean);
+          const dubShots = (rawSentences.length > 1 ? rawSentences : [narration]).map((line, idx, arr) => ({
+            line,
+            pause_after: idx === arr.length - 1 ? 0.25 : 0.4,
+          }));
           const cut: Record<string, unknown> = {
             title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 30),
             intro_title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 30),
             intro_en: "JANSEE",
-            intro_note: "AI DIRECTOR",
-            shots: [{ line: narration, pause_after: 0.25 }],
+            intro_note: typeof plan?.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
+            shots: dubShots,
             bgm_emotion: typeof plan?.bgm_emotion === "string" ? plan.bgm_emotion : "warm",
             bgm_on: (plan?.packaging as Record<string, unknown> | undefined)?.bgm !== false && plan?.bgm_on !== false,
             speech_speed: speechSpeed,
             intro_on: (plan?.packaging as Record<string, unknown> | undefined)?.intro !== false,
-            ending_on: true,
+            ending_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.ending, job.prompt, "结尾|片尾"),
             subtitles_on: (plan?.packaging as Record<string, unknown> | undefined)?.subtitles !== false,
             ...(typeof plan?.end_line === "string" ? { end_line: plan.end_line } : {}),
           };

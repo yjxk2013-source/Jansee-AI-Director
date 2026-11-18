@@ -212,9 +212,11 @@ export function planImageFilm({
   });
 
   const totalSec = cursor;
-  /* 片尾：淡黑（吃正文尾巴）+ 黑停 + 结尾卡。后两段的时长口径在 ending-kit
-     （ENDING_TAIL），视频配音复用同一套，两条链路的片尾节奏必须一致。 */
-  const tailSec = FILM_DEFAULTS.fadeBlackSec + ENDING_TAIL.endHoldSec + ENDING_TAIL.ctaSec;
+  /* 片尾：淡黑（吃正文尾巴）+ 黑停 + 结尾卡。若关闭片尾收束卡，仅保留正文淡黑收束。 */
+  const hasEnding = cta !== null && cta !== false;
+  const tailSec = hasEnding
+    ? FILM_DEFAULTS.fadeBlackSec + ENDING_TAIL.endHoldSec + ENDING_TAIL.ctaSec
+    : FILM_DEFAULTS.fadeBlackSec;
   /* —— 口播字幕 ——
      文案就是上游给 TTS 的那句 `line`，不另写一套：同一句话配音念它、字幕显示它，
      两边永远不会不同步。镜内分几屏由字数决定（见 subtitle.js），时间按字数比例切。
@@ -236,8 +238,8 @@ export function planImageFilm({
     }
   });
 
-  /* 合规结尾收束卡：文案与骨架都由同一颗 seed 决定，始终生成。 */
-  const ending = planEnding(rand, cta || {});
+  /* 结尾收束卡：遵循导演层与用户开关；开启时文案与骨架由 seed 决定，关闭时为 null */
+  const ending = hasEnding ? planEnding(rand, cta || {}) : null;
   return {
     slot,
     layout,
@@ -423,8 +425,8 @@ export function buildFilmFilterGraph({ plan, images, hasCta, audio, overlays = {
     /* 短镜（< 2 倍转场时长）容不下叠化或滑动，强制降级成 40ms 近似硬切 */
     const isCut = prevTransition === 'cut' || timeline[i - 1].durationSec < xf * 2;
     const dur = isCut ? 0.04 : xf;
-    /* slidedown 不是 slideup：后者在 ffmpeg 6.1.1 gyan 构建必崩（见 TRANSITIONS 注释） */
-    const trans = isCut ? 'fade' : 'slidedown';
+    /* 宪法第 1 条第 4 点：相邻分镜必须有叠画过渡（cross-dissolve），绝对禁止硬切与机械滑屏 */
+    const trans = 'fade';
     const out = i === N - 1 ? 'imgTrack' : `imgMix${i}`;
     proto.push(`[${current}][img${i}]xfade=transition=${trans}:duration=${dur}:offset=${acc.toFixed(3)}[${out}]`);
     current = out;
@@ -771,8 +773,8 @@ export async function renderImageFilm({
 } = {}) {
   if (!outputPath) throw new Error('renderImageFilm: 缺少 outputPath');
   if (!Array.isArray(shots) || !shots.length) throw new Error('renderImageFilm: shots 不能为空');
-  // 合规收束卡始终存在；CTA 参数只提供场景与品牌信息，不承担开关职责。
-  cta = cta || {};
+  // 遵循导演层与用户开关：显式传入 null 或 false 时关闭收束卡
+  cta = cta === null || cta === false ? null : (cta || {});
 
   // 与 V2 图片成片的实测基线保持一致：1080P 固定 24 FPS，不接受调用方覆盖。
   const fps = FILM_DEFAULTS.fps;
