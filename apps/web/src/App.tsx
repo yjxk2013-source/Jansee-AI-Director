@@ -1286,33 +1286,40 @@ export default function App() {
                           onLoadedMetadata={(event) => { event.currentTarget.currentTime = 0.1; }}
                           aria-label="简兮导演发来的成片，点击播放"
                         />
-                        {(() => {
-                          const publish = (message.jobDirectorPlan?.publish ?? {}) as Record<string, unknown>;
-                          const caption = typeof publish.caption === "string" && publish.caption.trim() ? publish.caption.trim() : "";
-                          const fields = [["封面标题", publish.cover_title], ["置顶评论", publish.pinned_comment], ["建议发布时间", publish.post_time]].filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim().length > 0);
-                          if (!caption && !fields.length) return null;
-                          return (
-                            <div className="job-publish">
-                              {caption && (
-                                <p className="job-publish-caption">
-                                  <span>{caption}</span>
-                                  <button
-                                    type="button"
-                                    className="job-publish-copy"
-                                    onClick={() => { if (!navigator.clipboard) { setFileError("当前浏览器不支持一键复制，请手动选择文案。"); return; } void navigator.clipboard.writeText(caption).then(() => setFileError("发布文案已复制。")).catch(() => setFileError("复制失败，请手动选择文案。")); }}
-                                  >复制</button>
-                                </p>
-                              )}
-                              {fields.length > 0 && (
-                                <div className="job-publish-fields">
-                                  {fields.map(([label, value]) => <p key={label}><span>{label}</span>{value}</p>)}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
                       </div>
                     )}
+
+                    {(() => {
+                      const publish = (message.jobDirectorPlan?.publish ?? {}) as Record<string, unknown>;
+                      const caption = typeof publish.caption === "string" && publish.caption.trim() ? publish.caption.trim() : "";
+                      const fields = [["封面标题", publish.cover_title], ["置顶评论", publish.pinned_comment], ["建议发布时间", publish.post_time]].filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim().length > 0);
+                      if (!caption && !fields.length) return null;
+                      return (
+                        <div className="job-publish" style={{ marginTop: "10px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+                            <span style={{ fontSize: "12px", fontWeight: 600, color: "#202124" }}>宣发策划方案</span>
+                            {!message.jobWorkId && message.jobStatus !== "failed" && message.jobStatus !== "cancelled" && (
+                              <span style={{ fontSize: "11px", color: "#80868b" }}>成片正在压制合成中…</span>
+                            )}
+                          </div>
+                          {caption && (
+                            <p className="job-publish-caption">
+                              <span>{caption}</span>
+                              <button
+                                type="button"
+                                className="job-publish-copy"
+                                onClick={() => { if (!navigator.clipboard) { setFileError("当前浏览器不支持一键复制，请手动选择文案。"); return; } void navigator.clipboard.writeText(caption).then(() => setFileError("发布文案已复制。")).catch(() => setFileError("复制失败，请手动选择文案。")); }}
+                              >复制</button>
+                            </p>
+                          )}
+                          {fields.length > 0 && (
+                            <div className="job-publish-fields">
+                              {fields.map(([label, value]) => <p key={label}><span>{label}</span>{value}</p>)}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {message.plan && (
                       <div className="director-plan">
