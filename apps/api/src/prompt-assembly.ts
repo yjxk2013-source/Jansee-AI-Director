@@ -222,11 +222,13 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     "",
     creationScene === "physical-store"
       ? [
-          "===== 线下实体探店获客准则 (Physical Store Focus) =====",
-          "1. 到店沉浸感钩子：第一句口播必须以「同城地标/烟火气招牌/环境反差/主理人手艺」切入，建立同城向往，严禁「大家好/今天探店」等陈旧开场；",
-          "2. 绝对禁区：严禁出现「现货/包邮/发货/尺码/下单/加购」等电商物流与网购词汇，聚焦「堂食/位置/打卡/环境/必点招牌/到店体验」；",
-          "3. 叙事核心：让同城观众产生「周末就要去尝一次/坐一下」的线下消费冲动，提升同城收藏与到店核销；",
-          "4. 事实红线：只用用户明确提供的位置与门店事实，严禁编造人均、价格或虚构免预约资质。",
+          "===== 线下实体门店获客 · 导演创作心法 (Physical Store Focus) =====",
+          "1. 自由确立获客形态与叙事风格：",
+          "   - 本片为线下实体获客场景。系统不设任何固定风格模板，由你根据素材业态与用户诉求，自主决定最能打动同城消费者的表现形态——无论是「氛围视觉种草」、「地道市井探店」、「主理人手艺独白」还是「沉浸式空间漫步」，自由定夺口吻与镜头语言；",
+          "   - 空间图文咬合：仔细审视实拍素材的门头环境、空间调性与招牌出品细节，确保每一句台词与眼前画面真实呼应，带给观众身临其境的现场感；",
+          "2. 黄金 3 秒同城钩子：第一句口播台词严禁「大家好/今天带大家探店」等陈旧套话，由你自由捕捉最诱人的现场感（烟火气、独特招牌或治愈空间），在 3 秒内唤醒「想去坐坐」的冲动；",
+          "3. 绝对物理边界（严防电商污染）：本片面向同城与线下真实体验，绝对禁止出现「现货/包邮/发货/尺码/小黄车/点击购买」等电商网购与物流词汇；聚焦堂食、到店打卡与核销体验；",
+          "4. 真实性红线：只基于用户真实提供的环境、位置与特色展开创作，严禁凭空捏造虚假价格、优惠或免预约等资质。",
         ].join("\n")
       : creationScene === "personal-creation"
         ? [
@@ -277,7 +279,9 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       sliceSeconds: 20,
       title: "画面视觉主标题（4~6字最佳的凝炼高奢短语，如「素履以往」「手作咖啡」「现烤蛋挞」，字数越少排版越大气高级，严禁冗长句子，严禁复制发布标题）",
       subtitle: "成片副标题/说明钩子（10字内短句，与底部说明行互补）",
-      site: "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，系统执行层100%保留）",
+      site: creationScene === "physical-store"
+        ? "全片英文署名/英文品牌或品类装饰槽位（1~3个大写英文单词，门店填店名英译或品类词，如「CORNER BAKE」「CITY BISTRO」「SLOW COFFEE」等，严禁留空）"
+        : "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，系统执行层100%保留）",
       layout_id: "仅图片成片场景使用：从以下5套黑曜石高奢版式中选1个（layout_t1 / layout_t2 / layout_t3 / layout_t4 / layout_t5；视频场景填空字符串）",
       pairing_id: "仅图片成片场景使用：字体配对ID（modern-editorial / swiss-grid / gallery-catalog / literary-light / oriental-vertical / playful-round / classic-serif / retro-signboard；留空则系统自适应）",
       intro_template_id: "从 Capability Registry 的 introTemplates 选择",
@@ -329,8 +333,12 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       bgm_emotion: "从 Capability Registry 的 bgmEmotions 选 1 个",
       packaging: { intro: true, ending: true, subtitles: true, bgm: true },
       publish: {
-        caption: "发布正文文案（≤150字，不复述旁白台词，文末带 3-5 个垂直长尾话题标签，如 #打工人救星 #私藏宝藏好物）",
-        cover_title: "平台发布爆款标题（10~25字，给抖音/小红书/视频号填写的引流标题，直击痛点与利益点，如「打工人宵夜救星！2块钱一包的光友酸辣粉丝」）",
+        caption: creationScene === "physical-store"
+          ? "发布正文文案（≤150字，不复述旁白，营造同城到店向往，文末带 3-5 个同城垂直标签，如 #周末去哪儿 #同城宝藏小店 #私藏美食）"
+          : "发布正文文案（≤150字，不复述旁白台词，文末带 3-5 个垂直长尾话题标签，如 #打工人救星 #私藏宝藏好物）",
+        cover_title: creationScene === "physical-store"
+          ? "平台发布爆款标题（10~25字，给同城引流填写的吸睛标题，如「被问了8遍的巷子老店！手切鲜羊肉配麻酱烧饼绝了」）"
+          : "平台发布爆款标题（10~25字，给抖音/小红书/视频号填写的引流标题，直击痛点与利益点，如「打工人宵夜救星！2块钱一包的光友酸辣粉丝」）",
         pinned_comment: "高转化置顶互动评论（≤50字，抛出互动问题或客观指引，拉升评论区停留互动）",
         post_time: "黄金发布时段建议（一句话，如「晚间 19:30-21:30 黄金流量档」）",
       },
