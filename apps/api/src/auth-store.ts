@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { AuthStore, AuthUser } from "./auth.js";
+import { withDatabaseRetry } from "./database.js";
 
 interface UserRow {
   id: string;
@@ -23,18 +24,20 @@ function mapUser(row: UserRow): AuthUser {
 }
 
 async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const value = await fn(client);
-    await client.query("COMMIT");
-    return value;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
+  return await withDatabaseRetry(async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const value = await fn(client);
+      await client.query("COMMIT");
+      return value;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }, { attempts: 3, delayMs: 150 });
 }
 
 export function createPgAuthStore(pool: Pool): AuthStore {
@@ -99,57 +102,57 @@ export function createPgAuthStore(pool: Pool): AuthStore {
     },
 
     async findUserByEmail(email) {
-      const result = await pool.query<UserRow>(
+      const result = await withDatabaseRetry(() => pool.query<UserRow>(
         "SELECT id, email, phone, display_name, created_at, password_hash, status FROM users WHERE lower(email) = $1 AND deleted_at IS NULL LIMIT 1",
         [email],
-      );
+      ));
       const row = result.rows[0];
       return row?.password_hash ? { ...mapUser(row), passwordHash: row.password_hash, status: row.status ?? "active" } : null;
     },
 
     async findUserByPhone(phone) {
-      const result = await pool.query<UserRow>(
+      const result = await withDatabaseRetry(() => pool.query<UserRow>(
         "SELECT id, email, phone, display_name, created_at, password_hash, status FROM users WHERE phone = $1 AND deleted_at IS NULL LIMIT 1",
         [phone],
-      );
+      ));
       const row = result.rows[0];
       return row ? { ...mapUser(row), ...(row.password_hash ? { passwordHash: row.password_hash } : {}), status: row.status ?? "active" } : null;
     },
 
     async setPassword(userId, passwordHash) {
-      const result = await pool.query<UserRow>(
+      const result = await withDatabaseRetry(() => pool.query<UserRow>(
         "UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL AND status = 'active' RETURNING id, email, phone, display_name, created_at",
         [userId, passwordHash],
-      );
+      ));
       return result.rows[0] ? mapUser(result.rows[0]) : null;
     },
 
     async updateDisplayName(userId, displayName) {
-      const result = await pool.query<UserRow>(
+      const result = await withDatabaseRetry(() => pool.query<UserRow>(
         "UPDATE users SET display_name = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL AND status = 'active' RETURNING id, email, phone, display_name, created_at",
         [userId, displayName],
-      );
+      ));
       return result.rows[0] ? mapUser(result.rows[0]) : null;
     },
 
     async createSession(input) {
-      await pool.query(
+      await withDatabaseRetry(() => pool.query(
         "INSERT INTO auth_sessions (user_id, token_hash, user_agent, ip_hash, expires_at) VALUES ($1, $2, $3, $4, $5)",
         [input.userId, input.tokenHash, input.userAgent, input.ipHash, input.expiresAt],
-      );
+      ));
     },
 
     async findSession(tokenHash) {
-      const result = await pool.query<UserRow & { expires_at: Date }>(
+      const result = await withDatabaseRetry(() => pool.query<UserRow & { expires_at: Date }>(
         "SELECT u.id, u.email, u.phone, u.display_name, u.created_at, s.expires_at FROM auth_sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.status = 'active' AND u.deleted_at IS NULL LIMIT 1",
         [tokenHash],
-      );
+      ));
       const row = result.rows[0];
       return row ? { user: mapUser(row), expiresAt: row.expires_at } : null;
     },
 
     async revokeSession(tokenHash) {
-      await pool.query("UPDATE auth_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [tokenHash]);
+      await withDatabaseRetry(() => pool.query("UPDATE auth_sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [tokenHash]));
     },
   };
 }

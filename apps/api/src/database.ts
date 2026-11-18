@@ -8,7 +8,7 @@ export interface DatabaseConfig {
 
 const TRANSIENT_DATABASE_CODES = new Set([
   "08000", "08001", "08003", "08004", "08006", "08007", "08P01",
-  "34000", "40001", "40P01", "53300", "57P01", "57P02", "57P03",
+  "26000", "34000", "40001", "40P01", "53300", "57P01", "57P02", "57P03",
 ]);
 
 const TRANSIENT_NETWORK_ERRORS = new Set([
@@ -26,6 +26,8 @@ export function isTransientDatabaseError(error: unknown): boolean {
     || TRANSIENT_NETWORK_ERRORS.has(errno)
     || candidate?.name === "ConnectionError"
     || message.includes('portal "" does not exist')
+    || message.includes("unnamed prepared statement does not exist")
+    || (code === "22007" && message.includes("unnamed portal parameter"))
     || message.includes("connection terminated unexpectedly")
     || message.includes("terminating connection due to administrator command")
     || message.includes("server closed the connection unexpectedly")

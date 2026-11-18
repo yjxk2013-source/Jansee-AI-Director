@@ -531,11 +531,13 @@ export default function App() {
         try {
           const response = await fetch(`/api/v1/speech-cut/${encodeURIComponent(message.speechCutSessionId!)}`, { credentials: "include" });
           if (!response.ok) return;
-          const payload = await response.json() as { session?: {
-            status: ChatMessage["speechCutStatus"];
-            suggestions?: NonNullable<ChatMessage["speechCutSuggestions"]>;
-            errorMessage?: string | null;
-          } };
+          const payload = await response.json() as {
+            session?: {
+              status: ChatMessage["speechCutStatus"];
+              suggestions?: NonNullable<ChatMessage["speechCutSuggestions"]>;
+              errorMessage?: string | null;
+            }
+          };
           if (!active || !payload.session) return;
           const session = payload.session;
           setConversations((current) => current.map((conversation) => ({
@@ -779,16 +781,20 @@ export default function App() {
       setFileError("正在读取账号历史对话，请稍后再提交，避免覆盖未加载的记录。");
       return;
     }
-    const pendingAssetUploads = files.map((file) => uploadPromisesRef.current.get(fileKey(file)));
+    const submittingFiles = [...files];
+    const submittingDraft = trimmed;
+    const submittingScene = creationScene;
+    const submittingMode = mode;
+    const submittingPrompt = directorPrompt;
     setIsDirectorThinking(true); setFileError("");
     const conversationId = activeConversationId ?? (authUser.id !== "local-preview-user" ? crypto.randomUUID() : makeId());
     const userMessage: ChatMessage = {
       id: makeId(),
       role: "user",
-      text: trimmed,
-      creationScene,
-      creationMode: mode,
-      attachments: files.map((file) => ({ name: file.name, kind: mediaKind(file)!, size: file.size })),
+      text: submittingDraft,
+      creationScene: submittingScene,
+      creationMode: submittingMode,
+      attachments: submittingFiles.map((file) => ({ name: file.name, kind: mediaKind(file)!, size: file.size })),
     };
     const baseMessages = [...messages, userMessage];
     const baseConversation: SavedConversation = {
@@ -819,7 +825,6 @@ export default function App() {
     setDraft("");
     setCreationScene("");
     setFiles([]);
-    uploadPromisesRef.current.clear();
     if (textareaRef.current) textareaRef.current.style.height = "auto";
     // 提前释放输入锁：输入区已清空、素材已清空，不存在重复提交风险；
     // 后台规划/入队期间，底部思考动效由 intermediateTimer 和 job status 驱动，无需 isDirectorThinking。
@@ -858,21 +863,24 @@ export default function App() {
 
     try {
       if (authUser.id !== "local-preview-user") {
-        try {
-          await saveAccountConversation(conversationWithAck);
-        } catch {
-          throw new Error("创作需求未能保存到账号数据库，请检查网络后重试。");
-        }
+        void saveAccountConversation(conversationWithAck).catch((err) => {
+          console.warn("[conversation-save] 创作需求静默存盘失败，已本地兜底，不阻断出片:", err);
+        });
         let assetIds: string[];
         try {
-          assetIds = await Promise.all(pendingAssetUploads.map((pending) => {
-            if (!pending) throw new Error("素材还未上传完成，请稍候再试。");
-            return pending;
+          assetIds = await Promise.all(submittingFiles.map(async (file) => {
+            let pending = uploadPromisesRef.current.get(fileKey(file));
+            if (!pending) {
+              startUploads([file]);
+              pending = uploadPromisesRef.current.get(fileKey(file));
+            }
+            if (!pending) throw new Error("素材上传未就绪，请重新选择文件。");
+            return await pending;
           }));
-        } catch {
-          throw new Error("素材上传还没有完成，请在输入框确认素材状态后重新发送。");
+        } catch (uploadErr) {
+          throw new Error(uploadErr instanceof Error ? uploadErr.message : "素材上传还没有完成，请在输入框确认素材状态后重新发送。");
         }
-        const attachments: Attachment[] = files.map((file, index) => ({
+        const attachments: Attachment[] = submittingFiles.map((file, index) => ({
           name: file.name,
           kind: mediaKind(file)!,
           size: file.size,
@@ -883,7 +891,7 @@ export default function App() {
           ? { ...conversation, updatedAt: Date.now(), messages: baseMessagesWithAssets }
           : conversation));
 
-        if (mode === "video-dub" && isSpeechCutIntent(trimmed)) {
+        if (submittingMode === "video-dub" && isSpeechCutIntent(submittingDraft)) {
           const speechResponse = await fetch("/api/v1/speech-cut/analyze", {
             method: "POST",
             credentials: "include",
@@ -892,6 +900,7 @@ export default function App() {
           });
           const speechPayload = await speechResponse.json() as { session?: { id: string; status: string }; error?: { message?: string } };
           if (!speechResponse.ok || !speechPayload.session) throw new Error(speechPayload.error?.message || "语音分析任务创建失败，请稍后重试。");
+          submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
           const directorMessage: ChatMessage = {
             id: makeId(),
             role: "director",
@@ -916,8 +925,8 @@ export default function App() {
           credentials: "include",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            mode,
-            prompt: directorPrompt,
+            mode: submittingMode,
+            prompt: submittingPrompt,
             aspectRatio: "9:16",
             assetIds,
             assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })),
@@ -948,8 +957,8 @@ export default function App() {
           credentials: "include",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            mode,
-            prompt: directorPrompt,
+            mode: submittingMode,
+            prompt: submittingPrompt,
             aspectRatio: "9:16",
             assetIds,
             directorPlan: plan as Record<string, unknown>,
@@ -961,10 +970,11 @@ export default function App() {
         const jobData = await jobResponse.json() as { job?: CreatedJob; jobs?: CreatedJob[]; batch?: { total?: number }; error?: { message?: string } };
         const createdJobs: CreatedJob[] = jobData.jobs ?? (jobData.job ? [jobData.job] : []);
         if (!jobResponse.ok || createdJobs.length === 0) throw new Error(jobData.error?.message || "创建制作任务失败，请稍后重试。");
+        submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
         refreshWallet();
-        const directorRoleLine = creationScene === "online-ecommerce"
+        const directorRoleLine = submittingScene === "online-ecommerce"
           ? "推荐主播：" + (plan.anchor || "未指定") + "（音色气质：" + (plan.voice_id || "温暖亲切") + "）"
-          : creationScene === "physical-store"
+          : submittingScene === "physical-store"
             ? "推荐实体角色：" + (plan.anchor || "未指定") + "（音色气质：" + (plan.voice_id || "温暖亲切") + "）"
             : null;
         const planList = [
@@ -1016,10 +1026,10 @@ export default function App() {
           credentials: "include",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            mode,
-            prompt: directorPrompt,
+            mode: submittingMode,
+            prompt: submittingPrompt,
             aspectRatio: "9:16",
-            assets: files.map((file) => ({ name: file.name, kind: mediaKind(file)!, size: file.size })),
+            assets: submittingFiles.map((file) => ({ name: file.name, kind: mediaKind(file)!, size: file.size })),
           }),
         });
         const payload = await response.json() as {
@@ -1051,7 +1061,6 @@ export default function App() {
           : conversation));
       }
       setDraft(""); setCreationScene(""); setFiles([]);
-      uploadPromisesRef.current.clear();
       if (textareaRef.current) textareaRef.current.style.height = "auto";
     } catch (error) {
       const reason = error instanceof Error ? error.message : "创作过程中遇到问题，请稍后重试。";
@@ -2380,10 +2389,10 @@ function AuthPanel({ user, onSuccess, onProfileUpdated, onLogout, onWalletRefres
         <details className="growth-section growth-accordion" open={expandedGrowthSection === "checkin"}>
           <summary className="growth-accordion-trigger" onClick={(event) => { event.preventDefault(); setExpandedGrowthSection((current) => current === "checkin" ? null : "checkin"); }}>
             <div className="growth-section-heading-content">
-          <div className="growth-section-heading">
-            <div><span className="growth-kicker">DAILY CHECK-IN</span><h3>每日签到</h3></div>
-            <span className="growth-reward">+{growth.checkinRewardCredits} 积分</span>
-          </div>
+              <div className="growth-section-heading">
+                <div><span className="growth-kicker">DAILY CHECK-IN</span><h3>每日签到</h3></div>
+                <span className="growth-reward">+{growth.checkinRewardCredits} 积分</span>
+              </div>
             </div>
             <svg className="growth-accordion-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
           </summary>
@@ -2395,10 +2404,10 @@ function AuthPanel({ user, onSuccess, onProfileUpdated, onLogout, onWalletRefres
         <details className="growth-section growth-accordion" open={expandedGrowthSection === "invite"}>
           <summary className="growth-accordion-trigger" onClick={(event) => { event.preventDefault(); setExpandedGrowthSection((current) => current === "invite" ? null : "invite"); }}>
             <div className="growth-section-heading-content">
-          <div className="growth-section-heading">
-            <div><span className="growth-kicker">INVITE & GROW</span><h3>邀请推广</h3></div>
-            <span className="growth-reward">好友注册奖励 +{growth.referralRewardCredits} 积分</span>
-          </div>
+              <div className="growth-section-heading">
+                <div><span className="growth-kicker">INVITE & GROW</span><h3>邀请推广</h3></div>
+                <span className="growth-reward">好友注册奖励 +{growth.referralRewardCredits} 积分</span>
+              </div>
             </div>
             <svg className="growth-accordion-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
           </summary>
@@ -2433,10 +2442,10 @@ function AuthPanel({ user, onSuccess, onProfileUpdated, onLogout, onWalletRefres
         <details className="growth-section growth-accordion" open={expandedGrowthSection === "partner"}>
           <summary className="growth-accordion-trigger" onClick={(event) => { event.preventDefault(); setExpandedGrowthSection((current) => current === "partner" ? null : "partner"); }}>
             <div className="growth-section-heading-content">
-          <div className="growth-section-heading">
-            <div><span className="growth-kicker">CITY PARTNER PROGRAM</span><h3>城市合伙人</h3></div>
-            <span className="growth-status">{growth.partner.active ? "已开通" : "邀请进度中"}</span>
-          </div>
+              <div className="growth-section-heading">
+                <div><span className="growth-kicker">CITY PARTNER PROGRAM</span><h3>城市合伙人</h3></div>
+                <span className="growth-status">{growth.partner.active ? "已开通" : "邀请进度中"}</span>
+              </div>
             </div>
             <svg className="growth-accordion-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
           </summary>
@@ -2804,65 +2813,65 @@ function BillingHistoryPanel({ user, kind }: { user: AuthUser | null; kind: Bill
   return (
     <>
       <section className="billing-history">
-      <div className="billing-history-heading">
-        <strong id="header-panel-title">{kind === "orders" ? "订单记录" : "积分明细"}</strong>
-        <span>{kind === "orders" ? "仅展示当前账户创建的订单" : "按发生时间倒序展示账本记录"}</span>
-        <button type="button" className="billing-history-refresh" onClick={() => void load()}>刷新</button>
-      </div>
-      {error && <div className="billing-history-error" role="alert"><span>{error}</span><button type="button" onClick={() => void load()}>重试</button></div>}
-      {loading ? (
-        <div className="billing-history-state" role="status">正在读取记录…</div>
-      ) : rows.length === 0 && !error ? (
-        <div className="billing-history-state"><strong>{kind === "orders" ? "暂无订单" : "暂无积分记录"}</strong><span>{kind === "orders" ? "创建的订单会显示在这里。" : "积分赠送、冻结、扣除和返还记录会显示在这里。"}</span></div>
-      ) : (
-        <>
-          <div className="billing-history-list">
-            {kind === "orders"
-              ? (visibleRows as BillingOrder[]).map((order) => (
-                <article className="billing-history-row" key={order.id}>
-                  <div className="billing-history-main">
-                    <strong>{order.packageName}</strong>
-                    <span>{order.id}</span>
-                    <small>{new Date(order.createdAt).toLocaleString("zh-CN")}</small>
-                  </div>
-                  <div className="billing-history-value">
-                    <strong>¥{Number(order.amountYuan).toFixed(2)}</strong>
-                    <span className={"billing-status billing-status-" + (isOrderExpired(order) ? "closed" : order.status)}>{isOrderExpired(order) ? "已失效" : (orderStatus[order.status] || "状态未知")}</span>
-                    <small>{Number(order.credits).toLocaleString()} 积分</small>
-                    {order.status === "pending" && !isOrderExpired(order) && (
-                      <button
-                        type="button"
-                        className="billing-order-resume"
-                        disabled={resumingOrderId === order.id}
-                        onClick={() => void resumePayment(order.id)}
-                      >
-                        {resumingOrderId === order.id ? "正在发起付款…" : "继续付款"}
-                      </button>
-                    )}
-                    {isOrderExpired(order) && <small className="billing-order-expired">付款时间已结束，请重新创建订单</small>}
-                    {order.status === "paid" && <><small>如需退款或处理订单问题，请发送站内信联系简兮管理员，由人工核实处理。</small><button type="button" className="billing-order-resume" onClick={async () => { const message = window.prompt("请填写退款原因或订单问题"); if (!message?.trim()) return; try { const response = await fetch("/api/v1/support/messages", { method: "POST", credentials: "include", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ orderId: order.id, subject: "退款/订单处理申请", message: message.trim() }) }); const payload = await response.json().catch(() => ({})) as { error?: { message?: string } }; if (!response.ok) throw new Error(payload.error?.message || "站内信发送失败"); window.alert("站内信已发送，管理员核实后会处理。"); } catch (cause) { window.alert(cause instanceof Error ? cause.message : "站内信发送失败"); } }}>发送站内信</button></>}                    {order.status === "refund_requested" && <small className="billing-refund-window">购买积分已暂时预留，等待商户后台完成真实退款</small>}
-                  </div>
-                </article>
-              ))
-              : (visibleRows as BillingLedgerEntry[]).map((entry) => (
-                <article className="billing-history-row" key={entry.id}>
-                  <div className="billing-history-main">
-                    <strong>{ledgerSourceLabel(entry)}</strong>
-                    <span>{entry.description}</span>
-                    <small>{new Date(entry.createdAt).toLocaleString("zh-CN")}{entry.orderId ? ` · 订单 ${entry.orderId}` : ""}</small>
-                  </div>
-                  <div className="billing-history-value">
-                    <strong className={["hold", "settle"].includes(entry.type) || (entry.type === "refund" && Boolean(entry.orderId)) ? "billing-amount-negative" : "billing-amount-positive"}>{["hold", "settle"].includes(entry.type) || (entry.type === "refund" && Boolean(entry.orderId)) ? "−" : "+"}{Math.abs(Number(entry.amount)).toLocaleString()} 积分</strong>
-                  </div>
-                </article>
-              ))}
-          </div>
-          {rows.length > 3 && <div className="billing-history-pagination">
-            <span>{showAll ? `全部 ${rows.length} 条记录` : `显示最近 3 条，共 ${rows.length} 条`}</span>
-            <button type="button" onClick={() => setShowAll((value) => !value)}>{showAll ? "收起" : `更多（${rows.length - 3}）`}</button>
-          </div>}
-        </>
-      )}
+        <div className="billing-history-heading">
+          <strong id="header-panel-title">{kind === "orders" ? "订单记录" : "积分明细"}</strong>
+          <span>{kind === "orders" ? "仅展示当前账户创建的订单" : "按发生时间倒序展示账本记录"}</span>
+          <button type="button" className="billing-history-refresh" onClick={() => void load()}>刷新</button>
+        </div>
+        {error && <div className="billing-history-error" role="alert"><span>{error}</span><button type="button" onClick={() => void load()}>重试</button></div>}
+        {loading ? (
+          <div className="billing-history-state" role="status">正在读取记录…</div>
+        ) : rows.length === 0 && !error ? (
+          <div className="billing-history-state"><strong>{kind === "orders" ? "暂无订单" : "暂无积分记录"}</strong><span>{kind === "orders" ? "创建的订单会显示在这里。" : "积分赠送、冻结、扣除和返还记录会显示在这里。"}</span></div>
+        ) : (
+          <>
+            <div className="billing-history-list">
+              {kind === "orders"
+                ? (visibleRows as BillingOrder[]).map((order) => (
+                  <article className="billing-history-row" key={order.id}>
+                    <div className="billing-history-main">
+                      <strong>{order.packageName}</strong>
+                      <span>{order.id}</span>
+                      <small>{new Date(order.createdAt).toLocaleString("zh-CN")}</small>
+                    </div>
+                    <div className="billing-history-value">
+                      <strong>¥{Number(order.amountYuan).toFixed(2)}</strong>
+                      <span className={"billing-status billing-status-" + (isOrderExpired(order) ? "closed" : order.status)}>{isOrderExpired(order) ? "已失效" : (orderStatus[order.status] || "状态未知")}</span>
+                      <small>{Number(order.credits).toLocaleString()} 积分</small>
+                      {order.status === "pending" && !isOrderExpired(order) && (
+                        <button
+                          type="button"
+                          className="billing-order-resume"
+                          disabled={resumingOrderId === order.id}
+                          onClick={() => void resumePayment(order.id)}
+                        >
+                          {resumingOrderId === order.id ? "正在发起付款…" : "继续付款"}
+                        </button>
+                      )}
+                      {isOrderExpired(order) && <small className="billing-order-expired">付款时间已结束，请重新创建订单</small>}
+                      {order.status === "paid" && <><small>如需退款或处理订单问题，请发送站内信联系简兮管理员，由人工核实处理。</small><button type="button" className="billing-order-resume" onClick={async () => { const message = window.prompt("请填写退款原因或订单问题"); if (!message?.trim()) return; try { const response = await fetch("/api/v1/support/messages", { method: "POST", credentials: "include", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ orderId: order.id, subject: "退款/订单处理申请", message: message.trim() }) }); const payload = await response.json().catch(() => ({})) as { error?: { message?: string } }; if (!response.ok) throw new Error(payload.error?.message || "站内信发送失败"); window.alert("站内信已发送，管理员核实后会处理。"); } catch (cause) { window.alert(cause instanceof Error ? cause.message : "站内信发送失败"); } }}>发送站内信</button></>}                    {order.status === "refund_requested" && <small className="billing-refund-window">购买积分已暂时预留，等待商户后台完成真实退款</small>}
+                    </div>
+                  </article>
+                ))
+                : (visibleRows as BillingLedgerEntry[]).map((entry) => (
+                  <article className="billing-history-row" key={entry.id}>
+                    <div className="billing-history-main">
+                      <strong>{ledgerSourceLabel(entry)}</strong>
+                      <span>{entry.description}</span>
+                      <small>{new Date(entry.createdAt).toLocaleString("zh-CN")}{entry.orderId ? ` · 订单 ${entry.orderId}` : ""}</small>
+                    </div>
+                    <div className="billing-history-value">
+                      <strong className={["hold", "settle"].includes(entry.type) || (entry.type === "refund" && Boolean(entry.orderId)) ? "billing-amount-negative" : "billing-amount-positive"}>{["hold", "settle"].includes(entry.type) || (entry.type === "refund" && Boolean(entry.orderId)) ? "−" : "+"}{Math.abs(Number(entry.amount)).toLocaleString()} 积分</strong>
+                    </div>
+                  </article>
+                ))}
+            </div>
+            {rows.length > 3 && <div className="billing-history-pagination">
+              <span>{showAll ? `全部 ${rows.length} 条记录` : `显示最近 3 条，共 ${rows.length} 条`}</span>
+              <button type="button" onClick={() => setShowAll((value) => !value)}>{showAll ? "收起" : `更多（${rows.length - 3}）`}</button>
+            </div>}
+          </>
+        )}
       </section>
       {payment && (
         <div className="payment-dialog-overlay">
@@ -2906,7 +2915,7 @@ function RechargePanel({
       fetch("/api/v1/pricing", { cache: "no-store" }).then(async (response) => {
         if (!response.ok) return null;
         return await response.json() as { members?: { id: string; priceYuan: number; strikeYuan: string }[]; boostPacks?: { id: string; priceYuan: number; strikeYuan: string }[] };
-      }).then((data) => { if (active && data?.members && data?.boostPacks) setPricingCatalog(data as NonNullable<typeof pricingCatalog>); }).catch(() => {});
+      }).then((data) => { if (active && data?.members && data?.boostPacks) setPricingCatalog(data as NonNullable<typeof pricingCatalog>); }).catch(() => { });
     };
     refreshPricing();
     const timer = window.setInterval(refreshPricing, 30_000);
@@ -3011,74 +3020,74 @@ function RechargePanel({
   return (
     <>
       <>
-      <div className="credit-center-heading">
-        <h2 id="header-panel-title">算力积分</h2>
-        <p className="header-panel-copy">用于简兮 AI 导演生成与制作</p>
-      </div>
-      <div className="credit-balance">
-        <span>当前余额</span>
-        <strong>{credits !== null ? credits.toLocaleString() : "—"}</strong>
-        <span>积分</span>
-        <small>每生成 1 条成片消耗 200 积分</small>
-        {membership?.active && <small className="credit-membership-status">当前会员：{membership.tierId.toUpperCase()} · 到期 {new Date(membership.expiresAt).toLocaleDateString("zh-CN")}</small>}
-      </div>
+        <div className="credit-center-heading">
+          <h2 id="header-panel-title">算力积分</h2>
+          <p className="header-panel-copy">用于简兮 AI 导演生成与制作</p>
+        </div>
+        <div className="credit-balance">
+          <span>当前余额</span>
+          <strong>{credits !== null ? credits.toLocaleString() : "—"}</strong>
+          <span>积分</span>
+          <small>每生成 1 条成片消耗 200 积分</small>
+          {membership?.active && <small className="credit-membership-status">当前会员：{membership.tierId.toUpperCase()} · 到期 {new Date(membership.expiresAt).toLocaleDateString("zh-CN")}</small>}
+        </div>
 
-      {notice && <p className="credit-notice" role="status">{notice}</p>}
-      {error && <p className="auth-error" role="alert">{error}</p>}
+        {notice && <p className="credit-notice" role="status">{notice}</p>}
+        {error && <p className="auth-error" role="alert">{error}</p>}
 
-      <div className="credit-products">
-        <section className="credit-product-section">
-          <div className="credit-section-title">会员方案</div>
-          <div className="credit-plan-list">
-            {memberPlans.map((plan) => (
-              <div
-                key={plan.id}
-                className={`credit-plan-card${plan.tag ? " is-featured" : ""}`}
-              >
-                <div>
-                  <div className="credit-plan-main">
-                    <strong>{plan.name}</strong>
-                    {plan.tag && <span className="credit-plan-tag">{plan.tag}</span>}
-                  </div>
-                  <div className="credit-plan-detail">
-                    <strong>+{plan.credits.toLocaleString()}</strong> 积分
-                    <span>{plan.clipsText}</span>
-                  </div>
-                  <div className="credit-plan-desc">{plan.desc}</div>
-                </div>
-                <button
-                  type="button"
-                  className="credit-buy-button"
-                  disabled={loading}
-                  onClick={() => handleBuy(plan.id)}
+        <div className="credit-products">
+          <section className="credit-product-section">
+            <div className="credit-section-title">会员方案</div>
+            <div className="credit-plan-list">
+              {memberPlans.map((plan) => (
+                <div
+                  key={plan.id}
+                  className={`credit-plan-card${plan.tag ? " is-featured" : ""}`}
                 >
-                  ¥{plan.price}
-                  <span className="credit-old-price">{plan.strike}</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-        <section className="credit-product-section">
-          <div className="credit-section-title">算力加油卡 <span>无需订阅</span></div>
-          <div className="credit-plan-card credit-topup-card">
-            <div>
-              <div className="credit-plan-main"><strong>{boostPack.name}</strong><span className="credit-plan-tag">{boostPack.tag}</span></div>
-              <div className="credit-plan-detail"><strong>+{boostPack.credits.toLocaleString()}</strong> 积分 <span>{boostPack.clipsText}</span></div>
-              <div className="credit-plan-desc">{boostPack.desc}</div>
+                  <div>
+                    <div className="credit-plan-main">
+                      <strong>{plan.name}</strong>
+                      {plan.tag && <span className="credit-plan-tag">{plan.tag}</span>}
+                    </div>
+                    <div className="credit-plan-detail">
+                      <strong>+{plan.credits.toLocaleString()}</strong> 积分
+                      <span>{plan.clipsText}</span>
+                    </div>
+                    <div className="credit-plan-desc">{plan.desc}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="credit-buy-button"
+                    disabled={loading}
+                    onClick={() => handleBuy(plan.id)}
+                  >
+                    ¥{plan.price}
+                    <span className="credit-old-price">{plan.strike}</span>
+                  </button>
+                </div>
+              ))}
             </div>
-            <button
-              type="button"
-              className="credit-buy-button"
-              disabled={loading}
-              onClick={() => handleBuy(boostPack.id)}
-            >
-              ¥{boostPack.price}
-              <span className="credit-old-price">{boostPack.strike}</span>
-            </button>
-          </div>
-        </section>
-      </div>
+          </section>
+          <section className="credit-product-section">
+            <div className="credit-section-title">算力加油卡 <span>无需订阅</span></div>
+            <div className="credit-plan-card credit-topup-card">
+              <div>
+                <div className="credit-plan-main"><strong>{boostPack.name}</strong><span className="credit-plan-tag">{boostPack.tag}</span></div>
+                <div className="credit-plan-detail"><strong>+{boostPack.credits.toLocaleString()}</strong> 积分 <span>{boostPack.clipsText}</span></div>
+                <div className="credit-plan-desc">{boostPack.desc}</div>
+              </div>
+              <button
+                type="button"
+                className="credit-buy-button"
+                disabled={loading}
+                onClick={() => handleBuy(boostPack.id)}
+              >
+                ¥{boostPack.price}
+                <span className="credit-old-price">{boostPack.strike}</span>
+              </button>
+            </div>
+          </section>
+        </div>
       </>
       {checkout && checkoutVisible && (
         <div className="payment-dialog-overlay">
