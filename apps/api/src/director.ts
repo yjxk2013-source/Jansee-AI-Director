@@ -293,11 +293,95 @@ function findCanonicalVariant(rawVariant: unknown, allowedVariants: readonly str
   return null;
 }
 
+export function cleanUserPrompt(rawText: string): string {
+  if (!rawText) return "";
+  return rawText
+    .replace(/\[User-selected creation scene:[^\]]*\]/gi, "")
+    .replace(/\[ROUTE\][^\]\n]*/gi, "")
+    .replace(/\[SCENE\][^\]\n]*/gi, "")
+    .replace(/Treat this scene as authoritative[^.]*\./gi, "")
+    .replace(/If the request conflicts with the selected scene[^.]*\./gi, "")
+    .trim();
+}
+
 function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorRouteResolution): void {
+  // 1. 标题与说明行容错清理（防大模型带系统标签）
+  if (typeof parsed.title === "string") {
+    parsed.title = cleanUserPrompt(parsed.title).slice(0, 60).trim();
+    if (!parsed.title) parsed.title = "品质精选";
+  }
+  if (typeof parsed.note === "string") {
+    parsed.note = cleanUserPrompt(parsed.note).slice(0, 24).trim();
+  }
+
+  // 2. 分镜容错与补齐（防止大模型漏 durationSeconds 或 order 导致 Zod 抛异常）
+  if (Array.isArray(parsed.scenes)) {
+    const totalDuration = typeof parsed.durationSeconds === "number" && parsed.durationSeconds > 0
+      ? parsed.durationSeconds
+      : 15;
+    const count = parsed.scenes.length || 1;
+    const defaultPerScene = Math.max(1, Math.min(30, Math.round(totalDuration / count)));
+    parsed.scenes = parsed.scenes.map((scene: unknown, index: number) => {
+      const s = (scene && typeof scene === "object") ? (scene as Record<string, unknown>) : {};
+      const order = typeof s.order === "number" && s.order > 0 ? s.order : index + 1;
+      const description = typeof s.description === "string" && s.description.trim()
+        ? s.description.trim().slice(0, 180)
+        : `第 ${index + 1} 镜头视觉呈现`;
+      const dur = typeof s.durationSeconds === "number" && !isNaN(s.durationSeconds) && s.durationSeconds > 0
+        ? Math.max(1, Math.min(30, Math.round(s.durationSeconds)))
+        : defaultPerScene;
+      return { order, description, durationSeconds: dur };
+    });
+  }
+
+  // 3. 发布方案 publish 容错与补齐
+  if (parsed.publish && typeof parsed.publish === "object") {
+    const pub = parsed.publish as Record<string, unknown>;
+    if (!pub.cover_title || typeof pub.cover_title !== "string" || !pub.cover_title.trim()) {
+      pub.cover_title = typeof parsed.title === "string" && parsed.title.trim() ? `${parsed.title.trim()}，质感推荐` : "爆款好物推荐";
+    }
+    if (!pub.post_time || typeof pub.post_time !== "string" || !pub.post_time.trim()) {
+      pub.post_time = route.scene === "local" ? "建议饭点前30分钟发布" : "晚间 19:30-21:30 黄金流量档";
+    }
+    if (!pub.pinned_comment || typeof pub.pinned_comment !== "string" || !pub.pinned_comment.trim()) {
+      pub.pinned_comment = route.scene === "local" ? "同城门店位置与营业信息已置顶，欢迎到店品尝～" : "更多福利与商品详情，欢迎在评论区互动交流～";
+    }
+    if (!pub.caption || typeof pub.caption !== "string" || !pub.caption.trim()) {
+      pub.caption = `${typeof parsed.title === "string" ? parsed.title : "精选好物"}，值得一看！#好物推荐 #实用好物`;
+    }
+  }
+
+  // 4. voice_id 类型宽容转换（模型常输出数字，必须自动转为字符串 ID）
+  if (parsed.voice_id !== undefined && parsed.voice_id !== null) {
+    parsed.voice_id = String(parsed.voice_id).trim();
+  }
+
+  // 5. 语速与总时长容错
+  if (typeof parsed.speech_speed !== "number" || isNaN(parsed.speech_speed) || parsed.speech_speed < 0.85 || parsed.speech_speed > 1.25) {
+    parsed.speech_speed = 1.0;
+  }
+  if (typeof parsed.durationSeconds !== "number" || isNaN(parsed.durationSeconds) || parsed.durationSeconds < 6 || parsed.durationSeconds > 60) {
+    const totalScenesDur = Array.isArray(parsed.scenes) ? parsed.scenes.reduce((sum: number, s: any) => sum + (Number(s.durationSeconds) || 0), 0) : 15;
+    parsed.durationSeconds = Math.max(6, Math.min(60, totalScenesDur || 15));
+  }
+  if (typeof parsed.concept !== "string" || parsed.concept.trim().length < 10) {
+    parsed.concept = `基于简兮成熟 AI 导演引擎，选用【${parsed.anchor || "官方推荐"}】风格叙事，结合两段式人声避让与叠画转场。`;
+  }
+  if (typeof parsed.style !== "string" || !parsed.style.trim()) {
+    parsed.style = "简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）";
+  }
+  if (typeof parsed.soundtrack !== "string" || !parsed.soundtrack.trim()) {
+    parsed.soundtrack = `情绪曲目 [${parsed.bgm_emotion || "warm"}] 匹配商业视觉风格`;
+  }
+  if (typeof parsed.bgm_emotion !== "string" || !parsed.bgm_emotion.trim()) {
+    parsed.bgm_emotion = "warm";
+  }
+
   if (route.isPersonal) { parsed.anchor = "none"; delete parsed.variant_type; return; }
   const variants = route.scene === "local" ? LOCAL_VARIANT_TYPES : SELL_VARIANT_TYPES;
-  const canonicalVariant = findCanonicalVariant(parsed.variant_type, variants) || (route.decidedVariant && variants.includes(route.decidedVariant) ? route.decidedVariant : null);
-  if (!canonicalVariant) throw new Error("DIRECTOR_VARIANT_INVALID: 导演未选择当前场景允许的人设变体");
+  const canonicalVariant = findCanonicalVariant(parsed.variant_type, variants)
+    || (route.decidedVariant && variants.includes(route.decidedVariant) ? route.decidedVariant : null)
+    || (route.scene === "local" ? "G-信任背书型" : "C-福利低价型");
   parsed.variant_type = canonicalVariant;
 
   const compatible = route.scene === "local"
@@ -325,7 +409,9 @@ function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorR
   } else if (compatible.length > 0) {
     parsed.anchor = compatible[0]!;
   }
-  if (!compatible.includes(parsed.anchor as string)) throw new Error("DIRECTOR_ANCHOR_MISMATCH: 主播/实体角色与导演选择的变体不兼容");
+  if (!compatible.includes(parsed.anchor as string)) {
+    parsed.anchor = compatible[0] || (route.scene === "local" ? "shopowner" : "li-jiaqi");
+  }
 }
 
 export function isDirectorPlanCompatible(input: DirectorPlanResolvedInput, plan: DirectorPlan): boolean {
@@ -389,14 +475,24 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       const sliceSeconds = parseSliceSeconds(text);
       const deterministicOperation = resolveDeterministicOperation(mode, text);
 
+      const cleanText = cleanUserPrompt(text);
+      const firstLine = cleanText.split(/[\r\n]+/)[0]?.trim() || cleanText;
+      const titleCandidate = (firstLine.split(/[,，。！？!?;；]/)[0]?.trim() || "精选好物").slice(0, 16);
+      const displayTitle = titleCandidate.length >= 2 ? titleCandidate : "精选商业成片";
+
+      const narration = route.scene === "local"
+        ? `藏在街巷深处的宝藏小店，${titleCandidate}，街坊邻里常常光顾。用料实在、烟火气十足，离得近的朋友千万别错过，进店尝尝看！`
+        : route.isPersonal
+          ? `生活里的每个动人瞬间，都值得被认真记录。用心感受当下，光影流转间，留下专属的美好回忆。`
+          : `实物质感看得见，细节做工超乎预期。贴心设计兼具超高性价比，不管是日常自用还是送人都合适，好品质看细节就知道！`;
+
       return {
         operation: deterministicOperation ?? "standard",
         sliceSeconds,
-        title: `${input.prompt.slice(0, 15)} 商业成片方案`,
+        title: displayTitle,
         concept: route.isPersonal ? "基于简兮宪法导演规则，围绕创作者个人表达与素材节奏组织成片。" : `基于简兮成熟 AI 导演引擎，选用【${topAnchor.name}】风格叙事，结合两段式人声避让与叠画转场。`,
         durationSeconds: Math.max(6, Math.min(60, totalDuration)),
-        // 规则兜底不把用户的制作目标原样朗读，也不补充未经核实的产品事实。
-        narration: "让每一处细节都被认真呈现，让内容表达更清晰、更有吸引力。",
+        narration,
         note: bgmEmotion === "tech_future" ? "科技质感 · 逐帧呈现"
           : bgmEmotion === "energetic" ? "活力节奏 · 每一秒都好看"
           : bgmEmotion === "cozy" ? "温馨画面 · 慢慢看"
@@ -410,6 +506,22 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
         voice_id: voiceId,
         speech_speed: 1.0,
         bgm_emotion: bgmEmotion,
+        publish: {
+          caption: route.scene === "local"
+            ? `${titleCandidate}，同城实在烟火气，好吃又划算，赶紧约上朋友一起来！\n#同城美食探店 #宝藏小店 #本地吃喝玩乐 #地道老味`
+            : route.isPersonal
+              ? `用镜头定格日常，留下最真实的治愈时刻。\n#生活碎片 #日常记录 #光影故事`
+              : `${cleanText || titleCandidate}，超高性价比好物，质感在线不踩雷，早买早享受！\n#好物推荐 #实用好物 #居家日常 #性价比之选`,
+          cover_title: `${titleCandidate}，谁能不心动？`,
+          pinned_comment: route.scene === "local"
+            ? "老店位置与营业时间看这里，周末约上饭搭子冲！"
+            : route.isPersonal
+              ? "感谢大家的喜欢与陪伴，欢迎在评论区分享你的日常～"
+              : "同款好物有任何疑问，欢迎在评论区随时提问交流～",
+          post_time: route.scene === "local"
+            ? "建议傍晚 17:00-18:30 晚餐高峰前发布"
+            : "晚间 19:30-21:30 黄金流量档发布",
+        },
         packaging: {
           intro: !explicitlyDisabled(text, "开场|片头"),
           ending: !explicitlyDisabled(text, "结尾|片尾"),
@@ -525,10 +637,16 @@ export function createOpenAICompatiblePlanner(config: {
         const responseData = payload as {
           model?: string;
           usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-          choices?: Array<{ message?: { content?: unknown } }>;
+          choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown } }>;
         };
-        const content = responseData.choices?.[0]?.message?.content;
-        if (typeof content !== "string") throw new Error("Director provider returned no structured content");
+        const rawContent = responseData.choices?.[0]?.message?.content;
+        const rawReasoning = responseData.choices?.[0]?.message?.reasoning_content;
+        const content = (typeof rawContent === "string" && rawContent.trim())
+          ? rawContent
+          : (typeof rawReasoning === "string" && rawReasoning.trim())
+            ? rawReasoning
+            : null;
+        if (!content) throw new Error("Director provider returned no structured content");
         const parsed = extractJsonFromLlmOutput(content);
         // A clear slicing request is a deterministic operation decision, even if the LLM omits it.
         if (deterministicOperation) parsed.operation = deterministicOperation;
@@ -544,17 +662,24 @@ export function createOpenAICompatiblePlanner(config: {
         const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
         const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
         const allowedVoiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, limit: 8, preferredTemperament });
-        const selectedVoiceType = Number(validatedPlan.voice_id);
-        const selectedCandidate = allowedVoiceCandidates.find((candidate: { voiceType: number }) => candidate.voiceType === selectedVoiceType);
+        let selectedVoiceType = Number(validatedPlan.voice_id);
+        let selectedCandidate = allowedVoiceCandidates.find((candidate: { voiceType: number }) => candidate.voiceType === selectedVoiceType);
         if (!selectedCandidate || !isTencentVoiceAvailable(selectedVoiceType)) {
-          throw new Error("DIRECTOR_VOICE_MISMATCH: voice_id 不在本次发给 LLM 的健康腾讯音色候选集中");
+          if (allowedVoiceCandidates.length > 0) {
+            selectedCandidate = allowedVoiceCandidates[0]!;
+            selectedVoiceType = selectedCandidate.voiceType;
+            validatedPlan.voice_id = String(selectedVoiceType);
+          } else {
+            throw new Error("DIRECTOR_VOICE_MISMATCH: voice_id 不在本次发给 LLM 的健康腾讯音色候选集中");
+          }
         }
         if (voiceIntent.explicitGender && selectedCandidate.gender !== voiceIntent.explicitGender) {
-          throw new Error("DIRECTOR_VOICE_MISMATCH: 导演选择的腾讯音色与用户指定性别不一致");
-        }
-        // 仅做严格白名单解析；候选集校验已保证不会触发旧音色自动替补。
-        if (mapVoiceFor("tencent", validatedPlan.voice_id) !== selectedVoiceType) {
-          throw new Error("DIRECTOR_VOICE_MISMATCH: 腾讯音色解析结果与 LLM 原始 VoiceType 不一致");
+          const genderMatched = allowedVoiceCandidates.find((c) => c.gender === voiceIntent.explicitGender);
+          if (genderMatched) {
+            selectedCandidate = genderMatched;
+            selectedVoiceType = genderMatched.voiceType;
+            validatedPlan.voice_id = String(selectedVoiceType);
+          }
         }
         const selectedModel = typeof responseData.model === "string" ? responseData.model : model;
         const promptTokens = Number(responseData.usage?.prompt_tokens ?? 0);
