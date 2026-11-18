@@ -12,6 +12,7 @@ import { DirectorPlanSchema, isDirectorPlanCompatible, type DirectorPlanner } fr
 import { resolveDirectorRoute } from "./prompt-assembly.js";
 import type { ProductionEngineRegistry } from "./engine-registry.js";
 import { packagingEnabled } from "./engine-adapters.js";
+import { EventEmitter } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -25,6 +26,10 @@ import { probeVideoSize, hasAudioStream } from "@jansee/ffmpeg-kit/probe.mjs";
 import { performAutoQc } from "@jansee/ffmpeg-kit/autoQc.mjs";
 // @ts-expect-error publish-kit is a JavaScript workspace package
 import { sanitizePublish } from "@jansee/publish-kit";
+
+// 事件驱动即时唤醒：新任务入库后通过此信号立即唤醒空闲 Worker，消除 0~2 秒轮询盲区
+export const jobSignal = new EventEmitter();
+jobSignal.setMaxListeners(20);
 
 const WORKER_ID = (hostname() + ":" + process.pid + ":" + randomUUID()).slice(0, 120);
 const WORKER_LEASE_SECONDS = 120;
@@ -697,9 +702,25 @@ export function startJobWorkerLoop(
     schedule(workerContext, 100 + slot * 25);
   }
 
+  // 新任务入库：立即唤醒所有空闲 Worker 槽位尝试抢单，消除 0~2 秒轮询盲区
+  const onNewJob = () => {
+    if (!running) return;
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+    for (let slot = 0; slot < concurrency; slot += 1) {
+      const workerContext = {
+        ...context,
+        workerId: `${baseWorkerId}:slot-${slot + 1}`.slice(0, 120),
+      };
+      schedule(workerContext, 0);
+    }
+  };
+  jobSignal.on("new-job", onNewJob);
+
   return {
     stop() {
       running = false;
+      jobSignal.off("new-job", onNewJob);
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
     },

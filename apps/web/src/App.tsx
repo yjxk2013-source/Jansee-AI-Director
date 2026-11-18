@@ -815,12 +815,15 @@ export default function App() {
       messages: messagesWithAck,
     };
     setConversations((current) => [conversationWithAck, ...current.filter((conversation) => conversation.id !== conversationId)].slice(0, MAX_SAVED_CONVERSATIONS));
-    // Move the request into the conversation immediately; keep upload promises locally while clearing the composer.
+    // 立即清空输入框并释放交互锁，让用户 0.1 秒内感受到系统响应；后续规划与入队全部在后台异步完成。
     setDraft("");
     setCreationScene("");
     setFiles([]);
     uploadPromisesRef.current.clear();
     if (textareaRef.current) textareaRef.current.style.height = "auto";
+    // 提前释放输入锁：输入区已清空、素材已清空，不存在重复提交风险；
+    // 后台规划/入队期间，底部思考动效由 intermediateTimer 和 job status 驱动，无需 isDirectorThinking。
+    setIsDirectorThinking(false);
 
     let intermediateFinished = false;
     const intermediateTimer1 = window.setTimeout(() => {
@@ -836,7 +839,7 @@ export default function App() {
         };
         return { ...c, messages: [...c.messages, msg] };
       }));
-    }, 1200);
+    }, 800);
 
     const intermediateTimer2 = window.setTimeout(() => {
       if (intermediateFinished) return;
@@ -851,7 +854,7 @@ export default function App() {
         };
         return { ...c, messages: [...c.messages, msg] };
       }));
-    }, 2600);
+    }, 1800);
 
     try {
       if (authUser.id !== "local-preview-user") {

@@ -10,6 +10,7 @@ import { GENERATION_COST_CREDITS } from "./billing.js";
 import { detectSensitiveTerms } from "./content-safety.js";
 import { BATCH_VERSION_LIMIT, assignBatchVariants, deriveBatchIdempotencyKey } from "./batch-versions.js";
 import { detectCreationScene, type CreationScene } from "./prompt-assembly.js";
+import { jobSignal } from "./worker.js";
 
 export const CreateJobRequestSchema = z.object({
   mode: z.enum(["image-film", "video-dub", "storyboard"]),
@@ -178,7 +179,10 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
       if (options.billingStore) {
         await options.billingStore.holdCredits(user.id, job.id, GENERATION_COST_CREDITS);
       }
-      return reply.code(201).send({ job: jobSummary(job) });
+      const result = reply.code(201).send({ job: jobSummary(job) });
+      // 任务入库成功：立即唤醒后台 Worker 抢单，消除 2 秒轮询盲区
+      jobSignal.emit("new-job");
+      return result;
     }
 
     // 批量赛马：一次请求连续创建 N 个独立任务（各自幂等键、各自冻结 200 积分、独立生命周期）。
@@ -234,11 +238,14 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
       });
     }
 
-    return reply.code(201).send({
+    const result = reply.code(201).send({
       jobs: created.map((item) => jobSummary(item.job)),
       job: jobSummary(created[0]!.job),
       batch: { total: versions },
     });
+    // 批量任务入库成功：立即唤醒后台 Worker 抢单
+    jobSignal.emit("new-job");
+    return result;
   });
 
   app.get("/api/v1/jobs/:id", async (request, reply) => {
