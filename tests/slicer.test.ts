@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { prepareSlicer, composeSlicer } from "../modules/video_creator/video/slicer.js";
+import { prepareSlicer, composeSlicer, concatSlices } from "../modules/video_creator/video/slicer.js";
 
 const require = createRequire(import.meta.url);
 const ffmpeg = require("ffmpeg-static") as string;
@@ -34,6 +34,10 @@ test("fixed-duration slicer creates separate MP4s without invoking ASR or invent
       assert.ok(info.size > 1_000);
       assert.match(slice.name, /^final_\d{3}\.mp4$/);
     }
+
+    const merged = await concatSlices(root, composed.slices, "final_merged.mp4");
+    const mergedInfo = await stat(join(root, "slices", merged.name));
+    assert.ok(mergedInfo.size > 1_000);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -67,6 +71,10 @@ test("custom-range slicer cuts exact natural language time intervals like 3-6s a
       assert.ok(info.size > 1_000);
       assert.match(slice.name, /^final_\d{3}\.mp4$/);
     }
+
+    const merged = await concatSlices(root, composed.slices, "final_merged.mp4");
+    const mergedInfo = await stat(join(root, "slices", merged.name));
+    assert.ok(mergedInfo.size > 1_000);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
