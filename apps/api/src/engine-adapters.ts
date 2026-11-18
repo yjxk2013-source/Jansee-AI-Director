@@ -56,10 +56,27 @@ const storyboardEngine: ProductionEngine = {
       throw new Error("STORYBOARD_ASPECT_RATIO_UNSUPPORTED");
     }
     const warnings: string[] = [];
-    const shots = await Promise.all(videoAssets.map(async (asset) => ({
+    const rawNarration = typeof plan.narration === "string" ? plan.narration.trim() : "";
+    let shotTexts: string[] = [];
+    if (!keepOriginal && rawNarration) {
+      const sentences = rawNarration.split(/(?<=[。！？；，、])/).map((part) => part.trim()).filter(Boolean);
+      while (sentences.length < videoAssets.length) {
+        const longestIndex = sentences.reduce((best, part, index) => part.length > sentences[best]!.length ? index : best, 0);
+        const longest = sentences[longestIndex] || rawNarration;
+        const splitAt = Math.max(1, Math.floor(longest.length / 2));
+        sentences.splice(longestIndex, 1, longest.slice(0, splitAt), longest.slice(splitAt));
+      }
+      shotTexts = Array.from({ length: videoAssets.length }, (_, index) => {
+        const start = Math.floor(index * sentences.length / videoAssets.length);
+        const end = Math.floor((index + 1) * sentences.length / videoAssets.length);
+        return sentences.slice(start, Math.max(start + 1, end)).join("");
+      });
+    }
+
+    const shots = await Promise.all(videoAssets.map(async (asset, index) => ({
       mediaType: "video" as const,
       file: await context.storage.getFilePath(asset.storageKey),
-      text: "",
+      text: shotTexts[index] || "",
     })));
 
     if (speechCut) {
@@ -84,7 +101,7 @@ const storyboardEngine: ProductionEngine = {
             title: String(plan.title || "JANSEE"),
             brandEn: "JANSEE",
             site: "JANSEE",
-            note: "AI DIRECTOR",
+            note: typeof plan.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
             idx: "JANSEE FILM",
             width: canvas.width,
             height: canvas.height,
@@ -107,18 +124,20 @@ const storyboardEngine: ProductionEngine = {
         subtitlesEnabled,
         bgmEnabled,
       });
-      // 合规收束卡是交付硬约束；CTA 文案可变，但不能省略结尾收束。
-      const endingEnabled = true;
-      const tailed = await appendEndingTail({
-        workDir: context.taskDir,
-        videoFile: composed.finalPath,
-        outPath: path.join(context.taskDir, "final_with_ending.mp4"),
-        taskId: context.jobId,
-        scene: sceneForPrompt(context.prompt),
-        brandZh: "简兮",
-        brandEn: "JANSEE",
-      });
-      if (endingEnabled && !tailed) warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
+      const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾");
+      let tailed: { output: string; durationSec: number } | null = null;
+      if (endingEnabled) {
+        tailed = await appendEndingTail({
+          workDir: context.taskDir,
+          videoFile: composed.finalPath,
+          outPath: path.join(context.taskDir, "final_with_ending.mp4"),
+          taskId: context.jobId,
+          scene: sceneForPrompt(context.prompt),
+          brandZh: typeof plan.title === "string" && plan.title.trim() ? plan.title.trim().slice(0, 24) : "简兮",
+          brandEn: "JANSEE",
+        });
+        if (!tailed) warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
+      }
       const outputPath = tailed?.output || composed.finalPath;
       const size = probeVideoSize(outputPath);
       return {
@@ -131,9 +150,11 @@ const storyboardEngine: ProductionEngine = {
       };
     }
 
-    // 原声路径使用本地 Whisper；Whisper 不可用时保留原声继续出片，但绝不伪造字幕。
+    // 原声保留模式使用本地 Whisper 提取原片字幕；TTS 配音模式由分镜内核根据台词自动生成字幕。
     const subtitlesEnabled = packagingEnabled(packaging.subtitles, context.prompt, "字幕");
-    const subtitles = !subtitlesEnabled
+    const ttsConfigured = Boolean(process.env.JX_TTS_TENCENT_SECRET_ID && process.env.JX_TTS_TENCENT_SECRET_KEY);
+    const autoMode = !keepOriginal && rawNarration && (ttsConfigured || process.env.NODE_ENV === "production") ? "tts" : "asr";
+    const subtitles = !subtitlesEnabled || autoMode === "tts"
       ? shots.map(() => ({ words: [], deleted: [], finalText: "" }))
       : await Promise.all(shots.map(async (shot, index) => {
           try {
@@ -169,7 +190,7 @@ const storyboardEngine: ProductionEngine = {
           title: String(plan.title || "JANSEE"),
           brandEn: "JANSEE",
           site: "JANSEE",
-          note: "AI DIRECTOR",
+          note: typeof plan.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
           idx: "JANSEE FILM",
           width: canvas.width,
           height: canvas.height,
@@ -186,32 +207,37 @@ const storyboardEngine: ProductionEngine = {
 
     const voiceId = typeof plan.voice_id === "string" && /^\d{4,9}$/.test(plan.voice_id) ? plan.voice_id : "";
     const speechSpeed = typeof plan.speech_speed === "number" ? plan.speech_speed : NaN;
-    if (!voiceId || !Number.isFinite(speechSpeed) || speechSpeed < 0.85 || speechSpeed > 1.25) {
+    if (autoMode === "tts" && (!voiceId || !Number.isFinite(speechSpeed) || speechSpeed < 0.85 || speechSpeed > 1.25)) {
       throw new Error("DIRECTOR_VOICE_SPEED_REQUIRED: 分镜导演方案必须明确提供有效腾讯音色和语速");
     }
     const result = await composeStoryboard({
       taskDir: context.taskDir,
       shots,
-      autoMode: "asr",
-      voiceId,
-      speed: speechSpeed,
+      autoMode,
+      voiceId: voiceId || "403010",
+      speed: Number.isFinite(speechSpeed) ? speechSpeed : 1.0,
       bgmPath,
       subtitles,
       introFile,
       aspectRatio: context.aspectRatio,
+      subtitlesEnabled,
     });
 
-    const tailed = await appendEndingTail({
-          workDir: context.taskDir,
-          videoFile: result.output,
-          outPath: path.join(context.taskDir, "final_with_ending.mp4"),
-          taskId: context.jobId,
-          scene: sceneForPrompt(context.prompt),
-          brandZh: "简兮",
-          brandEn: "JANSEE",
-        });
-    if (!tailed) {
-      warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
+    const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾");
+    let tailed: { output: string; durationSec: number } | null = null;
+    if (endingEnabled) {
+      tailed = await appendEndingTail({
+        workDir: context.taskDir,
+        videoFile: result.output,
+        outPath: path.join(context.taskDir, "final_with_ending.mp4"),
+        taskId: context.jobId,
+        scene: sceneForPrompt(context.prompt),
+        brandZh: typeof plan.title === "string" && plan.title.trim() ? plan.title.trim().slice(0, 24) : "简兮",
+        brandEn: "JANSEE",
+      });
+      if (!tailed) {
+        warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
+      }
     }
     const outputPath = tailed?.output || result.output;
     const size = probeVideoSize(outputPath);
