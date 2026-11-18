@@ -186,6 +186,7 @@ const KEEP_ORIGINAL_TERMS = [
 function isVideoSliceRequest(prompt: string): boolean {
   if (explicitlyDisabled(prompt, "切片|拆条|分段|拆分|分割|切段|切成|分成|拆成|剪成|拆为|分为|多段|多条|多个视频|多个片段")) return false;
   if (SLICE_INTENT_TERMS.some((term) => prompt.includes(term))) return true;
+  if (/(?:截取|切出|剪出|提取|截出|只留|留下).{0,6}(?:前|后)?\s*[0-9一二两三四五六七八九十百]+\s*秒/.test(prompt)) return true;
   const splitVerb = /切成|切出|分成|拆成|剪成|拆为|分为|每隔.{0,10}(?:切|截|分)|每\s*[0-9一二两三四五六七八九十]+\s*秒.{0,8}(?:输出|生成|剪|切|截)/.test(prompt);
   const multipleOutputs = /多段|多条|多个(?:视频|片段|短视频)|几段|几条|[0-9一二两三四五六七八九十]+\s*(?:个)?(?:段|条|短视频|视频)|每段|每条/.test(prompt);
   const interval = /(?:[0-9]{1,3}|[一二两三四五六七八九十百]+)\s*秒/.test(prompt);
@@ -262,6 +263,13 @@ function parseSliceSeconds(prompt: string): number {
 
 /** 切片与保留原声是确定性剪辑决策，由本地规则直接产出方案，不消耗 LLM 调用（对齐 V2：切片口播不进大模型）。 */
 export function resolveDeterministicOperation(mode: DirectorPlanResolvedInput["mode"], prompt: string): "video-slice" | "keep-original" | null {
+  // 1. 用户显式在首页勾选了「一句话剪辑」（quick-cut）场景，直接判定为纯剪辑确定性直出，绝不调用 LLM
+  if (/User-selected creation scene:\s*quick-cut/i.test(prompt) || prompt.includes("quick-cut")) {
+    if (parseCustomTimeRanges(prompt).length > 0 || isVideoSliceRequest(prompt)) return "video-slice";
+    return "keep-original";
+  }
+
+  // 2. 根据用户自然语言语义嗅探
   if (mode !== "image-film") {
     // 命中自然语言自定义时间段（如“3-12秒 18-32秒切出来”）或通用切片指令
     if (parseCustomTimeRanges(prompt).length > 0 || isVideoSliceRequest(prompt)) return "video-slice";
