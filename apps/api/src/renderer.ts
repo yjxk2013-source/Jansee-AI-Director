@@ -109,12 +109,21 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         const taskDir = await mkdtemp(join(tmpdir(), `jansee-image-film-${job.id}-`));
         const outputKey = `users/${job.userId}/outputs/${job.id}`;
         try {
-          const sentences = narration.split(/(?<=[。！？；，、])/).map((part) => part.trim()).filter(Boolean);
-          while (sentences.length < assets.length) {
-            const longestIndex = sentences.reduce((best, part, index) => part.length > sentences[best]!.length ? index : best, 0);
-            const longest = sentences[longestIndex] || narration;
-            const splitAt = Math.max(1, Math.floor(longest.length / 2));
-            sentences.splice(longestIndex, 1, longest.slice(0, splitAt), longest.slice(splitAt));
+          // 音画对齐最优编排：优先按主标点分句（。！？!?\n），最大化尊重 LLM 导演对齐 N 个素材的台词意图
+          const primarySentences = narration.split(/(?<=[。！？!?\n]+)/).map((p) => p.trim()).filter(Boolean);
+          let sentences: string[];
+          if (primarySentences.length === assets.length) {
+            // 当主标点切出的句数恰好对齐素材数时，100% 遵从导演 1:1 分镜意图，绝不拆断逗号截断语意！
+            sentences = primarySentences;
+          } else {
+            // 仅当句子数不匹配素材数时，才按逗号、分号次要标点细化切分或自适应平衡
+            sentences = narration.split(/(?<=[。！？!?；;，,、\n]+)/).map((part) => part.trim()).filter(Boolean);
+            while (sentences.length < assets.length) {
+              const longestIndex = sentences.reduce((best, part, index) => part.length > sentences[best]!.length ? index : best, 0);
+              const longest = sentences[longestIndex] || narration;
+              const splitAt = Math.max(1, Math.floor(longest.length / 2));
+              sentences.splice(longestIndex, 1, longest.slice(0, splitAt), longest.slice(splitAt));
+            }
           }
           const shotLines = Array.from({ length: assets.length }, (_, index) => {
             const start = Math.floor(index * sentences.length / assets.length);
@@ -127,10 +136,9 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
           const shotsList = Array.isArray(plan?.shots) ? (plan.shots as Array<Record<string, unknown>>) : [];
 
           const cut = {
-            title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 24),
-            // 版式底部说明行（cut.subtitle → T1–T5 版式 note 槽）：由导演方案 note 字段提供（LLM 生成或启发式兜底），
-            // 绝不使用 concept——那是给用户看的制作思路，不是画面文案。
-            subtitle: typeof plan?.note === "string" ? plan.note.trim().slice(0, 24) : "",
+            title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 60),
+            // 版式底部说明行（cut.subtitle → T1–T5 版式 note 槽）：由导演方案 note 字段提供，完整保留
+            subtitle: typeof plan?.note === "string" ? plan.note.trim().slice(0, 100) : "",
             site: effectiveSite,
             bgm_emotion: typeof plan?.bgm_emotion === "string" ? plan.bgm_emotion : "warm",
             bgm_on: (plan?.packaging as Record<string, unknown> | undefined)?.bgm !== false,
@@ -211,10 +219,10 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             pause_after: idx === arr.length - 1 ? 0.25 : 0.4,
           }));
           const cut: Record<string, unknown> = {
-            title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 30),
-            intro_title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 30),
-            intro_en: "JANSEE",
-            intro_note: typeof plan?.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
+            title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 60),
+            intro_title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 60),
+            intro_en: (typeof plan?.site === "string" && plan.site.trim()) ? plan.site.trim() : "JANSEE",
+            intro_note: typeof plan?.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 100) : "AI DIRECTOR",
             shots: dubShots,
             bgm_emotion: typeof plan?.bgm_emotion === "string" ? plan.bgm_emotion : "warm",
             bgm_on: (plan?.packaging as Record<string, unknown> | undefined)?.bgm !== false && plan?.bgm_on !== false,
@@ -349,7 +357,7 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
           const clipDurations = assets.map((_, index) => {
             const scene = scenes[index] as { durationSeconds?: number } | undefined;
             const requested = Number(scene?.durationSeconds);
-            return Number.isFinite(requested) && requested >= 1.5 && requested <= 12
+            return Number.isFinite(requested) && requested >= 1.0 && requested <= 60
               ? requested
               : fallbackClipDuration;
           });
