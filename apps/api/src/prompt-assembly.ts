@@ -362,12 +362,11 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
       })),
     },
     promptInstructions: [
-      "请作为拥有最高创意决策权的专业总导演，自主确立人设、语言风格、节奏和发布包装，输出可直接执行的完整方案。不要匹配任何预设主播、变体或模板。",
-      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材，请规划恰好 ${assetCount} 个 storyboard 镜头；每个镜头必须明确 material_index、duration、speech_text、overlay_text、motion、transition。`,
-      "时长完全自主：由内容自然决定总时长与每镜时长，系统会保留并执行你的数值，不使用固定时长档位或强制拉伸。",
-      "所有 motion、transition、layout_id、voice_id 必须从 Capability Registry 选择；人设、台词、标题、排版装饰和 BGM 情绪由你自由决定。",
+      "请作为拥有最高创意决策权的专业总导演，自主确立人设口吻、节奏和发布包装，输出可直接执行的完整方案。不要匹配任何预设主播、变体或模板。",
+      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材，请规划恰好 ${assetCount} 个分镜镜头（shots 与 scenes 长度均为 ${assetCount}）；每个镜头必须明确对应素材序号、口播台词 (line)、运镜动效 (motion) 与侧边英文装饰 (side_typo)。`,
+      "时长由语音自然驱动：全片总时长与各镜头时长由内容台词呼吸决定，系统会保留并执行你的规划，不使用固定时长档位或强制拉伸。",
+      "所有 motion、transition、layout_id、voice_id 必须从 Capability Registry 选择；人设口吻、台词、标题、排版装饰和 BGM 情绪由你自由决定。",
       "切记：第一句台词必须是抓人的黄金3秒钩子，去播音腔，不要编造用户未提及的任何数据或事实！",
-      "输出 director_concept 与 storyboards；可同时提供旧版兼容字段，但不要让兼容字段覆盖新导演决策。",
     ],
   }, null, 2);
 }
