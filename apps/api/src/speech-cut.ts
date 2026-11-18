@@ -11,7 +11,6 @@ import type { BillingStore } from "./billing.js";
 import { GENERATION_COST_CREDITS } from "./billing.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 import type { SpeechCutStore, SpeechCutSuggestion } from "./speech-cut-store.js";
-// @ts-expect-error ffmpeg-kit exports runtime media probes
 import { hasAudioStream, probeDurationSec } from "@jansee/ffmpeg-kit/probe.mjs";
 
 const AnalyzeSchema = z.object({ assetId: z.string().uuid() }).strict();

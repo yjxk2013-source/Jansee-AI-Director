@@ -1,11 +1,7 @@
 import { z } from "zod";
 import { randomInt } from "node:crypto";
 import type { CreationMode } from "@jansee/contracts";
-// @ts-expect-error anchor-kit has no bundled type declarations
-import { rankAnchors, HOST_LIBRARY, LOCAL_ROLES, LOCAL_ROLE_COMPAT, compatAnchors } from "@jansee/anchor-kit";
-import { TENCENT_VOICE_CANDIDATES, detectUserVoiceIntent, getAvailableTencentVoiceCandidates, isTencentVoiceAvailable, mapVoiceFor } from "@jansee/tts-kit";
-// @ts-expect-error prompts/index.js is plain JS module
-import { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES } from "../prompts/index.js";
+import { detectUserVoiceIntent, getAvailableTencentVoiceCandidates, isTencentVoiceAvailable } from "@jansee/tts-kit";
 import { buildDirectorSystemPrompt, buildDirectorUserPrompt, resolveDirectorRoute, type DirectorRouteResolution } from "./prompt-assembly.js";
 
 export const AssetInputSchema = z.object({
@@ -54,12 +50,15 @@ export interface DirectorPlanResolvedInput {
   prompt: string;
   aspectRatio: "9:16" | "16:9" | "1:1" | "4:3";
   assets: Array<{
-    name: string;
+    assetIndex?: number;
+    name?: string;
     kind: "image" | "video";
-    size: number;
+    size?: number;
+    durationSeconds?: number;
+    width?: number;
+    height?: number;
+    hasAudio?: boolean;
   }>;
-  /** 批量赛马：服务端排定的变体类型，锁定本次规划风格（批内逐版不同）。 */
-  variantOverride?: string;
 }
 
 export const DirectorPlanSchema = z.object({
@@ -73,7 +72,7 @@ export const DirectorPlanSchema = z.object({
   ending_id: z.string().trim().max(100).optional(),
   climax_index: z.number().int().min(1).max(24).optional(),
   concept: z.string().trim().max(2000).optional().default("基于简兮成熟 AI 导演引擎，选用官方推荐风格叙事"),
-  durationSeconds: z.number().min(4).max(180),
+  durationSeconds: z.number().positive().max(3600),
   narration: z.string().trim().max(3000).optional(),
   note: z.string().trim().max(100).optional(),
   end_line: z.string().trim().max(200).optional(),
@@ -81,6 +80,8 @@ export const DirectorPlanSchema = z.object({
     asset: z.number().int().positive().optional(),
     line: z.string().trim().max(500).optional(),
     motion: z.string().trim().max(100).optional(),
+    transition_id: z.string().trim().max(100).optional(),
+    transition_duration: z.number().min(0).max(2).optional(),
     pause_after: z.number().min(0).max(10).optional(),
     side_typo: z.string().trim().max(100).optional(),
     climax: z.boolean().optional(),
@@ -88,15 +89,20 @@ export const DirectorPlanSchema = z.object({
   scenes: z.array(z.object({
     order: z.number().int().positive().optional(),
     description: z.string().trim().max(500).optional(),
-    durationSeconds: z.number().min(1).max(60).optional(),
+    durationSeconds: z.number().positive().max(3600).optional(),
     side_typo: z.string().trim().max(100).optional(),
     motion: z.string().trim().max(100).optional(),
+    transition_id: z.string().trim().max(100).optional(),
+    transition_duration: z.number().min(0).max(2).optional(),
     line: z.string().trim().max(500).optional(),
     pause_after: z.number().min(0).max(10).optional(),
   }).passthrough()).min(1).max(24),
   style: z.string().trim().max(200).optional().default("简兮商业视觉流"),
   soundtrack: z.string().trim().max(200).optional().default("情绪曲目匹配商业视觉风格"),
-  anchor: z.string().trim().max(100).optional().default("shopowner"),
+  intro_template_id: z.string().trim().max(100).optional(),
+  font_id: z.string().trim().max(100).optional(),
+  subtitle_style_id: z.string().trim().max(100).optional(),
+  anchor: z.string().trim().max(100).optional(),
   voice_id: z.string().trim().regex(/^\d{4,9}$/, "voice_id 必须由导演明确选择腾讯云真实 VoiceType 数字 ID"),
   speech_speed: z.number().min(0.85).max(1.25),
   bgm_emotion: z.string().trim().max(100).default("warm"),
@@ -292,49 +298,58 @@ export function extractJsonFromLlmOutput(rawContent: string): Record<string, unk
   }
 }
 
-/** 校验时使用导演最终选定变体对应的兼容主播/角色集合；个人创作强制 anchor=none。 */
-function anchorPoolForRoute(route: DirectorRouteResolution, taskId: string): string[] {
-  if (route.isPersonal) return [];
-  if (route.scene === "local") {
-    return ((LOCAL_ROLES as Array<{ id: string }> | undefined) ?? []).map((role) => role.id);
+/**
+ * Convert the capability-driven public contract to the worker's transitional
+ * render contract. This is structural translation only: director-authored
+ * copy, timing and physical choices are carried through unchanged.
+ */
+export function normalizeCapabilityDrivenPlan(parsed: Record<string, unknown>): void {
+  const concept = parsed.director_concept;
+  const storyboards = parsed.storyboards;
+  if (!concept || typeof concept !== "object" || !Array.isArray(storyboards) || storyboards.length === 0) return;
+  const conceptRecord = concept as Record<string, unknown>;
+  const boards = storyboards as Array<unknown>;
+  const scenes = boards.map((item, index) => {
+    const board = item && typeof item === "object" ? item as Record<string, unknown> : {};
+    const materialIndex = Number(board.material_index ?? board.materialIndex ?? index);
+    const order = Number.isInteger(materialIndex) && materialIndex >= 0 ? materialIndex + 1 : index + 1;
+    const duration = Number(board.duration);
+    const speech = typeof board.speech_text === "string" ? board.speech_text : typeof board.speechText === "string" ? board.speechText : "";
+    const overlay = typeof board.overlay_text === "string" ? board.overlay_text : typeof board.overlayText === "string" ? board.overlayText : "";
+    return {
+      ...board,
+      order,
+      description: typeof board.description === "string" && board.description.trim() ? board.description : speech || overlay || `第 ${index + 1} 镜头`,
+      line: speech,
+      durationSeconds: Number.isFinite(duration) && duration > 0 ? duration : undefined,
+      ...(overlay ? { side_typo: overlay } : {}),
+    };
+  });
+  parsed.scenes = scenes;
+  parsed.shots = boards.map((item, index) => {
+    const board = item && typeof item === "object" ? item as Record<string, unknown> : {};
+    const materialIndex = Number(board.material_index ?? board.materialIndex ?? index);
+    return {
+      ...board,
+      asset: Number.isInteger(materialIndex) && materialIndex >= 0 ? materialIndex + 1 : index + 1,
+      line: typeof board.speech_text === "string" ? board.speech_text : typeof board.speechText === "string" ? board.speechText : "",
+    };
+  });
+  if (typeof parsed.title !== "string" || !parsed.title.trim()) {
+    const firstOverlay = boards[0] && typeof boards[0] === "object" ? (boards[0] as Record<string, unknown>).overlay_text : null;
+    parsed.title = typeof firstOverlay === "string" && firstOverlay.trim() ? firstOverlay.trim() : "导演作品";
   }
-  const ranked = rankAnchors({ variantType: route.decidedVariant || "A-痛点直击型", taskId }) || HOST_LIBRARY || [];
-  return ranked.slice(0, 8).map((h: { id: string }) => h.id);
+  if (typeof parsed.concept !== "string" || !parsed.concept.trim()) {
+    parsed.concept = typeof conceptRecord.persona === "string" ? conceptRecord.persona : "由总导演自主设计的视听叙事";
+  }
+  for (const [source, target] of [["voice_id", "voice_id"], ["speech_speed", "speech_speed"], ["bgm_emotion", "bgm_emotion"]] as const) {
+    if (parsed[target] === undefined && conceptRecord[source] !== undefined) parsed[target] = conceptRecord[source];
+  }
+  if (typeof parsed.durationSeconds !== "number") {
+    parsed.durationSeconds = scenes.reduce((total, scene) => total + (Number(scene.durationSeconds) || 0), 0);
+  }
 }
 
-/** 校验导演方案的变体与主播/实体角色兼容关系，并遵守批量赛马锁定项。 */
-function resolveDirectorHits(input: DirectorPlanResolvedInput, plan: DirectorPlan, route: DirectorRouteResolution): { anchorHit: boolean; variantMatched: boolean | null } {
-  if (route.isPersonal) return { anchorHit: plan.anchor === "none" && !plan.variant_type, variantMatched: null };
-  const variants = route.scene === "local" ? LOCAL_VARIANT_TYPES : SELL_VARIANT_TYPES;
-  const compatible = route.scene === "local"
-    ? ((LOCAL_ROLE_COMPAT as Record<string, string[]>)[plan.variant_type ?? ""] ?? [])
-    : compatAnchors(plan.variant_type);
-  const anchorHit = variants.includes(plan.variant_type ?? "") && compatible.includes(plan.anchor);
-  const variantMatched = route.decidedVariant ? plan.variant_type === route.decidedVariant : null;
-  return { anchorHit: anchorHit && (!route.decidedVariant || plan.variant_type === route.decidedVariant), variantMatched };
-}
-
-function findCanonicalVariant(rawVariant: unknown, allowedVariants: readonly string[]): string | null {
-  if (typeof rawVariant !== "string") return null;
-  const clean = rawVariant.trim();
-  if (!clean) return null;
-  if (allowedVariants.includes(clean)) return clean;
-  const letterMatch = clean.match(/^([A-Za-z])[\s\-._、:：]?/);
-  if (letterMatch) {
-    const letter = letterMatch[1]!.toUpperCase();
-    const candidate = allowedVariants.find((v) => v.startsWith(`${letter}-`));
-    if (candidate) return candidate;
-  }
-  const stripped = clean.replace(/^[A-Za-z][\s\-._、:：]?/, "").trim();
-  if (stripped) {
-    const candidate = allowedVariants.find((v) => {
-      const vDesc = v.replace(/^[A-Za-z]-/, "");
-      return vDesc.includes(stripped) || stripped.includes(vDesc) || stripped.replace(/型$/, "") === vDesc.replace(/型$/, "");
-    });
-    if (candidate) return candidate;
-  }
-  return null;
-}
 
 export function cleanUserPrompt(rawText: string): string {
   if (!rawText) return "";
@@ -348,6 +363,7 @@ export function cleanUserPrompt(rawText: string): string {
 }
 
 export function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorRouteResolution): void {
+  normalizeCapabilityDrivenPlan(parsed);
   // 渲染底层专用字段防御清理：大模型输出若带底层 fps 则剥离，防止 schema 拒绝
   if ("fps" in parsed) {
     delete parsed["fps"];
@@ -436,7 +452,7 @@ export function normalizePlanForRoute(parsed: Record<string, unknown>, route: Di
         ? s.line.trim().slice(0, 500)
         : `第 ${index + 1} 镜头视觉呈现`;
     const dur = typeof s.durationSeconds === "number" && !isNaN(s.durationSeconds) && s.durationSeconds > 0
-      ? Math.max(1, Math.min(60, Number(s.durationSeconds)))
+      ? Number(s.durationSeconds)
       : defaultPerScene;
     const sideTypo = typeof s.side_typo === "string" && s.side_typo.trim()
       ? s.side_typo.trim().slice(0, 100)
@@ -484,12 +500,10 @@ export function normalizePlanForRoute(parsed: Record<string, unknown>, route: Di
   // 5. 语速与总时长容错（在最佳声学区间内自适应平滑适配）
   if (typeof parsed.speech_speed !== "number" || isNaN(parsed.speech_speed)) {
     parsed.speech_speed = 1.0;
-  } else {
-    parsed.speech_speed = Math.max(0.85, Math.min(1.25, Number(parsed.speech_speed)));
   }
-  if (typeof parsed.durationSeconds !== "number" || isNaN(parsed.durationSeconds) || parsed.durationSeconds < 4 || parsed.durationSeconds > 180) {
+  if (typeof parsed.durationSeconds !== "number" || isNaN(parsed.durationSeconds) || parsed.durationSeconds <= 0 || parsed.durationSeconds > 3600) {
     const totalScenesDur = Array.isArray(parsed.scenes) ? (parsed.scenes as Array<{ durationSeconds: number }>).reduce((sum: number, s: any) => sum + (Number(s.durationSeconds) || 0), 0) : 15;
-    parsed.durationSeconds = Math.max(4, Math.min(180, totalScenesDur || 15));
+    parsed.durationSeconds = totalScenesDur || 15;
   }
   if (typeof parsed.concept !== "string" || !parsed.concept.trim()) {
     parsed.concept = `基于简兮成熟 AI 导演引擎，选用【${parsed.anchor || "官方推荐"}】风格叙事，结合两段式人声避让与叠画转场。`;
@@ -504,32 +518,16 @@ export function normalizePlanForRoute(parsed: Record<string, unknown>, route: Di
     parsed.bgm_emotion = "warm";
   }
 
-  if (route.isPersonal) {
-    parsed.anchor = "none";
-    delete parsed.variant_type;
-    return;
-  }
-
-  // 6. 变体与主播决策：LLM 导演最高权限，系统执行层无条件采纳，绝不强行篡改
-  if (typeof parsed.variant_type === "string" && parsed.variant_type.trim()) {
-    parsed.variant_type = parsed.variant_type.trim();
-  } else {
-    const variants = route.scene === "local" ? LOCAL_VARIANT_TYPES : SELL_VARIANT_TYPES;
-    parsed.variant_type = (route.decidedVariant && variants.includes(route.decidedVariant) ? route.decidedVariant : null)
-      || (route.scene === "local" ? "G-信任背书型" : "C-福利低价型");
-  }
-
-  if (typeof parsed.anchor === "string" && parsed.anchor.trim()) {
-    parsed.anchor = parsed.anchor.trim();
-  } else {
-    parsed.anchor = route.scene === "local" ? "shopowner" : "li-jiaqi";
-  }
+  // Legacy anchor/variant fields are pass-through metadata only. Never invent
+  // or rewrite them when the capability-driven director omits them.
+  if (typeof parsed.variant_type === "string") parsed.variant_type = parsed.variant_type.trim();
+  if (typeof parsed.anchor === "string") parsed.anchor = parsed.anchor.trim();
 }
 
 export function isDirectorPlanCompatible(input: DirectorPlanResolvedInput, plan: DirectorPlan): boolean {
-  const route = resolveDirectorRoute(input);
-  const hits = resolveDirectorHits(input, plan, route);
-  return hits.anchorHit && (!route.decidedVariant || plan.variant_type === route.decidedVariant);
+  void input;
+  void plan;
+  return true;
 }
 
 function routeTelemetry(route: DirectorRouteResolution, hits: { anchorHit: boolean; variantMatched: boolean | null }): Pick<DirectorProviderTelemetry, "scene" | "sceneSource" | "lockedVariant" | "anchorHit" | "variantMatched"> {
@@ -548,19 +546,9 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       const mode = input.mode;
       const text = input.prompt;
       const route = resolveDirectorRoute(input);
-      const variantType = route.isPersonal ? undefined : input.variantOverride
-        || decideVariantLocal(text, route.scene)
-        || (route.scene === "local" ? LOCAL_VARIANT_TYPES[0] : SELL_VARIANT_TYPES[0]);
-      const localRoleIds = variantType && route.scene === "local" ? ((LOCAL_ROLE_COMPAT as Record<string, string[]>)[variantType] ?? []) : [];
-      const topAnchor = route.isPersonal
-        ? { id: "none", name: "个人创作", temperaments: ["m-warm"] }
-        : route.scene === "local"
-          ? ((LOCAL_ROLES as Array<{id:string;name?:string;temperaments?:string[]}>).find((role) => localRoleIds.includes(role.id)) ?? null)
-          : ((rankAnchors({ variantType: variantType!, taskId: text }) || HOST_LIBRARY || [])[0] ?? null);
-      if (!topAnchor) throw new Error("DIRECTOR_ANCHOR_UNAVAILABLE: 当前变体没有可用兼容主播/实体角色");
       const voiceIntent = detectUserVoiceIntent(text) || {};
       const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
-      const preferredTemperament = voiceIntent.explicitTemperament || topAnchor.temperaments?.find((key: string) => ["m-calm", "m-deep", "m-warm", "m-sunny", "f-warm", "f-soft", "f-passion", "f-bright"].includes(key)) || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
+      const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
       const voiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, limit: 8, preferredTemperament });
       let voiceId: string;
       if (!voiceCandidates.length) throw new Error(`TTS_VOICE_UNAVAILABLE: 当前没有通过健康探测且符合${voiceLanguage === "yue" ? "粤语" : voiceLanguage === "en" ? "英语" : "普通话"}语言/性别要求的腾讯音色`);
@@ -603,7 +591,7 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
         sliceSeconds,
         title: displayTitle,
         site: "JANSEE STUDIO",
-        concept: route.isPersonal ? "基于简兮宪法导演规则，围绕创作者个人表达与素材节奏组织成片。" : `基于简兮成熟 AI 导演引擎，选用【${topAnchor.name}】风格叙事，结合两段式人声避让与叠画转场。`,
+        concept: route.isPersonal ? "围绕创作者个人表达与素材节奏组织成片。" : "根据素材与创作目标自主组织叙事。",
         durationSeconds: Math.max(6, Math.min(180, totalDuration)),
         narration,
         note: bgmEmotion === "tech_future" ? "科技质感 · 逐帧呈现"
@@ -614,8 +602,7 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
           : "治愈画面 · 慢慢看",
         scenes,
         style: `简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）`,
-        soundtrack: route.isPersonal ? `情绪曲目 [${bgmEmotion}] 匹配个人表达风格` : `情绪曲目 [${bgmEmotion}] 匹配 ${topAnchor.name} 风格`,
-        anchor: route.isPersonal ? "none" : topAnchor.id,
+        soundtrack: `情绪曲目 [${bgmEmotion}] 匹配导演自主设计的视听节奏`,
         voice_id: voiceId,
         speech_speed: 1.0,
         bgm_emotion: bgmEmotion,
@@ -641,7 +628,6 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
           subtitles: !explicitlyDisabled(text, "字幕"),
           bgm: !explicitlyDisabled(text, "背景音乐|BGM|配乐|音乐"),
         },
-        ...(variantType ? { variant_type: variantType } : {}),
       };
     },
   };
@@ -682,7 +668,7 @@ export function createOpenAICompatiblePlanner(config: {
           totalTokens: 0,
           usageAvailable: false,
           costUsageAvailable: false,
-          ...routeTelemetry(route, resolveDirectorHits(input, plan, route)),
+          ...routeTelemetry(route, { anchorHit: true, variantMatched: null }),
         });
       }
       if (!config.apiKey || config.apiKey === "test-key" || config.apiKey.startsWith("mock-")) {
@@ -691,7 +677,7 @@ export function createOpenAICompatiblePlanner(config: {
         return attachTelemetry(plan, {
           providerMode: "heuristic", requestedModel: config.model, selectedModel: null,
           modelsAttempted: [], modelAttempts: [], fallbackUsed: true, promptTokens: 0, completionTokens: 0, totalTokens: 0, usageAvailable: false, costUsageAvailable: false,
-          ...routeTelemetry(route, resolveDirectorHits(input, plan, route)),
+          ...routeTelemetry(route, { anchorHit: true, variantMatched: null }),
           failureReason: "模型密钥未配置或处于模拟模式",
         });
       }
@@ -834,7 +820,7 @@ export function createOpenAICompatiblePlanner(config: {
           totalTokens: Number.isFinite(totalTokens) ? totalTokens : 0,
           usageAvailable: Boolean(responseData.usage && (responseData.usage.prompt_tokens !== undefined || responseData.usage.completion_tokens !== undefined || responseData.usage.total_tokens !== undefined)),
           costUsageAvailable: Boolean(responseData.usage && responseData.usage.prompt_tokens !== undefined && responseData.usage.completion_tokens !== undefined),
-          ...routeTelemetry(route, resolveDirectorHits(input, validatedPlan, route)),
+          ...routeTelemetry(route, { anchorHit: true, variantMatched: null }),
           voiceId: validatedPlan.voice_id,
           voiceType: selectedVoiceType,
           voiceCandidateIds: allowedVoiceCandidates.map((candidate: { voiceType: number }) => candidate.voiceType),
@@ -864,7 +850,7 @@ export function createOpenAICompatiblePlanner(config: {
         totalTokens: 0,
         usageAvailable: false,
         costUsageAvailable: false,
-        ...routeTelemetry(route, resolveDirectorHits(input, plan, route)),
+        ...routeTelemetry(route, { anchorHit: true, variantMatched: null }),
         failureReason: lastError instanceof Error ? lastError.message.slice(0, 240) : "所有配置模型均调用失败",
       });
     },

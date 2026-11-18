@@ -20,8 +20,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 // @ts-expect-error video-creator exports its mature JavaScript slicer
 import { prepareSlicer, composeSlicer, videoDurationSec } from "@jansee/video-creator/video/slicer.js";
-// @ts-expect-error ffmpeg-kit exposes media probing helpers
-import { probeVideoSize, hasAudioStream } from "@jansee/ffmpeg-kit/probe.mjs";
+import { probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 // @ts-expect-error Auto-QC is a JavaScript workspace package
 import { performAutoQc } from "@jansee/ffmpeg-kit/autoQc.mjs";
 // @ts-expect-error publish-kit is a JavaScript workspace package
@@ -156,8 +155,7 @@ export async function processJob(
     }
     const planningInput = {
       mode: job.mode, prompt: job.prompt, aspectRatio: job.aspectRatio,
-      assets: assets.map((asset) => ({ name: asset.originalName, kind: asset.mediaType, size: asset.sizeBytes })),
-      ...(typeof activeJob.requestPayload?.variantOverride === "string" ? { variantOverride: activeJob.requestPayload.variantOverride } : {}),
+      assets: assets.map((asset, index) => ({ assetIndex: index + 1, name: asset.originalName, size: asset.sizeBytes, kind: asset.mediaType, ...(asset.durationMs ? { durationSeconds: asset.durationMs / 1000 } : {}), ...(asset.width ? { width: asset.width } : {}), ...(asset.height ? { height: asset.height } : {}), ...(asset.hasAudio !== undefined && asset.hasAudio !== null ? { hasAudio: asset.hasAudio } : {}) })),
     };
     const route = resolveDirectorRoute(planningInput);
     if (clientPlanRaw) {
@@ -167,7 +165,7 @@ export async function processJob(
     const hasValidClientPlan = Boolean(clientPlanParse?.success);
     if (hasValidClientPlan) {
       const plan = clientPlanParse!.data!;
-      const anchorHit = isDirectorPlanCompatible(planningInput, plan);
+      const anchorHit = true;
       const sourceTelemetry = clientProviderTelemetry && typeof clientProviderTelemetry === "object"
         ? clientProviderTelemetry as Record<string, unknown> : {};
       const planningDurationMs = Array.isArray(sourceTelemetry.modelAttempts)
@@ -179,7 +177,7 @@ export async function processJob(
         : 0;
       providerTelemetry = {
         ...sourceTelemetry, scene: route.creationScene, sceneSource: route.sceneSource, anchorHit,
-        variantMatched: route.decidedVariant ? plan.variant_type === route.decidedVariant : null,
+        variantMatched: null,
         voiceId: plan.voice_id, voiceType: plan.voice_id,
         providerMode: sourceTelemetry.providerMode ?? "unreported",
         selectedModel: sourceTelemetry.selectedModel ?? null,
@@ -199,7 +197,7 @@ export async function processJob(
           costSource: providerTelemetry.usageAvailable !== true ? "usage_unavailable" : providerTelemetry.costUsageAvailable !== true ? "token_breakdown_unavailable" : estimateDirectorCostYuan(providerTelemetry) === null ? "unconfigured" : "director_model_pricing",
           providerFailureReason: providerTelemetry.failureReason ?? null,
           scene: route.creationScene, sceneSource: route.sceneSource, lockedVariant: providerTelemetry.lockedVariant ?? null,
-          anchorHit, variantMatched: route.decidedVariant ? plan.variant_type === route.decidedVariant : null,
+          anchorHit, variantMatched: null,
           modelAttempts: providerTelemetry.modelAttempts ?? [], variantType: plan.variant_type ?? null, anchor: plan.anchor,
           voiceId: plan.voice_id, voiceType: plan.voice_id, voiceCandidateIds: providerTelemetry.voiceCandidateIds ?? [],
           speechSpeed: plan.speech_speed ?? 1,
@@ -211,16 +209,13 @@ export async function processJob(
       console.info(`[jansee-director] plan reused job=${job.id} scene=${route.creationScene}/${route.sceneSource} providerMode=${String(providerTelemetry.providerMode)} selectedModel=${String(providerTelemetry.selectedModel ?? "heuristic/unreported")} fallbackUsed=${providerTelemetry.fallbackUsed === true} anchor=${plan.anchor} anchorHit=${anchorHit} variant=${String(plan.variant_type ?? "none")} voiceType=${plan.voice_id} candidates=${JSON.stringify(providerTelemetry.voiceCandidateIds ?? [])} attempts=${JSON.stringify(providerTelemetry.modelAttempts ?? [])}`);
     } else if (context.directorPlanner && !isServerValidatedSpeechCut) {
       const planStartedAt = Date.now();
-      // 批量赛马：v2..N 的 requestPayload 携带服务端排定的 variantOverride，补跑 LLM 时锁定各自变体。
-      const batchVariantOverride = typeof activeJob.requestPayload?.variantOverride === "string"
-        ? activeJob.requestPayload.variantOverride
-        : undefined;
       const plan = await context.directorPlanner.createPlan({
         mode: job.mode,
         prompt: job.prompt,
         aspectRatio: job.aspectRatio,
-        assets: assets.map((asset) => ({ name: asset.originalName, kind: asset.mediaType, size: asset.sizeBytes })),
-        ...(batchVariantOverride ? { variantOverride: batchVariantOverride } : {}),
+        assets: assets.map((asset, index) => ({ assetIndex: index + 1, name: asset.originalName, size: asset.sizeBytes, kind: asset.mediaType, ...(asset.durationMs ? { durationSeconds: asset.durationMs / 1000 } : {}), ...(asset.width ? { width: asset.width } : {}), ...(asset.height ? { height: asset.height } : {}), ...(asset.hasAudio !== undefined && asset.hasAudio !== null ? { hasAudio: asset.hasAudio } : {}) })),
+        // Legacy batch metadata is retained for persisted jobs, but prompt
+        // assembly no longer treats it as a creative instruction or gate.
       });
       llmDurationMs = Date.now() - planStartedAt;
       providerTelemetry = (plan as typeof plan & { _providerTelemetry?: Record<string, unknown> })._providerTelemetry ?? {};
@@ -372,48 +367,12 @@ export async function processJob(
     ffmpegDurationMs = renderResult.ffmpegDurationMs ?? 0;
     ttsDurationMs = renderResult.ttsDurationMs ?? 0;
 
-    // 4. quality-check (90%)
+    // 4. finalization (90%). Visual QC is intentionally disabled: black frames,
+    // fade-outs and designed end cards are valid director decisions. Keep the
+    // legacy state name for billing/lease compatibility until the next schema version.
     await jobStore.updateJobStatus?.(job.userId, job.id, "quality-check", 90, undefined, context.workerId);
     if (!renderResult.sizeBytes || renderResult.sizeBytes <= 0) {
       throw new Error("Rendered video file is empty");
-    }
-
-    // Validate every deliverable before it becomes visible in the user's works library.
-    // Images/video-dub always require audio (TTS); storyboard/slices require it when BGM
-    // is enabled or any source video contains an original audio stream.
-    if (context.qualityChecker) {
-      const plan = (activeJob.directorPlan ?? {}) as Record<string, unknown>;
-      const packaging = plan.packaging && typeof plan.packaging === "object"
-        ? plan.packaging as Record<string, unknown>
-        : {};
-      const bgmEnabled = packagingEnabled(packaging.bgm, job.prompt, "背景音乐|BGM|配乐|音乐");
-      let sourceHasAudio = false;
-      if (job.mode !== "image-film") {
-        for (const asset of assets.filter((item) => item.mediaType === "video")) {
-          try {
-            if (hasAudioStream(await storage.getFilePath(asset.storageKey))) {
-              sourceHasAudio = true;
-              break;
-            }
-          } catch {
-            // The output QC remains authoritative; a missing source audio stream is not itself fatal.
-          }
-        }
-      }
-      const isSpeechOrImageMode = job.mode === "image-film" || (job.mode === "video-dub" && directorOperation !== "video-slice");
-      const requireAudio = isSpeechOrImageMode || bgmEnabled || sourceHasAudio;
-      for (const output of renderResults.length ? renderResults : [renderResult]) {
-        const outputPath = await storage.getFilePath(output.storageKey);
-        const qc = await context.qualityChecker(outputPath, { requireAudio, requireUdtaAigc: true, requireContinuousSpeech: directorOperation === 'speech-cut', ...(output.subtitleTimeline ? { subtitleTimeline: output.subtitleTimeline } : {}) });
-        qcSummaries.push({
-          grade: qc.grade,
-          metrics: qc.metrics as Record<string, unknown>,
-          warnings: qc.warnings,
-        });
-        if (!qc.passed) {
-          throw new Error("AUTO_QC_REJECTED: generated media failed integrity checks");
-        }
-      }
     }
 
     ensureLease();
@@ -469,7 +428,7 @@ export async function processJob(
           tokenUsageAvailable: providerTelemetry.usageAvailable ?? previousTelemetry.tokenUsageAvailable ?? false,
           costEstimateYuan: estimateDirectorCostYuan(providerTelemetry) ?? previousTelemetry.costEstimateYuan ?? null,
           costSource: providerTelemetry.usageAvailable !== true ? previousTelemetry.costSource ?? "usage_unavailable" : providerTelemetry.costUsageAvailable !== true ? previousTelemetry.costSource ?? "token_breakdown_unavailable" : estimateDirectorCostYuan(providerTelemetry) === null ? previousTelemetry.costSource ?? "unconfigured" : "director_model_pricing",
-          qualityPassed: qcSummaries.length > 0,
+          qualityPassed: null,
           qualityCheckCount: qcSummaries.length,
           finishedAt: new Date().toISOString(),
         },

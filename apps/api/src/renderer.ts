@@ -8,7 +8,6 @@ import { createRequire } from "node:module";
 import { produceVideoDub } from "@jansee/video-dub";
 // @ts-expect-error image-film is a frozen JavaScript workspace module
 import { produceImageFilm } from "@jansee/image-film";
-// @ts-expect-error ffmpeg-kit is a JavaScript workspace module
 import { probeDurationSec, probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 import { BGM, XFADE } from "@jansee/domain";
 import { packagingEnabled } from "./engine-adapters.js";
@@ -23,6 +22,16 @@ import { detectCreationScene, type CreationScene } from "./prompt-assembly.js";
 import type { AssetRecord } from "./assets.js";
 
 const require = createRequire(import.meta.url);
+const DIRECTOR_FONT_FILES: Record<string, string> = {
+  "noto-sans-sc": "materials/fonts/noto-sans-sc/NotoSansSC_400Regular.ttf",
+  "noto-serif-sc": "materials/fonts/noto-serif-sc/NotoSerifSC_400Regular.ttf",
+  "ma-shan-zheng": "materials/fonts/ma-shan-zheng/MaShanZheng_400Regular.ttf",
+  "zcool-xiaowei": "materials/fonts/zcool-xiaowei/ZCOOLXiaoWei_400Regular.ttf",
+};
+function directorFontFile(id: unknown): string | undefined {
+  const relative = typeof id === "string" ? DIRECTOR_FONT_FILES[id.trim()] : undefined;
+  return relative ? join(process.cwd(), relative) : undefined;
+}
 const bundledFfmpeg = require("ffmpeg-static") as string | null;
 
 export interface RenderResult {
@@ -322,6 +331,8 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         ? planObj.packaging as Record<string, unknown>
         : {};
       const narration = typeof planObj?.narration === "string" ? planObj.narration.trim() : "";
+      const directorFont = directorFontFile(planObj?.font_id);
+      const subtitleStyle = typeof planObj?.subtitle_style_id === "string" ? planObj.subtitle_style_id : "obsidian_hairline";
       const ttsConfigured = Boolean(process.env.JX_TTS_TENCENT_SECRET_ID && process.env.JX_TTS_TENCENT_SECRET_KEY);
 
       // 提取导演音色；TTS 实际时长将成为字幕时间轴的唯一依据。
@@ -368,9 +379,9 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
       // 生成黑曜石发丝字幕滤镜（70mm 电影工业美学，冷高光钛白字，发丝微光边缘）
       let subtitleFilterText = "";
       try {
-        const subFilters = buildDrawtextFilters(packaging.subtitles === false ? [] : cues, undefined, {
+            const subFilters = buildDrawtextFilters(packaging.subtitles === false ? [] : cues, directorFont, {
           theme: "obsidian_capsule",
-          style: "obsidian_hairline",
+              style: subtitleStyle,
           shortEdge: Math.min(width, height),
         });
         if (Array.isArray(subFilters) && subFilters.length > 0) {
@@ -390,7 +401,9 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
 
           // 构造 FFmpeg 参数，生成安全标准 H.264/AAC MP4 视频，并混合避让 BGM 与发丝字幕
           // 每份素材独立成为一个镜头；多镜头通过 xfade 平滑衔接，最长控制在约 30 秒。
-          const fallbackClipDuration = assets.length === 1 ? 10 : Math.min(5, 30 / assets.length);
+          const fallbackClipDuration = assets.length === 1
+            ? Math.max(1, Math.min(3600, Number(assets[0]!.durationMs ?? 10000) / 1000))
+            : Math.min(5, 30 / assets.length);
           const clipDurations = assets.map((_, index) => {
             const scene = scenes[index] as { durationSeconds?: number } | undefined;
             const requested = Number(scene?.durationSeconds);
@@ -398,8 +411,15 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
               ? requested
               : fallbackClipDuration;
           });
-          const fadeDuration = assets.length > 1 ? XFADE.duration : 0;
-          const totalDuration = clipDurations.reduce((sum, duration) => sum + duration, 0) - fadeDuration * Math.max(0, assets.length - 1);
+          const transitionFor = (index: number) => {
+            const scene = scenes[index] as { transition_id?: string; transition_duration?: number } | undefined;
+            const id = typeof scene?.transition_id === "string" ? scene.transition_id : "fade";
+            const filter = ({ fade: "fade", dissolve: "dissolve", wipe_left: "wipeleft", wipe_right: "wiperight", zoom_in: "zoomin", cut: "fade" } as Record<string, string>)[id] || "fade";
+            const duration = id === "cut" ? 0 : Math.max(0.05, Math.min(XFADE.duration, Number(scene?.transition_duration) || XFADE.duration));
+            return { id, filter, duration };
+          };
+          const transitionDurations = assets.slice(1).map((_, index) => transitionFor(index + 1).duration);
+          const totalDuration = clipDurations.reduce((sum, duration) => sum + duration, 0) - transitionDurations.reduce((sum, duration) => sum + duration, 0);
           const args = ["-y", "-threads", "2"];
 
           for (let index = 0; index < assets.length; index += 1) {
@@ -409,7 +429,8 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             args.push("-t", duration.toFixed(3), "-i", assetPaths[index]!);
           }
 
-          const baseVideoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=30,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS`;
+          const renderFps = job.mode === "image-film" ? 24 : 30;
+          const baseVideoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${renderFps},format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS`;
           const filterParts: string[] = [];
           for (let index = 0; index < assets.length; index += 1) {
             filterParts.push(`[${index}:v]${baseVideoFilter}[v${index}]`);
@@ -419,10 +440,15 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
           let currentDuration = clipDurations[0]!;
           for (let index = 1; index < assets.length; index += 1) {
             const nextLabel = `vx${index}`;
-            const offset = Math.max(0, currentDuration - fadeDuration);
-            filterParts.push(`[${currentLabel}][v${index}]xfade=transition=fade:duration=${fadeDuration.toFixed(3)}:offset=${offset.toFixed(3)}[${nextLabel}]`);
+            const transition = transitionFor(index);
+            if (transition.duration === 0) {
+              filterParts.push(`[${currentLabel}][v${index}]concat=n=2:v=1:a=0[${nextLabel}]`);
+            } else {
+              const offset = Math.max(0, currentDuration - transition.duration);
+              filterParts.push(`[${currentLabel}][v${index}]xfade=transition=${transition.filter}:duration=${transition.duration.toFixed(3)}:offset=${offset.toFixed(3)}[${nextLabel}]`);
+            }
             currentLabel = nextLabel;
-            currentDuration += clipDurations[index]! - fadeDuration;
+            currentDuration += clipDurations[index]! - transition.duration;
           }
 
           filterParts.push(`[${currentLabel}]${subtitleFilterText || "null"}[vout]`);
@@ -459,7 +485,7 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             "-c:v", "libx264",
             "-preset", "ultrafast",
             "-crf", "20",
-            "-r", "30",
+            "-r", String(renderFps),
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart",
             tempOutput

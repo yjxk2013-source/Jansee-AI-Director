@@ -8,7 +8,7 @@ import { assertJobTransition } from "@jansee/domain";
 import type { BillingStore } from "./billing.js";
 import { GENERATION_COST_CREDITS } from "./billing.js";
 import { detectSensitiveTerms } from "./content-safety.js";
-import { BATCH_VERSION_LIMIT, assignBatchVariants, deriveBatchIdempotencyKey } from "./batch-versions.js";
+import { BATCH_VERSION_LIMIT, deriveBatchIdempotencyKey } from "./batch-versions.js";
 import { detectCreationScene, type CreationScene } from "./prompt-assembly.js";
 import { jobSignal } from "./worker.js";
 
@@ -31,10 +31,9 @@ export const CreateJobRequestSchema = z.object({
 });
 export type CreateJobRequest = z.infer<typeof CreateJobRequestSchema>;
 
-/** 批量赛马时服务端逐版构造的任务输入：batchIndex / variantOverride 仅由服务端注入（schema strict 拒绝客户端伪造）。 */
+/** 批量任务的服务端元数据；客户端不能伪造。 */
 export type CreateJobInput = CreateJobRequest & {
   batchIndex?: number;
-  variantOverride?: string;
   creationScene?: CreationScene;
 };
 
@@ -135,7 +134,7 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
       }
     }
 
-    // 多版成片（批量赛马）：personal 场景没有变体体系，强制降为单版（防客户端伪造 versions）。
+    // 多版成片只复制任务生命周期；每一版都由导演独立决定创意，不再注入变体或主播锁定项。
     const creationScene = detectCreationScene(parsed.data.prompt, parsed.data.mode);
     const versions = creationScene === "personal-creation"
       ? 1
@@ -196,10 +195,7 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
       return result;
     }
 
-    // 批量赛马：一次请求连续创建 N 个独立任务（各自幂等键、各自冻结 200 积分、独立生命周期）。
-    // v1 复用客户端 directorPlan（一条成片一次 LLM）；v2..N 剥掉方案由 worker 补跑 LLM，并注入轮转变体实现批内差异化。
-    const scene = creationScene === "physical-store" ? "local" : "sell";
-    const variantAssignments = assignBatchVariants(parsed.data.prompt, scene, versions);
+    // 批量请求仍复用首版结构化计划以控制成本；后续版本独立调用导演，不注入任何创意预设。
     const batchBaseInput: Omit<CreateJobRequest, "directorPlan"> & { creationScene: CreationScene } = {
       creationScene,
       mode: parsed.data.mode,
@@ -212,14 +208,12 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
     const created: Array<{ job: GenerationJobRecord; billed: boolean }> = [];
     try {
       for (let index = 0; index < versions; index += 1) {
-        const variantOverride = variantAssignments[index];
         const input: CreateJobInput = index === 0
           ? { ...parsed.data, creationScene }
           : {
               ...batchBaseInput,
               idempotencyKey: deriveBatchIdempotencyKey(parsed.data.idempotencyKey, index + 1),
               batchIndex: index + 1,
-              ...(variantOverride ? { variantOverride } : {}),
             };
         const job = await options.jobStore.createJob(user.id, input);
         created.push({ job, billed: false });

@@ -394,14 +394,14 @@ test("OpenAI-compatible planner passes assembled prompts into provider completio
 
 
 
-test("personal creation fallback is isolated and ordinary commercial routes leave variant choice to the persona director", async () => {
+test("personal creation remains free of legacy persona and variant metadata", async () => {
   const base = { mode: "image-film" as const, aspectRatio: "9:16" as const, assets: [{ name: "asset.jpg", kind: "image" as const, size: 1024 }] };
   const sellPrompt = "[User-selected creation scene: online-ecommerce.]\nCreate a product video";
   const personalPrompt = "[User-selected creation scene: personal-creation.]\nCreate a personal knowledge video";
   const route = resolveDirectorRoute({ ...base, prompt: sellPrompt });
   assert.equal(route.decidedVariant, null);
   const plan = await createHeuristicDirectorPlanner().createPlan({ ...base, prompt: personalPrompt });
-  assert.equal(plan.anchor, "none");
+  assert.equal(plan.anchor, undefined);
   assert.equal(plan.variant_type, undefined);
 });
 

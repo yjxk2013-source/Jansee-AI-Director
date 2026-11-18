@@ -1,8 +1,4 @@
 import { createHash } from "node:crypto";
-import type { CreationMode } from "@jansee/contracts";
-// @ts-expect-error prompts/index.js is plain JS module
-import { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES } from "../prompts/index.js";
-import { detectCreationScene } from "./prompt-assembly.js";
 
 /** 多版成片（批量赛马）单次上限：对齐 V2 BATCH_VERSION_LIMIT。 */
 export const BATCH_VERSION_LIMIT = 10;
@@ -38,14 +34,11 @@ function clampVersionCount(raw: number): number {
  * 场景前缀（"User-selected creation scene: …"）先剥离，避免场景词干扰数字匹配；
  * personal 场景没有变体体系，命中即强制降为单版。
  */
-export function parseBatchVersions(text: string, mode: CreationMode = "image-film"): { total: number; matched: boolean } {
+export function parseBatchVersions(text: string, _mode?: unknown): { total: number; matched: boolean } {
   const cleanText = String(text || "")
     .replace(/User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation)\.?/gi, "")
     .trim();
   if (!cleanText) return { total: 1, matched: false };
-  if (detectCreationScene(String(text), mode) === "personal-creation") {
-    return { total: 1, matched: false };
-  }
 
   const arabic = cleanText.match(new RegExp(`(\\d{1,3})\\s*${BATCH_UNIT_PATTERN}`));
   if (arabic) {
@@ -80,21 +73,3 @@ export function deriveBatchIdempotencyKey(clientKey: string, index: number): str
   ].join("-");
 }
 
-/**
- * 批量赛马变体分配：逐版排重，保证批内尽量不重复。
- * 三段兜底：强信号命中排重 → 池内未用首位 → 池耗尽轮转复用（local 池 8 个 < 10 版时末版允许复用）。
- * 返回长度为 total 的数组；场景无变体体系时由调用方传空池/自行降级。
- */
-export function assignBatchVariants(prompt: string, scene: "sell" | "local", total: number): string[] {
-  const pool: string[] = (scene === "local" ? LOCAL_VARIANT_TYPES : SELL_VARIANT_TYPES) as string[];
-  const used: string[] = [];
-  const assignments: string[] = [];
-  for (let index = 0; index < total; index += 1) {
-    const signalHit = decideVariantLocal(prompt, scene, used);
-    const fallback = pool.find((type) => !used.includes(type));
-    const variant = signalHit || fallback || pool[index % pool.length] || "";
-    assignments.push(variant);
-    if (variant) used.push(variant);
-  }
-  return assignments;
-}

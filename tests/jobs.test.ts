@@ -345,13 +345,8 @@ test("batch versions create N independent jobs with per-version credit holds", a
     assert.ok(record, `version ${index + 1} record missing`);
     // v2..N：剥掉客户端方案，由 worker 补跑 LLM；幂等键为确定性派生的合法 uuid
     assert.equal(record.directorPlan, null);
-    assert.equal(typeof record.requestPayload.variantOverride, "string");
     assert.match(record.idempotencyKey, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   }
-  const overrides = records
-    .filter((record) => record.idempotencyKey !== clientKey)
-    .map((record) => record.requestPayload.variantOverride);
-  assert.equal(new Set(overrides).size, overrides.length, "batch variants must be distinct within the batch");
 });
 
 test("batch creation requires N×200 credits upfront", async (t) => {

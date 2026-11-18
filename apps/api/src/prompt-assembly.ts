@@ -2,12 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomInt } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import type { CreationMode } from "@jansee/contracts";
-// @ts-expect-error anchor-kit has no bundled type declarations
-import { rankAnchors, HOST_LIBRARY, LOCAL_ROLES, LOCAL_ROLE_COMPAT, getAnchor, getDna, compatAnchors, SELL_VARIANTS, ANCHOR_REDLINE_MD } from "@jansee/anchor-kit";
+import type { CreationMode, EngineCapabilityRegistry } from "@jansee/contracts";
+import { ENGINE_BGM_EMOTIONS, ENGINE_VISUAL_CAPABILITIES } from "@jansee/contracts";
 import { detectUserVoiceIntent, CANTONESE_DIALECT, ENGLISH_VOICES, getAvailableTencentVoiceCandidates } from "@jansee/tts-kit";
-// @ts-expect-error prompts/index.js is plain JS module
-import { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES } from "../prompts/index.js";
 import type { DirectorPlanResolvedInput } from "./director.ts";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -42,14 +39,10 @@ function safeReadFile(filename: string): string {
 
 // 缓存各提示词文档资产
 const CONSTITUTION_MD = safeReadFile("constitution.md");
-const SELL_PERSONA_MD = safeReadFile("director-sell.md");
-const LOCAL_PERSONA_MD = safeReadFile("director-local.md");
-const STORYBOARD_DIRECTOR_MD = safeReadFile("storyboard-director.md");
 const PUBLISH_RULES_MD = safeReadFile("publish-rules.md");
 // Keep global constitution principles, excluding its legacy JSON schema (V4 owns the output contract).
 const CONSTITUTION_RULES_MD = CONSTITUTION_MD.split(/^# ==================== 2\..*$/m)[0]!.trim();
 // Add storyboard constraints without the legacy output schema.
-const STORYBOARD_CORE_MD = STORYBOARD_DIRECTOR_MD.split(/^# ==================== 3\..*$/m)[0]!.trim();
 
 const COMMERCE_REGEX = /(保暖|打底|衣服|裤|裙|鞋|包|手表|机械表|数码|手机|电脑|美妆|护肤|面霜|精华|防晒|口红|耳机|音响|水杯|保温杯|炒锅|收纳|零食|特产|材质|做工|尺码|面料|版型|修身|显瘦|加厚|防风|防水|透气|现货|性价比|包邮|秒杀|福利|活动价|特惠|买一赠|拍下|下单|到手价|正品|专柜|带货|同款|推荐买|值得入|神器|好物)/i;
 const LOCAL_REGEX = /(老店|老字号|餐馆|火锅|烤鸭|烧烤|烤肉|咖啡|小酒馆|奶茶|甜品|门店|门头|档口|招牌菜|堂食|包间|人均|位置|同城|探店|打卡|免预约|地址|商圈|步行街|地铁站|营业时间|聚餐|约会|排队|环境好|到店|附近)/i;
@@ -101,50 +94,40 @@ export function resolveDirectorRoute(input: DirectorPlanResolvedInput): Director
   const creationScene = detectCreationScene(input.prompt, input.mode);
   const scene = creationScene === "physical-store" ? "local" : "sell";
   const isPersonal = creationScene === "personal-creation";
-  // 普通任务由人设导演自主选择；仅批量赛马的服务端 variantOverride 锁定变体。
-  const decidedVariant = isPersonal ? null : input.variantOverride || null;
+  const decidedVariant = null;
   return { creationScene, scene, isPersonal, decidedVariant, sceneSource: userSelected ? "user-selected" : "keyword-inferred" };
 }
 
-/**
- * 组装主播/实体角色风格层
- */
-function buildAnchorBlock(scene: "sell" | "local", prompt: string, decidedVariant?: string): string[] {
-  if (scene === "local") {
-    const roleLines = (LOCAL_ROLES as Array<{ id: string; label: string; name: string; temperaments: string[] }> || []).map(
-      (r, i) => `${i + 1}. ${r.id}（${r.label}）· 调性：${r.name} · 推荐音色：${(r.temperaments || []).join(" / ")}`
-    );
-    const compatLines = Object.entries(LOCAL_ROLE_COMPAT || {}).map(([v, roles]) => `${v}：${(roles as string[]).join(" / ")}`);
-    return [
-      "===== 实体角色风格层（线下实体专属表达人格，严禁任何电商带货腔） =====",
-      "本片可选实体角色池（彻底禁止任何电商直播叫卖或喧闹催单，根据门店调性从下列 4 种实体角色中选 1 种）：",
-      ...roleLines,
-      "",
-      "【变体-实体角色兼容表】：",
-      ...compatLines,
-      "",
-      "【选定规则】按人设导演判定 variant_type 后，从兼容的实体角色中选 1 个填入 anchor 字段（可选：shopowner、local-friend、craftsman、budget-guide；注意：必须使用键名 anchor，禁止输出为 anchor_id）。",
-      "【线下实体绝对红线】：严禁在台词或文案中出现「现货直发 / 全国包邮 / 整箱囤货 / 拍下 / 下单 / 快递 / 顺丰」等任何电商词汇！无论素材是什么，必须写出同城烟火气与真实人均消费，引导同城顾客到店尝鲜与线下体验。",
-      "",
-    ];
-  }
-
-  const ranked = decidedVariant
-    ? rankAnchors({ variantType: decidedVariant, taskId: prompt }) || HOST_LIBRARY || []
-    : HOST_LIBRARY || [];
-  const poolLines = ranked.map((h: { id: string; name: string; temperaments?: string[] }, i: number) => {
-    return `${i + 1}. ${h.id}（风格锚点：${h.name}）· 推荐音色气质：${(h.temperaments || []).join(" / ")}`;
+function buildCapabilityRegistry(input: DirectorPlanResolvedInput): EngineCapabilityRegistry {
+  const userIntent = detectUserVoiceIntent(input.prompt) || {};
+  const language = userIntent.isCantonese ? "yue" : userIntent.isEnglish ? "en" : "zh";
+  const candidates = getAvailableTencentVoiceCandidates({
+    language,
+    gender: userIntent.explicitGender || null,
+    limit: 8,
+    preferredTemperament: userIntent.explicitTemperament || null,
   });
-
-  return [
-    "===== 主播风格层（本片台词的表达人格与营销穿透力） =====",
-    "本片候选主播池（推荐顺序如下，请根据商品调性与变体类型挑选契合的 anchor）：",
-    ...poolLines,
-    "",
-    "【选定规则】先按人设导演判定 variant_type，再从契合的主播中选 1 个填入 anchor 字段（注意：必须使用键名 anchor，禁止输出为 anchor_id）。",
-    ANCHOR_REDLINE_MD || "【红线】：主播姓名仅作为风格锚点参考，台词中严禁出现任何真实公众人物姓名。",
-    "",
-  ];
+  return {
+    visualEffects: {
+      motions: [...ENGINE_VISUAL_CAPABILITIES.motions],
+      transitions: [...ENGINE_VISUAL_CAPABILITIES.transitions],
+      aspectRatios: [...ENGINE_VISUAL_CAPABILITIES.aspectRatios],
+      textOverlays: [...ENGINE_VISUAL_CAPABILITIES.textOverlays],
+      layouts: [...ENGINE_VISUAL_CAPABILITIES.layouts],
+      fonts: [...ENGINE_VISUAL_CAPABILITIES.fonts],
+      introTemplates: [...ENGINE_VISUAL_CAPABILITIES.introTemplates],
+      endingTemplates: [...ENGINE_VISUAL_CAPABILITIES.endingTemplates],
+      subtitleStyles: [...ENGINE_VISUAL_CAPABILITIES.subtitleStyles],
+    },
+    audioEffects: {
+      voices: candidates.map((voice: { voiceType: number; label: string; gender: "male" | "female"; language: string }) => ({
+        id: String(voice.voiceType), label: voice.label, gender: voice.gender, language: voice.language,
+      })),
+      speechSpeedRange: [0.8, 1.5],
+      bgmEmotions: [...ENGINE_BGM_EMOTIONS],
+      sidechainDucking: true,
+    },
+  };
 }
 
 /**
@@ -210,11 +193,8 @@ const CANDIDATE_EMOTIONS = [
  * 组装动态 System Prompt
  */
 export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): string {
-  const { creationScene, scene, isPersonal, decidedVariant } = resolveDirectorRoute(input);
-  const personaMd = creationScene === "physical-store" ? LOCAL_PERSONA_MD : creationScene === "online-ecommerce" ? SELL_PERSONA_MD : "";
-  const anchorBlock = isPersonal
-    ? ["===== Personal creative direction =====", "Focus on the creator's own voice, knowledge, lifestyle or personal IP; do not use ecommerce host or store-tour personas."]
-    : buildAnchorBlock(scene, input.prompt, decidedVariant ?? undefined);
+  const { creationScene, scene } = resolveDirectorRoute(input);
+  const capabilityRegistry = buildCapabilityRegistry(input);
   const voiceBlock = buildVoiceInstructions(input.prompt, creationScene);
 
   const sections: string[] = [
@@ -227,14 +207,14 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     "5. 真实性绝对红线：只提炼用户明确给出的客观事实，严禁编造参数、价格、功效或权威背书；严禁出现「左下角」「小黄车」「点击链接」等虚构导流；",
     "6. 视听高级感铁律：死守无损物理安全区与 0 Emoji 规范；标题极简克制，副标留白点睛，正文旁白自然松弛。",
     CONSTITUTION_RULES_MD,
-    input.mode === "storyboard" ? STORYBOARD_CORE_MD : "",
-    creationScene === "online-ecommerce" ? "[ROUTE] Ecommerce: use 14 ecommerce variants + ecommerce hosts only." : "",
-    creationScene === "physical-store" ? "[ROUTE] Local: use 8 local variants + store-tour hosts only." : "",
-    creationScene === "personal-creation" ? "[ROUTE] Personal creator path: Constitution Director directs knowledge, lifestyle, personal expression or personal IP. Do not use commercial variants or hosts." : "",
-    `简兮总导演。Mode: ${input.mode === "image-film" ? "image film" : input.mode === "video-dub" ? "single video dub" : "storyboard"}. Scene: ${input.prompt.includes("online-ecommerce") ? "product sales" : input.prompt.includes("physical-store") ? "store attraction" : input.prompt.includes("personal-creation") ? "personal creation" : scene === "local" ? "local business" : "ecommerce"}.`,
-    input.prompt.includes("personal-creation") ? "[SCENE] Personal: focus on creator expression, not selling." : "",
-    input.prompt.includes("online-ecommerce") ? "[SCENE] Ecommerce: only use supplied product facts." : "",
-    input.prompt.includes("physical-store") ? "[SCENE] Local: focus on venue and visit reasons." : "",
+    "===== Capability Registry =====",
+    "以下 JSON 是当前执行引擎的物理能力清单。你可以自由创作人设、文案、时长、节奏和叙事；只有实际调用的 motion、transition、layout、voice_id 等工具参数必须来自这份清单。",
+    JSON.stringify(capabilityRegistry, null, 2),
+    "===== 已探测素材清单 =====",
+    "以下素材事实由上传阶段与 FFmpeg/图像解析器测得，不是用户文件名推断。必须按 assetIndex 对应素材，不得猜测缺失数据：",
+    JSON.stringify(input.assets.map(({ assetIndex, kind, durationSeconds, width, height, hasAudio }) => ({ assetIndex, kind, durationSeconds, width, height, hasAudio })), null, 2),
+    `简兮总导演。Mode: ${input.mode === "image-film" ? "image film" : input.mode === "video-dub" ? "single video dub" : "storyboard"}。不要根据素材文件名猜测事实。`,
+    creationScene === "personal-creation" ? "Personal creator path：围绕创作者本人表达、知识分享、生活记录或个人 IP 自主创作。" : "",
     "",
     "===== 爆款准则（黄金 3 秒法则与情绪价值） =====",
     "1. 黄金 3 秒法则：第一句口播必须使用反常识/认知颠覆型、痛点具象唤醒、极致省钱或生活治愈钩子，严禁「大家好/今天介绍」等平铺开场；",
@@ -246,17 +226,21 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     "1. narration 字段是全片口播配音的唯一样本。如果用户输入提供了 N 个素材（无论是图片还是视频），narration 必须恰好由 N 句精炼台词组成，每句用标点符号（句号、感叹号或问号）清晰隔开；",
     "2. 每一句台词按顺序严格对应第 1 到第 N 个分镜素材，执行层会将每句话与对应分镜无缝绑定；",
     "3. 严禁单句长难句跨越多个分镜镜头，必须确保每一句话在当前镜头内语意完整、富有呼吸节奏；",
-    "4. scenes 数组的长度必须为 N（与素材数量一致），order 从 1 到 N，description 为该分镜镜头的视觉焦点与运镜节奏安排；durationSeconds 为该分镜镜头时长（通常规划 3~6 秒，严禁机械固定为 2 秒）；side_typo 为该镜头画面侧边英文标尺装饰（必须为大写英文短语）。",
+    "4. scenes 数组的长度必须为 N（与素材数量一致），order 从 1 到 N，description 为该分镜镜头的视觉焦点与运镜节奏安排；durationSeconds 必须结合素材真实时长与叙事节奏决定；transition_id 和 transition_duration 从能力清单选择；line 为该镜头台词，字幕由执行层根据真实 TTS 时间轴生成。",
     "",
-    "===== 场景人设与变体规则 =====",
-    isPersonal ? "【个人创作导演】围绕创作者本人表达、知识分享、生活记录或个人 IP 创作；不加入商品成交或门店引流话术。" : personaMd || (scene === "local" ? "【同城探店人设】：主打真实探店、烟火气、同城到店体验，绝对禁止电商网购与物流词汇！" : "【带货人设】：主打消费心理洞察、痛点共情、真实体验促单，明确变体类型与主播风格！"),
-    decidedVariant ? `【系统强信号锁定】：根据用户输入，系统已锁定变体类型为「${decidedVariant}」，请严格以此风格创作。` : "",
-    "",
-    ...anchorBlock,
-    "",
+    "===== 自由导演规则 =====",
+    "主播风格层不再是预设候选池；如果需要主播感或角色感，请由你根据素材自主创作，不要引用系统人设库。",
+    scene === "local"
+      ? "实体角色风格层仅表示由导演自主创作的门店表达方式；绝对禁止电商网购与物流词汇，应根据真实素材决定同城到店叙事与烟火气表达，关注收藏率与到店核销率。旧版 8 local variants 与 local-friend、shopowner、craftsman、budget-guide 标识仅作历史数据，不得作为候选池。"
+      : creationScene === "personal-creation"
+        ? "个人创作不使用商业主播或实体角色池。"
+        : "主播风格层仅表示由导演自主创作的表达方式，不对应任何固定主播或人设池。旧版 14 ecommerce variants 与 yu-jie、laoba-pingce、b-tai 等标识仅作历史数据，不得作为候选池。",
+    "你拥有最高创意决策权：自主确定人设、语言、反差切入点、视频总时长、每镜时长、转场、排版和发布包装。若你输出变体类型，它只是你自己的创意标签；系统执行层只做结构归一化，不得用模板、场景、主播池或变体池覆盖你的决定。",
+    "首镜应在 1~2.5 秒内建立钩子；只使用用户提供的事实，不编造参数、价格、功效、资质或导流位置。",
+    `当前场景线索仅供理解，不是风格锁定：${scene}。`,
     "===== 声音与视听节奏规范 =====",
     ...voiceBlock,
-    `[背景音乐 BGM 情绪池]（从下列合法项选 1 个填入 bgm_emotion）：${CANDIDATE_EMOTIONS.join(" / ")}`,
+    `[背景音乐 BGM 情绪池]（从 Capability Registry 选择 1 个填入 bgm_emotion）：${ENGINE_BGM_EMOTIONS.join(" / ")}`,
     "视听铁律：1.相邻分镜叠画转场0.7s（禁跳切）；2.两段式音量避让：口播段BGM=0.10，纯画面段BGM=0.22；3.packaging中intro/ending/subtitles/bgm默认全true；4.operation: standard/video-slice/keep-original。",
     "",
     "===== 发布方案规则 =====",
@@ -272,7 +256,11 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       site: "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，系统执行层100%保留）",
       layout_id: "仅图片成片场景使用：从以下5套黑曜石高奢版式中选1个（layout_t1 / layout_t2 / layout_t3 / layout_t4 / layout_t5；视频场景填空字符串）",
       pairing_id: "仅图片成片场景使用：字体配对ID（modern-editorial / swiss-grid / gallery-catalog / literary-light / oriental-vertical / playful-round / classic-serif / retro-signboard；留空则系统自适应）",
-      ending_id: "片尾收束卡ID（从15款高奢结尾卡中选1款，如 cta_s1_ghost / cta_s2_hairline / cta_l1_pillar / cta_p1_hairline 等）",
+      intro_template_id: "从 Capability Registry 的 introTemplates 选择",
+      ending_template_id: "从 Capability Registry 的 endingTemplates 选择",
+      font_id: "从 Capability Registry 的 fonts 选择 font id",
+      subtitle_style_id: "从 Capability Registry 的 subtitleStyles 选择",
+      ending_id: "片尾收束卡ID（仅选择系统已注册的结尾卡）",
       climax_index: 1,
       concept: "结合变体与主播风格的情绪创作阐述（20~100字）",
       note: "版式底部点睛说明行（6~16字，东方极简/品牌高奢短句，如「东方草本 匠心慢熬」「天然材质 触手生温」「寻味山野 一席清欢」，严禁句号，严禁复述旁白原文）",
@@ -311,11 +299,10 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       end_line: "全片最后一句口头收束旁白（视频配音专用，≤20字；图片场景填空字符串）",
       style: "简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）",
       soundtrack: "匹配主播与调性的 BGM 说明",
-      anchor: isPersonal ? "none" : (scene === "local" ? "从上方实体角色中选1个填入其ID（如 shopowner、local-friend、craftsman、budget-guide；键名为 anchor）" : "从上方主播池中选1个填入其ID（如 yu-jie、b-tai、laoba-pingce 等；键名为 anchor）"),
-      voice_id: "真实腾讯 TTS VoiceType 数字 ID（例如 403010、402001、404000、402000）",
-      speech_speed: 1.0,
-      bgm_emotion: "从情绪池选 1 个",
-      variant_type: isPersonal ? "personal-creation" : (decidedVariant || `从当前场景变体池选1个精确填入：${(scene === "local" ? LOCAL_VARIANT_TYPES : SELL_VARIANT_TYPES).join(" / ")}`),
+      ...(creationScene === "personal-creation" ? { anchor: "none" } : {}),
+      voice_id: "从 Capability Registry.audioEffects.voices 选择一个 id",
+      speech_speed: 1.15,
+      bgm_emotion: "从 Capability Registry 的 bgmEmotions 选 1 个",
       packaging: { intro: true, ending: true, subtitles: true, bgm: true },
       publish: {
         caption: "发布正文文案（≤150字，不复述旁白台词，文末带 3-5 个垂直长尾话题标签，如 #打工人救星 #私藏宝藏好物）",
@@ -351,12 +338,12 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
       })),
     },
     promptInstructions: [
-      "请作为专业总导演，提炼用户文案中的客观事实，匹配最精准的变体与主播人设，输出可直接交付并可执行的完整成片方案与发布四件套。",
-      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材。请规划恰好 ${assetCount} 个分镜镜头（scenes 数组长度为 ${assetCount}，order 为 1 到 ${assetCount}）；全局 narration 旁白必须恰好由 ${assetCount} 句口播台词组成（用标点隔开），按顺序严格对应每个分镜镜头，严禁跨镜头长句。`,
-      "时长完全自主权：各分镜物理时长（scenes[].durationSeconds，通常 3~6 秒，留足视觉呼吸感，严禁机械固定为 2 秒）与全片总时长（durationSeconds，通常 15~45 秒）由你全权裁决，系统 100% 遵照执行并渲染。",
-      "黑曜石英文排版标尺必填：site 必须填入全片英文署名/品牌短语（1~3 个大写英文单词）；每个分镜 scenes[].side_typo 必须填入该镜侧边英文排版标尺（1~3 个大写英文单词，作为高奢排版核心装饰元素，必须保留并提供）。",
+      "请作为拥有最高创意决策权的专业总导演，自主确立人设、语言风格、节奏和发布包装，输出可直接执行的完整方案。不要匹配任何预设主播、变体或模板。",
+      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材，请规划恰好 ${assetCount} 个 storyboard 镜头；每个镜头必须明确 material_index、duration、speech_text、overlay_text、motion、transition。`,
+      "时长完全自主：由内容自然决定总时长与每镜时长，系统会保留并执行你的数值，不使用固定时长档位或强制拉伸。",
+      "所有 motion、transition、layout_id、voice_id 必须从 Capability Registry 选择；人设、台词、标题、排版装饰和 BGM 情绪由你自由决定。",
       "切记：第一句台词必须是抓人的黄金3秒钩子，去播音腔，不要编造用户未提及的任何数据或事实！",
-      "标题与说明行规范：title 必须为 4~6 字高级主标题（不可写成引流长句）；note 为 6~16 字调性说明行（不可复述旁白，不可写套话，不可留空）；publish.cover_title 为 10~25 字爆款发布标题。",
+      "输出 director_concept 与 storyboards；可同时提供旧版兼容字段，但不要让兼容字段覆盖新导演决策。",
     ],
   }, null, 2);
 }

@@ -9,8 +9,8 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         await client.query("BEGIN");
         for (const a of assets) {
           await client.query(
-            "INSERT INTO assets (id,user_id,original_name,media_type,mime_type,size_bytes,sha256,storage_key,status,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'uploaded',$9)",
-            [a.id, userId, a.originalName, a.mediaType, a.mimeType, a.sizeBytes, a.sha256, a.storageKey, a.expiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000)],
+            "INSERT INTO assets (id,user_id,original_name,media_type,mime_type,size_bytes,sha256,storage_key,status,expires_at,width,height,duration_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'uploaded',$9,$10,$11,$12)",
+            [a.id, userId, a.originalName, a.mediaType, a.mimeType, a.sizeBytes, a.sha256, a.storageKey, a.expiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000), a.width ?? null, a.height ?? null, a.durationMs ?? null],
           );
         }
         await client.query("COMMIT");
@@ -31,8 +31,11 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         size_bytes: string | number;
         sha256: string;
         storage_key: string;
+        width: number | null;
+        height: number | null;
+        duration_ms: number | null;
       }>(
-        "SELECT id, original_name, media_type, mime_type, size_bytes, sha256, storage_key FROM assets WHERE user_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
+        "SELECT id, original_name, media_type, mime_type, size_bytes, sha256, storage_key, width, height, duration_ms FROM assets WHERE user_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
         [userId, assetIds],
       );
       return result.rows.map((r) => ({
@@ -43,6 +46,9 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         sizeBytes: Number(r.size_bytes),
         sha256: r.sha256,
         storageKey: r.storage_key,
+        width: r.width,
+        height: r.height,
+        durationMs: r.duration_ms,
       }));
     },
     async listUserAssets(userId) {
@@ -57,8 +63,11 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         status: string;
         created_at: Date;
         expires_at: Date | null;
+        width: number | null;
+        height: number | null;
+        duration_ms: number | null;
       }>(
-        "SELECT id, original_name, media_type, mime_type, size_bytes, sha256, storage_key, status, created_at, expires_at FROM assets WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC",
+        "SELECT id, original_name, media_type, mime_type, size_bytes, sha256, storage_key, status, width, height, duration_ms, created_at, expires_at FROM assets WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC",
         [userId],
       );
       return result.rows.map((r) => ({
@@ -72,6 +81,9 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         status: r.status,
         createdAt: r.created_at,
         expiresAt: r.expires_at,
+        width: r.width,
+        height: r.height,
+        durationMs: r.duration_ms,
       }));
     },
     async deleteAsset(userId, assetId) {

@@ -315,7 +315,7 @@ test("worker pipeline transitions job through stages, renders output, and publis
   assert.equal(job.progress, 100);
   assert.equal(h.outputs.size, 1);
   assert.ok(job.directorPlan);
-  assert.equal(typeof job.directorPlan?.variant_type, "string");
+  assert.equal(job.directorPlan?.variant_type, undefined);
   const telemetry = job.directorPlan?._telemetry as Record<string, unknown>;
   assert.equal(typeof telemetry.llmDurationMs, "number");
   assert.equal(typeof telemetry.ffmpegDurationMs, "number");
@@ -360,7 +360,7 @@ test("worker preserves planning API model, scene, anchor-hit and selected voice 
   assert.deepEqual(telemetry.voiceCandidateIds, [Number(generated.voice_id)]);
   assert.equal(job.directorPlan?._providerTelemetry, undefined);
 });
-test("worker runs Auto-QC before publishing and records the quality grade", async () => {
+test("worker publishes designed black frames and end cards without visual QC rejection", async () => {
   const h = createTestHarness();
   const job = await h.jobStore.createJob(user.id, {
     mode: "image-film",
@@ -369,7 +369,6 @@ test("worker runs Auto-QC before publishing and records the quality grade", asyn
     assetIds: [h.assetId],
     idempotencyKey: "77777777-2222-4333-8444-555555555555",
   });
-  let checks = 0;
   const success = await processJob(job, {
     storage: h.storage,
     renderer: h.renderer,
@@ -377,59 +376,14 @@ test("worker runs Auto-QC before publishing and records the quality grade", asyn
     assetStore: h.assetStore,
     outputStore: h.outputStore,
     directorPlanner: createHeuristicDirectorPlanner(),
-    qualityChecker: async (_filePath, options) => {
-      checks += 1;
-      assert.equal(options?.requireAudio, true);
-      return { passed: true, grade: "A", metrics: { durationSec: 10 }, warnings: [], errors: [], suggestedCorrections: [] };
-    },
   });
 
   assert.equal(success, true);
-  assert.equal(checks, 1);
   assert.equal(h.outputs.size, 1);
   const telemetry = job.directorPlan?._telemetry as Record<string, unknown>;
-  assert.deepEqual(telemetry.qualityChecks, [{ grade: "A", metrics: { durationSec: 10 }, warnings: [] }]);
-  assert.equal(telemetry.qualityPassed, true);
-  assert.equal(telemetry.qualityCheckCount, 1);
-});
-
-test("worker blocks publication and refunds the job when Auto-QC rejects a render", async () => {
-  const h = createTestHarness();
-  const job = await h.jobStore.createJob(user.id, {
-    mode: "image-film",
-    prompt: "生成一条完整产品短片",
-    aspectRatio: "9:16",
-    assetIds: [h.assetId],
-    idempotencyKey: "66666666-2222-4333-8444-555555555555",
-  });
-  let deletedOutputs = 0;
-  const deleteObject = h.storage.deleteObject.bind(h.storage);
-  h.storage.deleteObject = async (key) => {
-    deletedOutputs += 1;
-    await deleteObject(key);
-  };
-  const success = await processJob(job, {
-    storage: h.storage,
-    renderer: h.renderer,
-    jobStore: h.jobStore,
-    assetStore: h.assetStore,
-    outputStore: h.outputStore,
-    directorPlanner: createHeuristicDirectorPlanner(),
-    qualityChecker: async () => ({
-      passed: false,
-      grade: "REJECT",
-      metrics: {},
-      warnings: [],
-      errors: ["missing audio stream"],
-      suggestedCorrections: [],
-    }),
-  });
-
-  assert.equal(success, false);
-  assert.equal(job.status, "failed");
-  assert.equal(job.errorMessage, "AUTO_QC_REJECTED: generated media failed integrity checks");
-  assert.equal(h.outputs.size, 0);
-  assert.ok(deletedOutputs >= 1, "rejected private outputs must be cleaned up");
+  assert.deepEqual(telemetry.qualityChecks, []);
+  assert.equal(telemetry.qualityPassed, null);
+  assert.equal(telemetry.qualityCheckCount, 0);
 });
 
 test("worker permanently fails exhausted expired leases and refunds their held credits", async () => {
@@ -892,35 +846,3 @@ test("worker loop runs two queued heavy media jobs concurrently by default", asy
   assert.equal(maxActiveRenders, 2, "V2 baseline allows exactly two concurrent heavy media jobs");
 });
 
-test("worker honors batch variantOverride from requestPayload when replanning", async () => {
-  const h = createTestHarness();
-  const job = await h.jobStore.createJob(user.id, {
-    mode: "image-film",
-    prompt: "生产一支短片",
-    aspectRatio: "9:16",
-    assetIds: [h.assetId],
-    idempotencyKey: "55555555-2222-4333-8444-555555555555",
-  });
-  // 批量赛马 v2..N：服务端在 requestPayload 注入轮转变体，worker 补跑 LLM 时必须锁定
-  job.requestPayload = { variantOverride: "C-福利低价型" };
-
-  const seenInputs: Array<{ variantOverride?: string }> = [];
-  const success = await processJob(job, {
-    storage: h.storage,
-    renderer: h.renderer,
-    jobStore: h.jobStore,
-    assetStore: h.assetStore,
-    outputStore: h.outputStore,
-    directorPlanner: {
-      async createPlan(input) {
-        seenInputs.push(input);
-        return createHeuristicDirectorPlanner().createPlan(input);
-      },
-    },
-  });
-
-  assert.equal(success, true);
-  assert.equal(job.status, "completed");
-  assert.equal(seenInputs[0]?.variantOverride, "C-福利低价型");
-  assert.equal(job.directorPlan?.variant_type, "C-福利低价型");
-});

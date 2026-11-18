@@ -75,6 +75,8 @@ function friendlySmsError(code, message) {
     "isv.SMS_SIGNATURE_ILLEGAL": "短信签名不可用，请联系管理员",
     "isv.AMOUNT_NOT_ENOUGH": "短信余额不足，请联系管理员",
     "isv.RAM_PERMISSION_DENY": "短信服务权限不足，请联系管理员",
+    INVALID_PARAMETERS: "短信参数不完整或与模板不匹配，请检查签名、模板和模板变量",
+    FUNCTION_NOT_OPENED: "阿里云号码认证短信功能尚未开通",
   };
   return map[code] || message || "短信下发失败，请稍后重试";
 }

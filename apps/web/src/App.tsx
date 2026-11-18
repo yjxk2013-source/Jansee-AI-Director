@@ -109,13 +109,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const messages = conversations.find((conversation) => conversation.id === activeConversationId)?.messages ?? [];
   const [draft, setDraft] = useState("");
-  const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation" | "">("online-ecommerce");
-  const scenePlaceholders: Record<typeof creationScene, string> = {
-    "online-ecommerce": "说说产品亮点，和想打动的人",
-    "physical-store": "聊聊店铺特色，和想吸引的客人",
-    "personal-creation": "描述素材故事，和期待的画面",
-    "": "说说你想创作什么"
-  };
+  const scenePlaceholder = "说说你想创作什么，以及希望打动谁";
   const [files, setFiles] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const uploadPromisesRef = useRef<Map<string, Promise<string>>>(new Map());
@@ -549,7 +543,9 @@ export default function App() {
     void refreshJobs();
     const timer = window.setInterval(() => { void refreshJobs(); }, 2_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [conversations]);
+  }, [conversations.map((conversation) => conversation.messages
+    .filter((message) => message.jobId && (!['completed', 'failed', 'cancelled'].includes(message.jobStatus ?? '') || (message.jobStatus === 'completed' && !message.jobWorkId)))
+    .map((message) => `${message.jobId}:${message.jobStatus ?? ''}:${message.jobWorkId ?? ''}`).join('|'))]);
 
   // Speech-cut analysis is persisted server-side; this poll only refreshes the inline chat review.
   useEffect(() => {
@@ -600,7 +596,9 @@ export default function App() {
     void refreshSpeechCuts();
     const timer = window.setInterval(() => { void refreshSpeechCuts(); }, 2_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [conversations]);
+  }, [conversations.map((conversation) => conversation.messages
+    .filter((message) => message.speechCutSessionId && message.speechCutStatus === 'analyzing')
+    .map((message) => message.speechCutSessionId).join('|'))]);
 
   function addFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
@@ -796,12 +794,11 @@ export default function App() {
     if (isDirectorThinking) return;
     if (!files.length) { setFileError("请先上传图片或视频素材，导演才能结合实际素材制定方案。"); return; }
     if (!trimmed) { setFileError("请告诉导演你希望这支视频呈现什么内容或效果。"); return; }
-    if (!creationScene) { setFileError("请先选择创作场景：带货视频、实体店或个人。"); return; }
     if (recognitionRef.current) { recognitionRef.current.stop(); recognitionRef.current = null; setIsListening(false); }
     const firstFile = files[0]; if (!firstFile) return;
     const kind = mediaKind(firstFile); if (!kind) return;
     const mode: CreationMode = kind === "image" ? "image-film" : files.length === 1 ? "video-dub" : "storyboard";
-    const directorPrompt = `[User-selected creation scene: ${creationScene}. Treat this scene as authoritative; never reclassify it from keywords or filenames. If the request conflicts with the selected scene, ask for clarification.]\n${trimmed}`;
+    const directorPrompt = trimmed;
     if (mode === "storyboard" && files.length < 2) { setFileError("分镜成片至少需要两个视频素材。"); return; }
     if (!authUser) {
       setFileError("\u8bf7\u5148\u767b\u5f55\u6216\u6ce8\u518c\uff0c\u518d\u4e0a\u4f20\u7d20\u6750\u5e76\u5f00\u59cb\u521b\u4f5c\u3002");
@@ -814,7 +811,6 @@ export default function App() {
     }
     const submittingFiles = [...files];
     const submittingDraft = trimmed;
-    const submittingScene = creationScene;
     const submittingMode = mode;
     const submittingPrompt = directorPrompt;
     setIsDirectorThinking(true); setFileError("");
@@ -823,7 +819,6 @@ export default function App() {
       id: makeId(),
       role: "user",
       text: submittingDraft,
-      creationScene: submittingScene,
       creationMode: submittingMode,
       attachments: submittingFiles.map((file) => ({ name: file.name, kind: mediaKind(file)!, size: file.size })),
     };
@@ -854,7 +849,6 @@ export default function App() {
     setConversations((current) => [conversationWithAck, ...current.filter((conversation) => conversation.id !== conversationId)].slice(0, MAX_SAVED_CONVERSATIONS));
     // 立即清空输入框并释放交互锁，让用户 0.1 秒内感受到系统响应；后续规划与入队全部在后台异步完成。
     setDraft("");
-    setCreationScene("");
     setFiles([]);
     if (textareaRef.current) textareaRef.current.style.height = "auto";
     // 提前释放输入锁：输入区已清空、素材已清空，不存在重复提交风险；
@@ -960,7 +954,6 @@ export default function App() {
             ? { ...conversation, title: makeConversationTitle(nextMessages), updatedAt: Date.now(), messages: nextMessages }
             : conversation));
           setDraft("");
-          setCreationScene("");
           setFiles([]);
           if (textareaRef.current) textareaRef.current.style.height = "auto";
           return;
@@ -975,7 +968,6 @@ export default function App() {
             prompt: submittingPrompt,
             aspectRatio: "9:16",
             assetIds,
-            assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })),
           }),
         });
         let payload = await response.json() as {
@@ -1012,7 +1004,6 @@ export default function App() {
               prompt: submittingPrompt,
               aspectRatio: "9:16",
               assetIds,
-              assets: attachments.map(({ name, kind, size }) => ({ name, kind, size })),
             }),
           });
           payload = await response.json();
@@ -1064,11 +1055,9 @@ export default function App() {
         if (!jobResponse.ok || createdJobs.length === 0) throw new Error(jobData.error?.message || "创建制作任务失败，请稍后重试。");
         submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
         refreshWallet();
-        const directorRoleLine = submittingScene === "online-ecommerce"
-          ? "推荐主播：" + (plan.anchor || "未指定") + "（音色气质：" + (plan.voice_id || "温暖亲切") + "）"
-          : submittingScene === "physical-store"
-            ? "推荐实体角色：" + (plan.anchor || "未指定") + "（音色气质：" + (plan.voice_id || "温暖亲切") + "）"
-            : null;
+        const directorRoleLine = plan.voice_id
+          ? "导演选定音色：" + plan.voice_id
+          : null;
         const planSite = (plan as Record<string, unknown>).site;
         const planList = [
           ...plan.scenes.map((scene) => "镜头 " + scene.order + "（" + scene.durationSeconds + " 秒" + ((scene as Record<string, unknown>).side_typo ? " · " + (scene as Record<string, unknown>).side_typo : "") + "）：" + scene.description),
@@ -1156,7 +1145,7 @@ export default function App() {
           ? { ...conversation, title: makeConversationTitle(nextMessages), updatedAt: Date.now(), messages: nextMessages }
           : conversation));
       }
-      setDraft(""); setCreationScene(""); setFiles([]);
+      setDraft(""); setFiles([]);
       if (textareaRef.current) textareaRef.current.style.height = "auto";
     } catch (error) {
       const reason = error instanceof Error ? error.message : "创作过程中遇到问题，请稍后重试。";
@@ -1636,14 +1625,6 @@ export default function App() {
             </div>
           )}
           {fileError && <p className="composer-error" role="alert">{fileError}</p>}
-          <div className="creation-scene-picker" role="group" aria-label={"\u9009\u62e9\u521b\u4f5c\u573a\u666f"}>
-
-            <div className="creation-scene-options">
-              <button type="button" className={creationScene === "online-ecommerce" ? "is-selected" : ""} aria-pressed={creationScene === "online-ecommerce"} onClick={() => { setCreationScene("online-ecommerce"); setFileError(""); }}>{"\u5e26\u8d27\u89c6\u9891"}</button>
-              <button type="button" className={creationScene === "physical-store" ? "is-selected" : ""} aria-pressed={creationScene === "physical-store"} onClick={() => { setCreationScene("physical-store"); setFileError(""); }}>{"\u95e8\u5e97\u83b7\u5ba2"}</button>
-              <button type="button" className={creationScene === "personal-creation" ? "is-selected" : ""} aria-pressed={creationScene === "personal-creation"} onClick={() => { setCreationScene("personal-creation"); setFileError(""); }}>{"\u4e2a\u4eba\u521b\u4f5c"}</button>
-            </div>
-          </div>
           <div className="composer-main">
             <div className="upload-menu-anchor">
               <button
@@ -1681,7 +1662,7 @@ export default function App() {
               value={draft}
               rows={1}
               maxLength={2000}
-              placeholder={scenePlaceholders[creationScene]}
+              placeholder={scenePlaceholder}
               onChange={(event) => {
                 setDraft(event.target.value);
                 event.currentTarget.style.height = "auto";
@@ -1850,7 +1831,7 @@ export default function App() {
               ) : (
                 <AuthPanel
                   user={authUser}
-                  onSuccess={(user) => { setAuthUser(user); setActiveHeaderPanel(null); }}
+                  onSuccess={(user) => { setAuthUser(user); void refreshWallet(); setActiveHeaderPanel(null); }}
                   onProfileUpdated={(user) => setAuthUser(user)}
                   onLogout={() => { setAuthUser(null); setActiveHeaderPanel(null); }}
                   onWalletRefresh={refreshWallet}

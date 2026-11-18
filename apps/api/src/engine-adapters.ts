@@ -9,7 +9,6 @@ import { appendEndingTail } from "@jansee/ending-kit";
 import { renderIntroPng } from "@jansee/intro-kit";
 // @ts-expect-error workspace package is JavaScript with runtime exports
 import { selectBgmByEmotion } from "@jansee/audio-kit/bgm.js";
-// @ts-expect-error workspace package is JavaScript with runtime exports
 import { probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 // @ts-expect-error speech-cut workspace package exposes JavaScript runtime functions
 import { composeSpeechcut } from "@jansee/speech-cut";
@@ -105,13 +104,14 @@ const storyboardEngine: ProductionEngine = {
       const introPath = path.join(context.taskDir, "intro.png");
       let introFile: string | undefined;
       const effectiveSite = typeof plan.site === "string" && plan.site.trim() ? plan.site.trim() : "JANSEE";
-      if (packagingEnabled(packaging.intro, context.prompt, "开场|片头")) {
+      if (packagingEnabled(packaging.intro, context.prompt, "开场|片头") && plan.intro_template_id !== "none") {
         try {
           renderIntroPng({
             title: String(plan.title || "JANSEE"),
             brandEn: effectiveSite,
             site: effectiveSite,
             note: typeof plan.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
+            fontId: typeof plan.font_id === "string" ? plan.font_id : undefined,
             idx: "JANSEE FILM",
             width: canvas.width,
             height: canvas.height,
@@ -134,7 +134,7 @@ const storyboardEngine: ProductionEngine = {
         subtitlesEnabled,
         bgmEnabled,
       });
-      const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾");
+      const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾") && plan.ending_template_id !== "none";
       let tailed: { output: string; durationSec: number } | null = null;
       if (endingEnabled) {
         tailed = await appendEndingTail({
@@ -196,13 +196,14 @@ const storyboardEngine: ProductionEngine = {
     const introPath = path.join(context.taskDir, "intro.png");
     let introFile: string | undefined;
     const effectiveSite = typeof plan.site === "string" && plan.site.trim() ? plan.site.trim() : "JANSEE";
-    if (packagingEnabled(packaging.intro, context.prompt, "开场|片头")) {
+    if (packagingEnabled(packaging.intro, context.prompt, "开场|片头") && plan.intro_template_id !== "none") {
       try {
         renderIntroPng({
           title: String(plan.title || "JANSEE"),
           brandEn: effectiveSite,
           site: effectiveSite,
           note: typeof plan.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
+          fontId: typeof plan.font_id === "string" ? plan.font_id : undefined,
           idx: "JANSEE FILM",
           width: canvas.width,
           height: canvas.height,
@@ -235,7 +236,7 @@ const storyboardEngine: ProductionEngine = {
       subtitlesEnabled,
     });
 
-    const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾");
+    const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾") && plan.ending_template_id !== "none";
     let tailed: { output: string; durationSec: number } | null = null;
     if (endingEnabled) {
       tailed = await appendEndingTail({

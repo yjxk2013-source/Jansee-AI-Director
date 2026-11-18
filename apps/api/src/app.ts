@@ -7,7 +7,7 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import QRCode from "qrcode";
-import { DirectorPlanRequestSchema, type DirectorPlanner } from "./director.js";
+import { DirectorPlanRequestSchema, type DirectorPlanner, type DirectorPlanResolvedInput } from "./director.js";
 import { parseBatchVersions } from "./batch-versions.js";
 import { detectSensitiveTerms } from "./content-safety.js";
 import { registerAuthRoutes, type AuthStore } from "./auth.js";
@@ -450,7 +450,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
       request.log.warn({ userId: user?.id ?? null, scene: "director.plan", hitCount: promptHits.length }, "blocked content by local preflight");
       return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "内容可能涉及平台禁止内容或高风险宣传用语，请调整描述后重试", requestId: request.id } });
     }
-    let resolvedAssets = parsed.data.assets ?? [];
+    let resolvedAssets: DirectorPlanResolvedInput["assets"] = parsed.data.assets ?? [];
     if (parsed.data.assetIds && parsed.data.assetIds.length > 0) {
       if (!config.assetStore?.findUserAssets || !user) {
         return reply.code(400).send({ error: { code: "ASSET_STORE_UNAVAILABLE", message: "资产服务不可用", requestId: request.id } });
@@ -483,7 +483,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
       const assetMap = new Map(ownedAssets.map((a) => [a.id, a]));
       resolvedAssets = parsed.data.assetIds.map((id) => {
         const item = assetMap.get(id)!;
-        return { name: item.originalName, kind: item.mediaType, size: item.sizeBytes };
+        return { assetIndex: parsed.data.assetIds!.indexOf(id) + 1, name: item.originalName, size: item.sizeBytes, kind: item.mediaType, ...(item.durationMs ? { durationSeconds: item.durationMs / 1000 } : {}), ...(item.width ? { width: item.width } : {}), ...(item.height ? { height: item.height } : {}), ...(item.hasAudio !== undefined && item.hasAudio !== null ? { hasAudio: item.hasAudio } : {}) };
       });
     }
 
