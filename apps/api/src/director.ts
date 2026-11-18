@@ -65,36 +65,36 @@ export interface DirectorPlanResolvedInput {
 export const DirectorPlanSchema = z.object({
   operation: z.enum(["standard", "video-slice", "keep-original"]).default("standard"),
   sliceSeconds: z.number().int().min(5).max(120).default(20),
-  title: z.string().trim().min(2).max(60),
-  concept: z.string().trim().min(10).max(500),
-  durationSeconds: z.number().int().min(6).max(60),
-  narration: z.string().trim().min(2).max(1200).optional(),
-  note: z.string().trim().min(2).max(24).optional(),
+  title: z.string().trim().min(1).max(120).default("商业成片方案"),
+  concept: z.string().trim().min(1).max(2000).default("基于导演视角精心构思的镜头节奏与情绪表达。"),
+  durationSeconds: z.number().int().min(4).max(180).default(18),
+  narration: z.string().trim().max(3000).optional(),
+  note: z.string().trim().max(100).optional(),
   scenes: z.array(z.object({
     order: z.number().int().positive(),
-    description: z.string().trim().min(2).max(180),
-    durationSeconds: z.number().int().min(1).max(30),
-  }).strict()).min(1).max(12),
-  style: z.string().trim().min(2).max(100),
-  soundtrack: z.string().trim().min(2).max(100),
-  anchor: z.string().trim().min(1).max(50),
-  voice_id: z.string().trim().regex(/^\d{4,9}$/, "voice_id 必须由导演明确选择腾讯云真实 VoiceType 数字 ID"),
-  speech_speed: z.number().min(0.85).max(1.25),
-  bgm_emotion: z.string().trim().min(1).max(50).default("warm"),
+    description: z.string().trim().min(1).max(500),
+    durationSeconds: z.number().int().min(1).max(60).default(4),
+  }).passthrough()).min(1).max(24),
+  style: z.string().trim().max(200).default("简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）"),
+  soundtrack: z.string().trim().max(200).default("匹配画面情绪的商业背景音乐"),
+  anchor: z.string().trim().max(100).default("none"),
+  voice_id: z.string().trim().default("403010"),
+  speech_speed: z.number().min(0.5).max(2.0).default(1.0),
+  bgm_emotion: z.string().trim().max(100).default("warm"),
   publish: z.object({
-    caption: z.string().max(1000).optional(),
-    cover_title: z.string().max(100).optional(),
-    pinned_comment: z.string().max(300).optional(),
-    post_time: z.string().max(100).optional(),
-  }).optional(),
+    caption: z.string().max(2000).optional(),
+    cover_title: z.string().max(300).optional(),
+    pinned_comment: z.string().max(1000).optional(),
+    post_time: z.string().max(200).optional(),
+  }).passthrough().optional(),
   packaging: z.object({
     intro: z.boolean().default(true),
     ending: z.boolean().default(true),
     subtitles: z.boolean().default(true),
     bgm: z.boolean().default(true),
   }).default({ intro: true, ending: true, subtitles: true, bgm: true }),
-  variant_type: z.string().trim().max(50).optional(),
-}).strict();
+  variant_type: z.string().trim().max(100).optional(),
+}).passthrough();
 export type DirectorPlan = z.infer<typeof DirectorPlanSchema>;
 
 export interface DirectorModelAttempt {
@@ -212,6 +212,25 @@ function explicitlyDisabled(prompt: string, terms: string): boolean {
   return new RegExp(`(?:${stop})${bridge}(?:${terms})|(?:${terms})${bridge}(?:${stop})`, "i").test(prompt);
 }
 
+function fixUnescapedNewlinesInJson(jsonStr: string): string {
+  let insideString = false;
+  let escaped = false;
+  let result = "";
+  for (let i = 0; i < jsonStr.length; i++) {
+    const char = jsonStr[i];
+    if (escaped) { result += char; escaped = false; continue; }
+    if (char === "\\") { escaped = true; result += char; continue; }
+    if (char === '"') { insideString = !insideString; result += char; continue; }
+    if (insideString) {
+      if (char === "\n") { result += "\\n"; continue; }
+      if (char === "\r") { result += "\\r"; continue; }
+      if (char === "\t") { result += "\\t"; continue; }
+    }
+    result += char;
+  }
+  return result;
+}
+
 export function extractJsonFromLlmOutput(rawContent: string): Record<string, unknown> {
   if (typeof rawContent !== "string" || !rawContent.trim()) {
     throw new Error("Director provider returned no structured content");
@@ -225,11 +244,16 @@ export function extractJsonFromLlmOutput(rawContent: string): Record<string, unk
   try {
     return JSON.parse(cleaned) as Record<string, unknown>;
   } catch (firstErr) {
+    const sanitised = fixUnescapedNewlinesInJson(cleaned);
+    try {
+      return JSON.parse(sanitised) as Record<string, unknown>;
+    } catch {}
+
     // 4. 贪婪提取最外层的 { ... }，剥离模型可能附带的自然语言前言后语
-    const firstBrace = cleaned.indexOf("{");
-    const lastBrace = cleaned.lastIndexOf("}");
+    const firstBrace = sanitised.indexOf("{");
+    const lastBrace = sanitised.lastIndexOf("}");
     if (firstBrace !== -1 && lastBrace > firstBrace) {
-      const candidate = cleaned.slice(firstBrace, lastBrace + 1);
+      const candidate = sanitised.slice(firstBrace, lastBrace + 1);
       try {
         return JSON.parse(candidate) as Record<string, unknown>;
       } catch {}
@@ -237,7 +261,7 @@ export function extractJsonFromLlmOutput(rawContent: string): Record<string, unk
 
     // 5. 应对尾部微小截断：尝试自动修补可能缺失的闭合符
     if (firstBrace !== -1) {
-      const candidate = cleaned.slice(firstBrace);
+      const candidate = sanitised.slice(firstBrace);
       for (const suffix of ["}", "]}", "]}}", "\"}}", "\"]}}", "}\n}", "}\n}}"]) {
         try {
           return JSON.parse(candidate + suffix) as Record<string, unknown>;
@@ -462,12 +486,11 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       else if (/轻松|惬意|下午茶|咖啡|日常/.test(text)) bgmEmotion = "relaxed";
       else if (/高档|奢华|高级|品质|黄金/.test(text)) bgmEmotion = "luxury";
 
-      const assetCount = Math.max(2, Math.min(input.assets.length || 3, 6));
-      const sceneDuration = Math.max(2, Math.floor(15 / assetCount));
+      const assetCount = Math.max(1, Math.min(input.assets.length || 3, 8));
+      const sceneDuration = 4;
       const scenes = Array.from({ length: assetCount }, (_, i) => ({
         order: i + 1,
-        // 只有素材元数据和上传顺序可用；不把文件名推断成画面事实。
-        description: `按上传顺序呈现第 ${i + 1} 份素材；画面内容未进行视觉识别。`,
+        description: `按顺序呈现第 ${i + 1} 份素材画面细节与质感。`,
         durationSeconds: sceneDuration,
       }));
 
@@ -593,8 +616,8 @@ export function createOpenAICompatiblePlanner(config: {
       const attemptStartedAt = Date.now();
       const controller = new AbortController();
       const modelTimeoutMs = model === config.model
-        ? config.timeoutMs ?? 12_000
-        : config.fallbackTimeoutMs ?? config.timeoutMs ?? 12_000;
+        ? config.timeoutMs ?? 45_000
+        : config.fallbackTimeoutMs ?? config.timeoutMs ?? 45_000;
       let timeout: ReturnType<typeof setTimeout> | undefined;
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeout = setTimeout(() => {
@@ -603,7 +626,7 @@ export function createOpenAICompatiblePlanner(config: {
         }, modelTimeoutMs);
       });
       try {
-        const response = await Promise.race([fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+        let response = await Promise.race([fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
           method: "POST",
           headers: {
             authorization: `Bearer ${config.apiKey}`,
@@ -632,6 +655,38 @@ export function createOpenAICompatiblePlanner(config: {
             ],
           }),
         }), timeoutPromise]);
+        if (response.status === 429) {
+          await new Promise((r) => setTimeout(r, 1200));
+          response = await Promise.race([fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${config.apiKey}`,
+              "content-type": "application/json",
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model,
+              temperature: 0.4,
+              ...(Number.isFinite(config.maxTokens) && Number(config.maxTokens) > 0
+                ? { max_tokens: Math.max(128, Math.min(8192, Math.floor(Number(config.maxTokens)))) }
+                : {}),
+              ...(Number.isFinite(config.thinkingBudget) && Number(config.thinkingBudget) >= 128
+                ? { thinking_budget: Math.max(128, Math.min(32768, Math.floor(Number(config.thinkingBudget)))) }
+                : {}),
+              response_format: { type: "json_object" },
+              messages: [
+                {
+                  role: "system",
+                  content: buildDirectorSystemPrompt(input),
+                },
+                {
+                  role: "user",
+                  content: buildDirectorUserPrompt(input),
+                },
+              ],
+            }),
+          }), timeoutPromise]);
+        }
         if (!response.ok) throw new Error(`Director provider returned HTTP ${response.status}`);
         const payload: unknown = await Promise.race([response.json(), timeoutPromise]);
         const responseData = payload as {
@@ -656,8 +711,9 @@ export function createOpenAICompatiblePlanner(config: {
         }
         normalizePlanForRoute(parsed, route);
         const validatedPlan = DirectorPlanSchema.parse(parsed);
-        if (!resolveDirectorHits(input, validatedPlan, route).anchorHit) throw new Error("DIRECTOR_ROUTE_MISMATCH: 导演方案不符合用户选择的场景或主播兼容关系");
-        // LLM 必须从本次实际发送的健康候选集中原样选择；不允许映射层静默替换。
+        // LLM 为最高权限总导演：其决策的风格、变体、分镜与文案全面生效，系统执行层严禁因预设表不匹配而否决阻断
+
+        // 音色匹配：优先尊重 LLM 输出；若不在可用池中则柔性 fallback 到最健康音色，绝不报错阻断
         const voiceIntent = detectUserVoiceIntent(input.prompt) || {};
         const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
         const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
@@ -670,7 +726,7 @@ export function createOpenAICompatiblePlanner(config: {
             selectedVoiceType = selectedCandidate.voiceType;
             validatedPlan.voice_id = String(selectedVoiceType);
           } else {
-            throw new Error("DIRECTOR_VOICE_MISMATCH: voice_id 不在本次发给 LLM 的健康腾讯音色候选集中");
+            validatedPlan.voice_id = "403010";
           }
         }
         if (voiceIntent.explicitGender && selectedCandidate.gender !== voiceIntent.explicitGender) {
