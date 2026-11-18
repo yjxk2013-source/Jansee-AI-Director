@@ -47,7 +47,7 @@ const LOCAL_PERSONA_MD = safeReadFile("director-local.md");
 const STORYBOARD_DIRECTOR_MD = safeReadFile("storyboard-director.md");
 const PUBLISH_RULES_MD = safeReadFile("publish-rules.md");
 // Keep global constitution principles, excluding its legacy JSON schema (V4 owns the output contract).
-const CONSTITUTION_RULES_MD = CONSTITUTION_MD.split(/^# ==================== 2\..*$/m)[0]!.split(/\r?\n/).filter((line) => !/^[1357]\./.test(line.trim())).join("\n").trim();
+const CONSTITUTION_RULES_MD = CONSTITUTION_MD.split(/^# ==================== 2\..*$/m)[0]!.trim();
 // Add storyboard constraints without the legacy output schema.
 const STORYBOARD_CORE_MD = STORYBOARD_DIRECTOR_MD.split(/^# ==================== 3\..*$/m)[0]!.trim();
 
@@ -267,26 +267,48 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     JSON.stringify({
       operation: "standard 或 video-slice 或 keep-original",
       sliceSeconds: 20,
-      title: "画面视觉主标题（4~6字最佳的凝练高奢短语，如「素履以往」「手作咖啡」「现烤蛋挞」，字数越少排版越大气高级，严禁冗长句子，严禁复制发布标题）",
-      site: "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，必须保留并提供）",
+      title: "画面视觉主标题（4~6字最佳的凝炼高奢短语，如「素履以往」「手作咖啡」「现烤蛋挞」，字数越少排版越大气高级，严禁冗长句子，严禁复制发布标题）",
+      subtitle: "成片副标题/说明钩子（10字内短句，与底部说明行互补）",
+      site: "全片英文署名/英文品牌装饰槽位（1~3个大写英文单词，高奢版面核心视觉元素，如「SILK SLEEPWEAR」「PURE SILK」「JANSEE STUDIO」等，系统执行层100%保留）",
+      layout_id: "仅图片成片场景使用：从以下5套黑曜石高奢版式中选1个（layout_t1 / layout_t2 / layout_t3 / layout_t4 / layout_t5；视频场景填空字符串）",
+      pairing_id: "仅图片成片场景使用：字体配对ID（modern-editorial / swiss-grid / gallery-catalog / literary-light / oriental-vertical / playful-round / classic-serif / retro-signboard；留空则系统自适应）",
+      ending_id: "片尾收束卡ID（从15款高奢结尾卡中选1款，如 cta_s1_ghost / cta_s2_hairline / cta_l1_pillar / cta_p1_hairline 等）",
+      climax_index: 1,
       concept: "结合变体与主播风格的情绪创作阐述（20~100字）",
       note: "版式底部点睛说明行（6~16字，东方极简/品牌高奢短句，如「东方草本 匠心慢熬」「天然材质 触手生温」「寻味山野 一席清欢」，严禁句号，严禁复述旁白原文）",
       durationSeconds: 24,
       narration: "完整的中文口播旁白原话（40~120字，必须由对应素材数量的N句精炼台词组成，第一句必须为黄金3秒抓人钩子，去播音腔，绝不复述用户制作指令）",
+      shots: [
+        {
+          asset: 1,
+          line: "第1镜精准口播台词原话（与视觉画面紧密对应）",
+          motion: "该镜运镜方式（zoom_in / zoom_out / pan / rise_up / sweep_lr）",
+          pause_after: 0.4,
+          side_typo: "第1镜画面侧边英文排版装饰标尺（1~3个大写英文单词，如「100% PURE SILK」「MULBERRY SILK」，必须提供）",
+        },
+        {
+          asset: 2,
+          line: "第2镜精准口播台词原话（与视觉画面紧密对应）",
+          motion: "该镜运镜方式（zoom_in / zoom_out / pan / rise_up / sweep_lr）",
+          pause_after: 0.4,
+          side_typo: "第2镜画面侧边英文排版装饰标尺（1~3个大写英文单词，如「HEAVYWEIGHT SILK」「NATURAL DRAPE」，必须提供）",
+        },
+      ],
       scenes: [
         {
           order: 1,
           description: "第1个镜头的视觉焦点与运镜节奏安排",
           durationSeconds: 4,
-          side_typo: "第1镜画面英文排版装饰标尺（1~3个大写英文单词，如「100% PURE SILK」「MULBERRY SILK」，必须提供）",
+          side_typo: "第1镜画面英文排版装饰标尺",
         },
         {
           order: 2,
           description: "第2个镜头的视觉焦点与运镜节奏安排",
           durationSeconds: 5,
-          side_typo: "第2镜画面英文排版装饰标尺（1~3个大写英文单词，如「HEAVYWEIGHT SILK」「NATURAL DRAPE」，必须提供）",
+          side_typo: "第2镜画面英文排版装饰标尺",
         },
       ],
+      end_line: "全片最后一句口头收束旁白（视频配音专用，≤20字；图片场景填空字符串）",
       style: "简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）",
       soundtrack: "匹配主播与调性的 BGM 说明",
       anchor: isPersonal ? "none" : (scene === "local" ? "从上方实体角色中选1个填入其ID（如 shopowner、local-friend、craftsman、budget-guide；键名为 anchor）" : "从上方主播池中选1个填入其ID（如 yu-jie、b-tai、laoba-pingce 等；键名为 anchor）"),

@@ -2721,12 +2721,12 @@ function resolvePublishForWork(work: WorkItem, conversations: SavedConversation[
       if (msg.jobWorkId === work.id || (msg.jobId && msg.jobId === work.jobId)) {
         const p = msg.jobDirectorPlan?.publish as Record<string, unknown> | undefined;
         if (p && (p.caption || p.cover_title || p.pinned_comment || p.post_time)) {
-          return {
-            caption: typeof p.caption === "string" ? p.caption : undefined,
-            cover_title: typeof p.cover_title === "string" ? p.cover_title : undefined,
-            pinned_comment: typeof p.pinned_comment === "string" ? p.pinned_comment : undefined,
-            post_time: typeof p.post_time === "string" ? p.post_time : undefined,
-          };
+          const res: NonNullable<WorkItem["publish"]> = {};
+          if (typeof p.caption === "string") res.caption = p.caption;
+          if (typeof p.cover_title === "string") res.cover_title = p.cover_title;
+          if (typeof p.pinned_comment === "string") res.pinned_comment = p.pinned_comment;
+          if (typeof p.post_time === "string") res.post_time = p.post_time;
+          return res;
         }
       }
     }
@@ -2787,8 +2787,9 @@ function WorksPanel({
         const ctx = canvas.getContext("2d");
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          dataUrl = canvas.toDataURL("image/png");
-          setCoverDataUrls((prev) => ({ ...prev, [workId]: dataUrl }));
+          const generatedUrl = canvas.toDataURL("image/png");
+          dataUrl = generatedUrl;
+          setCoverDataUrls((prev) => ({ ...prev, [workId]: generatedUrl }));
         }
       } catch {
         // ignore

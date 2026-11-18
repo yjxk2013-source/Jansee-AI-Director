@@ -426,7 +426,7 @@ test("explicit creation scene selects isolated director routes under the Constit
   assert.doesNotMatch(personal, /yu-jie|laoba-pingce|b-tai|shopowner|local-friend|craftsman|budget-guide/);
   assert.match(personal, /\"anchor\": \"none\"/);
   assert.match(online, /Constitution Director owns global rules/);
-  assert.doesNotMatch(online, /layout_id/);
+  assert.match(online, /layout_id/);
 });
 
 test("extractJsonFromLlmOutput resiliently extracts structured JSON across reasoning tags, prefixes and mild truncations", () => {

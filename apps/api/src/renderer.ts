@@ -48,6 +48,7 @@ export interface VideoDubEngineInput {
   cut: Record<string, unknown>;
   voiceId: string;
   scene: string;
+  endingId?: string | undefined;
 }
 
 export interface VideoDubEngineResult {
@@ -140,6 +141,10 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             // 版式底部说明行（cut.subtitle → T1–T5 版式 note 槽）：由导演方案 note 字段提供，完整保留
             subtitle: typeof plan?.note === "string" ? plan.note.trim().slice(0, 100) : "",
             site: effectiveSite,
+            layout_id: typeof plan?.layout_id === "string" && plan.layout_id.trim() ? plan.layout_id.trim() : undefined,
+            pairing_id: typeof plan?.pairing_id === "string" && plan.pairing_id.trim() ? plan.pairing_id.trim() : undefined,
+            ending_id: typeof plan?.ending_id === "string" && plan.ending_id.trim() ? plan.ending_id.trim() : undefined,
+            climax_index: typeof plan?.climax_index === "number" ? plan.climax_index : undefined,
             bgm_emotion: typeof plan?.bgm_emotion === "string" ? plan.bgm_emotion : "warm",
             bgm_on: (plan?.packaging as Record<string, unknown> | undefined)?.bgm !== false,
             speech_speed: speechSpeed,
@@ -149,17 +154,34 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             shots: assets.map((_, index) => {
               const sceneItem = scenesList[index];
               const shotItem = shotsList[index];
+              // 优先采用 LLM 导演指定的每镜口播台词，绝不无端用正则重切覆盖！
+              const directLine = (typeof shotItem?.line === "string" && shotItem.line.trim())
+                ? shotItem.line.trim()
+                : (typeof sceneItem?.line === "string" && sceneItem.line.trim())
+                  ? sceneItem.line.trim()
+                  : shotLines[index] || "";
+              // 优先采用 LLM 导演指定的运镜决策
+              const requestedMotion = (typeof shotItem?.motion === "string" && shotItem.motion.trim())
+                ? shotItem.motion.trim()
+                : (typeof sceneItem?.motion === "string" && sceneItem.motion.trim())
+                  ? sceneItem.motion.trim()
+                  : (index % 2 === 0 ? "zoom_in" : "zoom_out");
               const customTypo = (typeof sceneItem?.side_typo === "string" && sceneItem.side_typo.trim())
                 ? sceneItem.side_typo.trim()
                 : (typeof shotItem?.side_typo === "string" && shotItem.side_typo.trim())
                   ? shotItem.side_typo.trim()
                   : effectiveSite;
+              const isClimax = (typeof shotItem?.climax === "boolean")
+                ? shotItem.climax
+                : (typeof plan?.climax_index === "number")
+                  ? plan.climax_index === index + 1
+                  : index === assets.length - 1;
               return {
                 asset: index + 1,
-                line: shotLines[index] || "",
-                motion: index % 2 === 0 ? "zoom_in" : "zoom_out",
+                line: directLine,
+                motion: requestedMotion,
                 side_typo: customTypo,
-                climax: index === assets.length - 1,
+                climax: isClimax,
               };
             }),
           };
@@ -170,6 +192,8 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             cut,
             voiceId,
             scene: renderScene,
+            layoutId: typeof plan?.layout_id === "string" && plan.layout_id.trim() ? plan.layout_id.trim() : undefined,
+            pairingId: typeof plan?.pairing_id === "string" && plan.pairing_id.trim() ? plan.pairing_id.trim() : undefined,
             onStage: (e: { progress?: number }) => {
               if (typeof e?.progress === "number" && onProgress) {
                 const scaled = Math.min(89, Math.max(50, 50 + Math.round(e.progress * 0.39)));
@@ -214,14 +238,25 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         try {
           const scene = renderScene;
           const rawSentences = narration.split(/(?<=[。！？；])/).map((s) => s.trim()).filter(Boolean);
-          const dubShots = (rawSentences.length > 1 ? rawSentences : [narration]).map((line, idx, arr) => ({
-            line,
-            pause_after: idx === arr.length - 1 ? 0.25 : 0.4,
-          }));
+          const shotsList = Array.isArray(plan?.shots) ? (plan.shots as Array<Record<string, unknown>>) : [];
+          // 优先采用 LLM 导演指定的台词分段与呼吸停顿节奏，绝不机械抹杀 pause_after
+          const dubShots = (shotsList.length > 0 && shotsList.some((s) => typeof s?.line === "string" && s.line.trim()))
+            ? shotsList.map((s, idx, arr) => ({
+                line: typeof s?.line === "string" ? s.line.trim() : "",
+                pause_after: typeof s?.pause_after === "number" && s.pause_after >= 0
+                  ? Math.min(2.0, Number(s.pause_after))
+                  : (idx === arr.length - 1 ? 0.25 : 0.4),
+              })).filter((s) => s.line)
+            : (rawSentences.length > 1 ? rawSentences : [narration]).map((line, idx, arr) => ({
+                line,
+                pause_after: idx === arr.length - 1 ? 0.25 : 0.4,
+              }));
+          const effectiveSite = (typeof plan?.site === "string" && plan.site.trim()) ? plan.site.trim() : "JANSEE";
           const cut: Record<string, unknown> = {
             title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 60),
             intro_title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 60),
-            intro_en: (typeof plan?.site === "string" && plan.site.trim()) ? plan.site.trim() : "JANSEE",
+            intro_en: effectiveSite,
+            site: effectiveSite,
             intro_note: typeof plan?.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 100) : "AI DIRECTOR",
             shots: dubShots,
             bgm_emotion: typeof plan?.bgm_emotion === "string" ? plan.bgm_emotion : "warm",
@@ -230,6 +265,7 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             intro_on: (plan?.packaging as Record<string, unknown> | undefined)?.intro !== false,
             ending_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.ending, job.prompt, "结尾|片尾"),
             subtitles_on: (plan?.packaging as Record<string, unknown> | undefined)?.subtitles !== false,
+            ending_id: typeof plan?.ending_id === "string" && plan.ending_id.trim() ? plan.ending_id.trim() : undefined,
             ...(typeof plan?.end_line === "string" ? { end_line: plan.end_line } : {}),
           };
           const engine = options.videoDubEngine ?? (produceVideoDub as VideoDubEngine);
@@ -240,6 +276,7 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             cut,
             voiceId,
             scene,
+            endingId: typeof plan?.ending_id === "string" && plan.ending_id.trim() ? plan.ending_id.trim() : undefined,
           });
           const stored = await options.storage.putFile(outputKey, result.outputPath);
           const measuredSize = probeVideoSize(result.outputPath);

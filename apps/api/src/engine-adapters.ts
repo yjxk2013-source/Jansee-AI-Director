@@ -57,20 +57,29 @@ const storyboardEngine: ProductionEngine = {
     }
     const warnings: string[] = [];
     const rawNarration = typeof plan.narration === "string" ? plan.narration.trim() : "";
+    const scenesList = Array.isArray(plan.scenes) ? (plan.scenes as Array<Record<string, unknown>>) : [];
+    const shotsList = Array.isArray(plan.shots) ? (plan.shots as Array<Record<string, unknown>>) : [];
     let shotTexts: string[] = [];
-    if (!keepOriginal && rawNarration) {
-      const sentences = rawNarration.split(/(?<=[。！？；，、])/).map((part) => part.trim()).filter(Boolean);
-      while (sentences.length < videoAssets.length) {
-        const longestIndex = sentences.reduce((best, part, index) => part.length > sentences[best]!.length ? index : best, 0);
-        const longest = sentences[longestIndex] || rawNarration;
-        const splitAt = Math.max(1, Math.floor(longest.length / 2));
-        sentences.splice(longestIndex, 1, longest.slice(0, splitAt), longest.slice(splitAt));
+    if (!keepOriginal) {
+      // 优先采用 LLM 导演规划的每镜台词，绝不无故重切覆盖
+      if (shotsList.length >= videoAssets.length && shotsList.some((s) => typeof s?.line === "string" && s.line.trim())) {
+        shotTexts = videoAssets.map((_, i) => typeof shotsList[i]?.line === "string" ? String(shotsList[i]!.line).trim() : "");
+      } else if (scenesList.length >= videoAssets.length && scenesList.some((s) => typeof s?.description === "string" && s.description.trim())) {
+        shotTexts = videoAssets.map((_, i) => typeof scenesList[i]?.description === "string" ? String(scenesList[i]!.description).trim() : "");
+      } else if (rawNarration) {
+        const sentences = rawNarration.split(/(?<=[。！？；，、])/).map((part) => part.trim()).filter(Boolean);
+        while (sentences.length < videoAssets.length) {
+          const longestIndex = sentences.reduce((best, part, index) => part.length > sentences[best]!.length ? index : best, 0);
+          const longest = sentences[longestIndex] || rawNarration;
+          const splitAt = Math.max(1, Math.floor(longest.length / 2));
+          sentences.splice(longestIndex, 1, longest.slice(0, splitAt), longest.slice(splitAt));
+        }
+        shotTexts = Array.from({ length: videoAssets.length }, (_, index) => {
+          const start = Math.floor(index * sentences.length / videoAssets.length);
+          const end = Math.floor((index + 1) * sentences.length / videoAssets.length);
+          return sentences.slice(start, Math.max(start + 1, end)).join("");
+        });
       }
-      shotTexts = Array.from({ length: videoAssets.length }, (_, index) => {
-        const start = Math.floor(index * sentences.length / videoAssets.length);
-        const end = Math.floor((index + 1) * sentences.length / videoAssets.length);
-        return sentences.slice(start, Math.max(start + 1, end)).join("");
-      });
     }
 
     const shots = await Promise.all(videoAssets.map(async (asset, index) => ({
@@ -95,12 +104,13 @@ const storyboardEngine: ProductionEngine = {
       const canvas = canvasFor(context.aspectRatio);
       const introPath = path.join(context.taskDir, "intro.png");
       let introFile: string | undefined;
+      const effectiveSite = typeof plan.site === "string" && plan.site.trim() ? plan.site.trim() : "JANSEE";
       if (packagingEnabled(packaging.intro, context.prompt, "开场|片头")) {
         try {
           renderIntroPng({
             title: String(plan.title || "JANSEE"),
-            brandEn: "JANSEE",
-            site: "JANSEE",
+            brandEn: effectiveSite,
+            site: effectiveSite,
             note: typeof plan.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
             idx: "JANSEE FILM",
             width: canvas.width,
@@ -134,7 +144,8 @@ const storyboardEngine: ProductionEngine = {
           taskId: context.jobId,
           scene: sceneForPrompt(context.prompt),
           brandZh: typeof plan.title === "string" && plan.title.trim() ? plan.title.trim().slice(0, 24) : "简兮",
-          brandEn: "JANSEE",
+          brandEn: effectiveSite,
+          endingId: typeof plan.ending_id === "string" && plan.ending_id.trim() ? plan.ending_id.trim() : undefined,
         });
         if (!tailed) warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
       }
@@ -184,12 +195,13 @@ const storyboardEngine: ProductionEngine = {
     const canvas = canvasFor(context.aspectRatio);
     const introPath = path.join(context.taskDir, "intro.png");
     let introFile: string | undefined;
+    const effectiveSite = typeof plan.site === "string" && plan.site.trim() ? plan.site.trim() : "JANSEE";
     if (packagingEnabled(packaging.intro, context.prompt, "开场|片头")) {
       try {
         renderIntroPng({
           title: String(plan.title || "JANSEE"),
-          brandEn: "JANSEE",
-          site: "JANSEE",
+          brandEn: effectiveSite,
+          site: effectiveSite,
           note: typeof plan.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
           idx: "JANSEE FILM",
           width: canvas.width,
@@ -233,7 +245,8 @@ const storyboardEngine: ProductionEngine = {
         taskId: context.jobId,
         scene: sceneForPrompt(context.prompt),
         brandZh: typeof plan.title === "string" && plan.title.trim() ? plan.title.trim().slice(0, 24) : "简兮",
-        brandEn: "JANSEE",
+        brandEn: effectiveSite,
+        endingId: typeof plan.ending_id === "string" && plan.ending_id.trim() ? plan.ending_id.trim() : undefined,
       });
       if (!tailed) {
         warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");

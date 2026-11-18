@@ -66,20 +66,37 @@ export const DirectorPlanSchema = z.object({
   operation: z.enum(["standard", "video-slice", "keep-original"]).default("standard"),
   sliceSeconds: z.number().int().min(5).max(120).default(20),
   title: z.string().trim().min(1).max(120),
+  subtitle: z.string().trim().max(120).optional(),
   site: z.string().trim().max(100).optional(),
-  concept: z.string().trim().min(1).max(2000),
-  durationSeconds: z.number().int().min(4).max(180),
+  layout_id: z.string().trim().max(100).optional(),
+  pairing_id: z.string().trim().max(100).optional(),
+  ending_id: z.string().trim().max(100).optional(),
+  climax_index: z.number().int().min(1).max(24).optional(),
+  concept: z.string().trim().max(2000).optional().default("基于简兮成熟 AI 导演引擎，选用官方推荐风格叙事"),
+  durationSeconds: z.number().min(4).max(180),
   narration: z.string().trim().max(3000).optional(),
   note: z.string().trim().max(100).optional(),
-  scenes: z.array(z.object({
-    order: z.number().int().positive(),
-    description: z.string().trim().min(1).max(500),
-    durationSeconds: z.number().int().min(1).max(60),
+  end_line: z.string().trim().max(200).optional(),
+  shots: z.array(z.object({
+    asset: z.number().int().positive().optional(),
+    line: z.string().trim().max(500).optional(),
+    motion: z.string().trim().max(100).optional(),
+    pause_after: z.number().min(0).max(10).optional(),
     side_typo: z.string().trim().max(100).optional(),
+    climax: z.boolean().optional(),
+  }).passthrough()).optional(),
+  scenes: z.array(z.object({
+    order: z.number().int().positive().optional(),
+    description: z.string().trim().max(500).optional(),
+    durationSeconds: z.number().min(1).max(60).optional(),
+    side_typo: z.string().trim().max(100).optional(),
+    motion: z.string().trim().max(100).optional(),
+    line: z.string().trim().max(500).optional(),
+    pause_after: z.number().min(0).max(10).optional(),
   }).passthrough()).min(1).max(24),
-  style: z.string().trim().max(200),
-  soundtrack: z.string().trim().max(200),
-  anchor: z.string().trim().max(100),
+  style: z.string().trim().max(200).optional().default("简兮商业视觉流"),
+  soundtrack: z.string().trim().max(200).optional().default("情绪曲目匹配商业视觉风格"),
+  anchor: z.string().trim().max(100).optional().default("shopowner"),
   voice_id: z.string().trim().regex(/^\d{4,9}$/, "voice_id 必须由导演明确选择腾讯云真实 VoiceType 数字 ID"),
   speech_speed: z.number().min(0.85).max(1.25),
   bgm_emotion: z.string().trim().max(100).default("warm"),
@@ -330,19 +347,23 @@ export function cleanUserPrompt(rawText: string): string {
     .trim();
 }
 
-function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorRouteResolution): void {
+export function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorRouteResolution): void {
   // 渲染底层专用字段防御清理：大模型输出若带底层 fps 则剥离，防止 schema 拒绝
   if ("fps" in parsed) {
     delete parsed["fps"];
   }
 
   // 1. 标题与说明行容错清理（防大模型带系统标签，保留最高上限）
-  if (typeof parsed.title === "string") {
-    parsed.title = cleanUserPrompt(parsed.title).slice(0, 120).trim();
-    if (!parsed.title) parsed.title = "品质精选";
+  if (typeof parsed.title !== "string" || !parsed.title.trim()) {
+    parsed.title = "品质精选";
+  } else {
+    parsed.title = cleanUserPrompt(parsed.title).slice(0, 120).trim() || "品质精选";
   }
   if (typeof parsed.note === "string") {
     parsed.note = cleanUserPrompt(parsed.note).slice(0, 100).trim();
+  }
+  if (typeof parsed.subtitle === "string") {
+    parsed.subtitle = cleanUserPrompt(parsed.subtitle).slice(0, 120).trim();
   }
   // 全片英文署名/装饰标尺（黑曜石高奢版式核心）
   if (typeof parsed.site === "string" && parsed.site.trim()) {
@@ -351,33 +372,86 @@ function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorR
     parsed.site = "JANSEE";
   }
 
-  // 2. 分镜容错与补齐（彻底尊重 LLM 的时长决策，严禁机械固定为 2 秒或死板平分 15 秒）
-  if (Array.isArray(parsed.scenes)) {
-    const rawTotalDuration = typeof parsed.durationSeconds === "number" && !isNaN(parsed.durationSeconds) && parsed.durationSeconds > 0
-      ? parsed.durationSeconds
-      : null;
-    const count = parsed.scenes.length || 1;
-    // 若单镜漏时长且无总时长，保底默认 4 秒，绝不给 2 秒这种闪切
-    const defaultPerScene = rawTotalDuration ? Math.max(3, Math.min(30, Math.round(rawTotalDuration / count))) : 4;
-    parsed.scenes = parsed.scenes.map((scene: unknown, index: number) => {
-      const s = (scene && typeof scene === "object") ? (scene as Record<string, unknown>) : {};
-      const order = typeof s.order === "number" && s.order > 0 ? s.order : index + 1;
-      const description = typeof s.description === "string" && s.description.trim()
-        ? s.description.trim().slice(0, 500)
-        : `第 ${index + 1} 镜头视觉呈现`;
-      // LLM 给出的分镜时长 100% 信任采纳
-      const dur = typeof s.durationSeconds === "number" && !isNaN(s.durationSeconds) && s.durationSeconds > 0
-        ? Math.max(1, Math.min(60, Math.round(s.durationSeconds)))
-        : defaultPerScene;
-      // 黑曜石英文排版标尺：LLM 给出则原样保留
-      const sideTypo = typeof s.side_typo === "string" && s.side_typo.trim()
-        ? s.side_typo.trim().slice(0, 100)
-        : undefined;
-      return { ...s, order, description, durationSeconds: dur, ...(sideTypo ? { side_typo: sideTypo } : {}) };
+  // 总导演高阶视听决策字段透传与容错保留
+  if (typeof parsed.anchor_id === "string" && parsed.anchor_id.trim() && (!parsed.anchor || parsed.anchor === "shopowner")) {
+    parsed.anchor = parsed.anchor_id.trim();
+  }
+  if (typeof parsed.layout_id === "string") parsed.layout_id = parsed.layout_id.trim();
+  if (typeof parsed.pairing_id === "string") parsed.pairing_id = parsed.pairing_id.trim();
+  if (typeof parsed.ending_id === "string") parsed.ending_id = parsed.ending_id.trim();
+  if (typeof parsed.end_line === "string") parsed.end_line = parsed.end_line.trim().slice(0, 200);
+  if (typeof parsed.climax_index === "number" && !isNaN(parsed.climax_index)) {
+    parsed.climax_index = Math.max(1, Math.round(parsed.climax_index));
+  }
+
+  // 2. 分镜与台词对齐（兼容 LLM 输出 shots 或 scenes，双向对齐，100% 信任并保留 LLM 的分镜台词决策）
+  if (Array.isArray(parsed.shots) && parsed.shots.length > 0 && (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0)) {
+    parsed.scenes = parsed.shots.map((shot: unknown, index: number) => {
+      const s = (shot && typeof shot === "object") ? (shot as Record<string, unknown>) : {};
+      const order = typeof s.asset === "number" && s.asset > 0 ? s.asset : index + 1;
+      const line = typeof s.line === "string" ? s.line.trim() : "";
+      const desc = line || `第 ${index + 1} 镜头视觉呈现`;
+      const dur = typeof s.durationSeconds === "number" && s.durationSeconds > 0 ? s.durationSeconds : 4;
+      return {
+        order,
+        description: desc,
+        line,
+        durationSeconds: dur,
+        ...(typeof s.side_typo === "string" ? { side_typo: s.side_typo.trim() } : {}),
+        ...(typeof s.motion === "string" ? { motion: s.motion.trim() } : {}),
+        ...(typeof s.pause_after === "number" ? { pause_after: s.pause_after } : {}),
+      };
     });
-    // 若 LLM 未单独指定总时长，全片时长自动根据分镜时长求和
-    if (!rawTotalDuration) {
-      parsed.durationSeconds = (parsed.scenes as Array<{ durationSeconds: number }>).reduce((sum, s) => sum + s.durationSeconds, 0);
+  } else if (Array.isArray(parsed.scenes) && parsed.scenes.length > 0 && (!Array.isArray(parsed.shots) || parsed.shots.length === 0)) {
+    parsed.shots = parsed.scenes.map((scene: unknown, index: number) => {
+      const s = (scene && typeof scene === "object") ? (scene as Record<string, unknown>) : {};
+      const asset = typeof s.order === "number" && s.order > 0 ? s.order : index + 1;
+      const line = typeof s.line === "string" ? s.line.trim() : typeof s.description === "string" ? s.description.trim() : "";
+      return {
+        asset,
+        line,
+        ...(typeof s.side_typo === "string" ? { side_typo: s.side_typo.trim() } : {}),
+        ...(typeof s.motion === "string" ? { motion: s.motion.trim() } : {}),
+        ...(typeof s.pause_after === "number" ? { pause_after: s.pause_after } : {}),
+      };
+    });
+  } else if (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
+    const desc = typeof parsed.narration === "string" && parsed.narration.trim() ? parsed.narration.slice(0, 100) : "品质视觉呈现";
+    parsed.scenes = [{ order: 1, description: desc, line: desc, durationSeconds: 4, side_typo: "COLLECTION" }];
+    parsed.shots = [{ asset: 1, line: desc, side_typo: "COLLECTION" }];
+  }
+
+  // 规范化 scenes 数组并求和时长
+  const rawTotalDuration = typeof parsed.durationSeconds === "number" && !isNaN(parsed.durationSeconds) && parsed.durationSeconds > 0
+    ? parsed.durationSeconds
+    : null;
+  const count = (parsed.scenes as Array<unknown>).length || 1;
+  const defaultPerScene = rawTotalDuration ? Math.max(3, Math.min(30, Math.round(rawTotalDuration / count))) : 4;
+  parsed.scenes = (parsed.scenes as Array<unknown>).map((scene: unknown, index: number) => {
+    const s = (scene && typeof scene === "object") ? (scene as Record<string, unknown>) : {};
+    const order = typeof s.order === "number" && s.order > 0 ? s.order : index + 1;
+    const description = typeof s.description === "string" && s.description.trim()
+      ? s.description.trim().slice(0, 500)
+      : typeof s.line === "string" && s.line.trim()
+        ? s.line.trim().slice(0, 500)
+        : `第 ${index + 1} 镜头视觉呈现`;
+    const dur = typeof s.durationSeconds === "number" && !isNaN(s.durationSeconds) && s.durationSeconds > 0
+      ? Math.max(1, Math.min(60, Number(s.durationSeconds)))
+      : defaultPerScene;
+    const sideTypo = typeof s.side_typo === "string" && s.side_typo.trim()
+      ? s.side_typo.trim().slice(0, 100)
+      : undefined;
+    return { ...s, order, description, durationSeconds: dur, ...(sideTypo ? { side_typo: sideTypo } : {}) };
+  });
+  if (!rawTotalDuration) {
+    parsed.durationSeconds = (parsed.scenes as Array<{ durationSeconds: number }>).reduce((sum, s) => sum + s.durationSeconds, 0);
+  }
+
+  // 若 LLM 未单独给 narration，由各镜口播台词自动聚合而成，绝不报缺失
+  if ((!parsed.narration || typeof parsed.narration !== "string" || !parsed.narration.trim()) && Array.isArray(parsed.shots)) {
+    const lines = (parsed.shots as Array<{ line?: string }>).map((s) => typeof s?.line === "string" ? s.line.trim() : "").filter(Boolean);
+    if (lines.length > 0) {
+      parsed.narration = lines.join("。");
     }
   }
 
@@ -398,11 +472,12 @@ function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorR
     }
   }
 
-  // 4. voice_id 类型宽容转换（模型常输出数字，必须自动转为字符串 ID）
+  // 4. voice_id 类型宽容转换（提取数字，无端输入自动映射合法 ID）
   if (parsed.voice_id !== undefined && parsed.voice_id !== null) {
-    parsed.voice_id = String(parsed.voice_id).trim();
-  }
-  if (!parsed.voice_id) {
+    const rawVoice = String(parsed.voice_id).trim();
+    const digitMatch = rawVoice.match(/\d{4,9}/);
+    parsed.voice_id = digitMatch ? digitMatch[0] : "403010";
+  } else {
     parsed.voice_id = "403010";
   }
 
@@ -413,7 +488,7 @@ function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorR
     parsed.speech_speed = Math.max(0.85, Math.min(1.25, Number(parsed.speech_speed)));
   }
   if (typeof parsed.durationSeconds !== "number" || isNaN(parsed.durationSeconds) || parsed.durationSeconds < 4 || parsed.durationSeconds > 180) {
-    const totalScenesDur = Array.isArray(parsed.scenes) ? parsed.scenes.reduce((sum: number, s: any) => sum + (Number(s.durationSeconds) || 0), 0) : 15;
+    const totalScenesDur = Array.isArray(parsed.scenes) ? (parsed.scenes as Array<{ durationSeconds: number }>).reduce((sum: number, s: any) => sum + (Number(s.durationSeconds) || 0), 0) : 15;
     parsed.durationSeconds = Math.max(4, Math.min(180, totalScenesDur || 15));
   }
   if (typeof parsed.concept !== "string" || !parsed.concept.trim()) {
@@ -728,29 +803,19 @@ export function createOpenAICompatiblePlanner(config: {
         const validatedPlan = DirectorPlanSchema.parse(parsed);
         // LLM 为最高权限总导演：其决策的风格、变体、分镜与文案全面生效，系统执行层严禁因预设表不匹配而否决阻断
 
-        // 音色匹配：LLM 为最高权限总导演，其决策音色 100% 优先执行；仅在音色不可用时柔性保底
+        // 音色匹配：LLM 为最高权限总导演，其决策音色无条件优先执行；仅在腾讯云明确不存在或服务不可用时才走保底
         const voiceIntent = detectUserVoiceIntent(input.prompt) || {};
         const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
         const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
         const allowedVoiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, limit: 8, preferredTemperament });
         let selectedVoiceType = Number(validatedPlan.voice_id);
-        let selectedCandidate = allowedVoiceCandidates.find((candidate: { voiceType: number; gender?: string }) => candidate.voiceType === selectedVoiceType);
-        if (!selectedCandidate || !isTencentVoiceAvailable(selectedVoiceType)) {
+        if (!isTencentVoiceAvailable(selectedVoiceType)) {
           if (allowedVoiceCandidates.length > 0) {
-            selectedCandidate = allowedVoiceCandidates[0]!;
-            selectedVoiceType = selectedCandidate.voiceType;
+            selectedVoiceType = allowedVoiceCandidates[0]!.voiceType;
             validatedPlan.voice_id = String(selectedVoiceType);
           } else {
             validatedPlan.voice_id = "403010";
             selectedVoiceType = 403010;
-          }
-        }
-        if (voiceIntent.explicitGender && selectedCandidate && selectedCandidate.gender !== voiceIntent.explicitGender) {
-          const genderMatched = allowedVoiceCandidates.find((c: { voiceType: number; gender?: string }) => c.gender === voiceIntent.explicitGender);
-          if (genderMatched) {
-            selectedCandidate = genderMatched;
-            selectedVoiceType = genderMatched.voiceType;
-            validatedPlan.voice_id = String(selectedVoiceType);
           }
         }
         const selectedModel = typeof responseData.model === "string" ? responseData.model : model;

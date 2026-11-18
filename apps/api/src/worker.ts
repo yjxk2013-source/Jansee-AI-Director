@@ -8,7 +8,7 @@ import type { JobStore, GenerationJobRecord } from "./jobs.js";
 import type { AssetStore, AssetRecord } from "./assets.js";
 import type { OutputStore } from "./outputs.js";
 import type { BillingStore } from "./billing.js";
-import { DirectorPlanSchema, isDirectorPlanCompatible, type DirectorPlanner } from "./director.js";
+import { DirectorPlanSchema, isDirectorPlanCompatible, normalizePlanForRoute, type DirectorPlanner } from "./director.js";
 import { resolveDirectorRoute } from "./prompt-assembly.js";
 import type { ProductionEngineRegistry } from "./engine-registry.js";
 import { packagingEnabled } from "./engine-adapters.js";
@@ -154,16 +154,19 @@ export async function processJob(
       delete clientPlanRaw["_providerTelemetry"];
       delete clientPlanRaw["_telemetry"];
     }
+    const planningInput = {
+      mode: job.mode, prompt: job.prompt, aspectRatio: job.aspectRatio,
+      assets: assets.map((asset) => ({ name: asset.originalName, kind: asset.mediaType, size: asset.sizeBytes })),
+      ...(typeof activeJob.requestPayload?.variantOverride === "string" ? { variantOverride: activeJob.requestPayload.variantOverride } : {}),
+    };
+    const route = resolveDirectorRoute(planningInput);
+    if (clientPlanRaw) {
+      normalizePlanForRoute(clientPlanRaw, route);
+    }
     const clientPlanParse = clientPlanRaw ? DirectorPlanSchema.safeParse(clientPlanRaw) : null;
     const hasValidClientPlan = Boolean(clientPlanParse?.success);
     if (hasValidClientPlan) {
       const plan = clientPlanParse!.data!;
-      const planningInput = {
-        mode: job.mode, prompt: job.prompt, aspectRatio: job.aspectRatio,
-        assets: assets.map((asset) => ({ name: asset.originalName, kind: asset.mediaType, size: asset.sizeBytes })),
-        ...(typeof activeJob.requestPayload?.variantOverride === "string" ? { variantOverride: activeJob.requestPayload.variantOverride } : {}),
-      };
-      const route = resolveDirectorRoute(planningInput);
       const anchorHit = isDirectorPlanCompatible(planningInput, plan);
       const sourceTelemetry = clientProviderTelemetry && typeof clientProviderTelemetry === "object"
         ? clientProviderTelemetry as Record<string, unknown> : {};

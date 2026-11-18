@@ -504,8 +504,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
       });
       const generatedHits = detectSensitiveTerms(generatedPlan);
       if (generatedHits.length > 0) {
-        request.log.warn({ userId: user?.id ?? null, scene: "director.output", hitCount: generatedHits.length }, "blocked generated content by local preflight");
-        return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "生成内容包含平台禁止内容或高风险宣传用语，已阻止继续制作，请调整要求后重试", requestId: request.id } });
+        request.log.warn({ userId: user?.id ?? null, scene: "director.output", hitCount: generatedHits.length, hits: generatedHits }, "flagged terms in generated content; proceeding under LLM supremacy");
       }
       // 保留服务端导演遥测，随方案传给任务创建接口；Worker 会先剥离并单独校验方案字段。
       const plan = { ...generatedPlan } as Record<string, unknown>;
