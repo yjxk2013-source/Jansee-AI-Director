@@ -93,7 +93,7 @@ const databaseHost = databaseUrl ? (() => { try { return new URL(databaseUrl).ho
 if (production && databaseUrl && process.env.DATABASE_SSL !== "true" && !(databasePrivateNetwork && databaseHost === "postgres")) {
   throw new Error("Production PostgreSQL must use TLS unless DATABASE_PRIVATE_NETWORK=true and the host is the private compose postgres service");
 }
-const databasePoolMax = Math.max(1, Math.min(20, Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10) || 10));
+const databasePoolMax = Math.max(1, Math.min(50, Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10) || 10));
 const databasePool = databaseUrl ? createDatabasePool({ connectionString: databaseUrl, ssl: process.env.DATABASE_SSL === "true", maxConnections: databasePoolMax }) : undefined;
 if (production && !databasePool) throw new Error("DATABASE_URL is required for production; in-memory persistence is not permitted");
 if (production && adminEmails.length === 0 && adminPhones.length === 0) throw new Error("ADMIN_EMAILS or ADMIN_PHONES must contain at least one administrator identity in production");
