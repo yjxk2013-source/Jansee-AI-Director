@@ -25,6 +25,7 @@ import { probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 import { performAutoQc } from "@jansee/ffmpeg-kit/autoQc.mjs";
 // @ts-expect-error publish-kit is a JavaScript workspace package
 import { sanitizePublish } from "@jansee/publish-kit";
+import { prewarmAsset } from "./prewarm.js";
 
 // 事件驱动即时唤醒：新任务入库后通过此信号立即唤醒空闲 Worker，消除 0~2 秒轮询盲区
 export const jobSignal = new EventEmitter();
@@ -208,6 +209,18 @@ export async function processJob(
       ttsChars = typeof plan.narration === "string" ? Array.from(plan.narration).length : 0;
       console.info(`[jansee-director] plan reused job=${job.id} scene=${route.creationScene}/${route.sceneSource} providerMode=${String(providerTelemetry.providerMode)} selectedModel=${String(providerTelemetry.selectedModel ?? "heuristic/unreported")} fallbackUsed=${providerTelemetry.fallbackUsed === true} anchor=${plan.anchor} anchorHit=${anchorHit} variant=${String(plan.variant_type ?? "none")} voiceType=${plan.voice_id} candidates=${JSON.stringify(providerTelemetry.voiceCandidateIds ?? [])} attempts=${JSON.stringify(providerTelemetry.modelAttempts ?? [])}`);
     } else if (context.directorPlanner && !isServerValidatedSpeechCut) {
+      // [流水线预热优化]：在 Worker 跑 LLM 规划的同时，异步预热素材
+      void (async () => {
+        try {
+          for (const asset of assets) {
+            const diskPath = await storage.getFilePath(asset.storageKey).catch(() => null);
+            if (diskPath) {
+              const workDir = path.join(path.dirname(diskPath), ".prewarm");
+              prewarmAsset(asset.id, diskPath, asset.mediaType, workDir).catch(() => {});
+            }
+          }
+        } catch {}
+      })();
       const planStartedAt = Date.now();
       const plan = await context.directorPlanner.createPlan({
         mode: job.mode,

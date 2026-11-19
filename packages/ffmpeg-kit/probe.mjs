@@ -11,15 +11,26 @@ import { promisify } from 'node:util';
 import ffmpegStatic from 'ffmpeg-static';
 const execFileAsync = promisify(execFile);
 
+const probeCache = new Map();
+
 function readMediaInfo(file) {
+  if (probeCache.has(file)) {
+    return probeCache.get(file);
+  }
   try {
-    return execFileSync(ffmpegStatic, ['-i', file], {
+    const res = execFileSync(ffmpegStatic, ['-i', file], {
       encoding: 'utf8',
       stdio: ['ignore', 'ignore', 'pipe'],
       timeout: 8000, // 8秒硬超时保护：畸形/死锁媒体直接强杀，杜绝挂起 Node.js 主事件循环
     });
+    probeCache.set(file, res);
+    return res;
   } catch (e) {
-    return e?.stderr || ''; // 无输出文件时 ffmpeg 以非 0 退出，stream/Duration 信息在 stderr
+    const stderr = e?.stderr || ''; // 无输出文件时 ffmpeg 以非 0 退出，stream/Duration 信息在 stderr
+    if (stderr) {
+      probeCache.set(file, stderr);
+    }
+    return stderr;
   }
 }
 
@@ -65,6 +76,17 @@ export function probeMedia(file) {
 
 // 异步版本供 HTTP 请求使用，避免上传探测时阻塞 Node.js 事件循环。
 export async function probeMediaAsync(file) {
+  if (probeCache.has(file)) {
+    const out = probeCache.get(file);
+    const duration = /Duration:\s*(\d+):(\d{1,2}):(\d{2}(?:\.\d+)?)/.exec(out);
+    const size = /Stream #\d+:\d+.*?Video:.*?(\d{2,5})x(\d{2,5})/.exec(out);
+    return {
+      durationSec: duration ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) : NaN,
+      width: size ? Number(size[1]) : null,
+      height: size ? Number(size[2]) : null,
+      hasAudio: /Stream #\d+:\s*\d+.*audio/i.test(out),
+    };
+  }
   let out = '';
   try {
     const result = await execFileAsync(ffmpegStatic, ['-i', file], {
@@ -75,6 +97,9 @@ export async function probeMediaAsync(file) {
     out = result.stderr || '';
   } catch (error) {
     out = error?.stderr || '';
+  }
+  if (out) {
+    probeCache.set(file, out);
   }
   const duration = /Duration:\s*(\d+):(\d{1,2}):(\d{2}(?:\.\d+)?)/.exec(out);
   const size = /Stream #\d+:\d+.*?Video:.*?(\d{2,5})x(\d{2,5})/.exec(out);

@@ -26,6 +26,8 @@ import { GENERATION_COST_CREDITS } from "./billing.js";
 import { getPricingCatalog } from "./pricing.js";
 import { registerSiteAnalyticsRoutes } from "./site-analytics.js";
 import { registerConversationRoutes } from "./conversations.js";
+import path from "node:path";
+import { prewarmAsset } from "./prewarm.js";
 
 export interface AppConfig {
   allowedOrigins: string[];
@@ -495,7 +497,27 @@ export function buildApp(config: AppConfig): FastifyInstance {
     if (assetNameHits.length > 0) {
       request.log.warn({ userId: user?.id ?? null, scene: "director.assets", hitCount: assetNameHits.length }, "blocked asset name by local preflight");
       return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "素材文件名包含平台禁止内容或高风险宣传用语，请调整文件名后重试", requestId: request.id } });
-    }    try {
+    }
+
+    // [流水线预热优化]：在调用 LLM 规划（20s空窗期）的同时，并行启动底层素材的画幅/尺寸探测与封面、片尾收束卡预制
+    if (config.mediaStorage && parsed.data.assetIds && parsed.data.assetIds.length > 0) {
+      void (async () => {
+        try {
+          for (let i = 0; i < parsed.data.assetIds!.length; i++) {
+            const aId = parsed.data.assetIds![i]!;
+            const rAsset = resolvedAssets[i];
+            if (!rAsset) continue;
+            const diskPath = await config.mediaStorage!.getFilePath(`users/${user?.id || "anon"}/assets/${aId}`).catch(() => null);
+            if (diskPath) {
+              const workDir = path.join(path.dirname(diskPath), ".prewarm");
+              prewarmAsset(aId, diskPath, rAsset.kind, workDir).catch(() => {});
+            }
+          }
+        } catch {}
+      })();
+    }
+
+    try {
       const generatedPlan = await config.directorPlanner.createPlan({
         mode: parsed.data.mode,
         prompt: parsed.data.prompt,
