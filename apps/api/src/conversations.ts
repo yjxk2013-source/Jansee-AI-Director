@@ -6,7 +6,7 @@ import { withDatabaseRetry } from "./database.js";
 
 export interface ConversationRoutesOptions {
   authStore: AuthStore;
-  pool: Pool;
+  pool?: Pool;
   allowedOrigins: string[];
 }
 
@@ -28,9 +28,18 @@ function isStoredMessage(value: unknown): value is StoredMessage {
 }
 
 export function registerConversationRoutes(app: FastifyInstance, options: ConversationRoutesOptions): void {
+  // 内存兼容模式：无 PostgreSQL 时的临时对话保存
+  const inMemoryConversations = new Map<string, Array<{ id: string; title: string; updatedAt: number; messages: unknown[] }>>();
+
   app.get("/api/v1/conversations", async (request, reply) => {
     const user = await authenticatedUser(request, options.authStore);
     if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录" } });
+
+    if (!options.pool) {
+      const userConvs = inMemoryConversations.get(user.id) ?? [];
+      return reply.header("cache-control", "no-store").send({ conversations: userConvs });
+    }
+
     try {
       const result = await options.pool.query<{
         id: string;
@@ -90,6 +99,19 @@ export function registerConversationRoutes(app: FastifyInstance, options: Conver
     if (serialized.some((message) => message.length > 100_000)
       || serialized.reduce((total, message) => total + message.length, 0) > 1_500_000) {
       return reply.code(413).send({ error: { code: "CONVERSATION_TOO_LARGE", message: "单个对话内容过大，请减少历史内容后重试" } });
+    }
+
+    if (!options.pool) {
+      let userList = inMemoryConversations.get(user.id) ?? [];
+      const existingIdx = userList.findIndex((c) => c.id === id);
+      const item = { id, title, updatedAt: Date.now(), messages };
+      if (existingIdx >= 0) {
+        userList[existingIdx] = item;
+      } else {
+        userList.unshift(item);
+      }
+      inMemoryConversations.set(user.id, userList.slice(0, 30));
+      return reply.header("cache-control", "no-store").send({ saved: true, conversationId: id, messageCount: messages.length });
     }
 
     try {

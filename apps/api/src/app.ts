@@ -165,7 +165,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
       allowedOrigins: config.allowedOrigins,
     });
   }
-  if (config.authStore && config.adminPool) {
+  if (config.authStore) {
     registerConversationRoutes(app, {
       authStore: config.authStore,
       pool: config.adminPool,
