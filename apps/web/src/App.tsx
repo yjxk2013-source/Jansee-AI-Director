@@ -36,6 +36,7 @@ type ChatMessage = {
   role: "user" | "director";
   speaker?: string;
   text: string;
+  createdAt?: number;
   jobStage?: string;
   creationScene?: "online-ecommerce" | "physical-store" | "personal-creation";
   creationMode?: CreationMode;
@@ -55,6 +56,37 @@ type ChatMessage = {
   jobWorkId?: string;
 };
 
+function TypewriterText({ text, messageId, isNew }: { text: string; messageId: string; isNew: boolean }) {
+  const [displayedLength, setDisplayedLength] = useState(() => (isNew ? 0 : text.length));
+
+  useEffect(() => {
+    if (!isNew) {
+      setDisplayedLength(text.length);
+      return;
+    }
+    setDisplayedLength(0);
+    let current = 0;
+    const speed = Math.max(12, Math.min(26, Math.floor(1000 / (text.length || 1))));
+    const timer = setInterval(() => {
+      current += 1;
+      setDisplayedLength(current);
+      if (current >= text.length) {
+        clearInterval(timer);
+      }
+    }, speed);
+    return () => clearInterval(timer);
+  }, [text, isNew]);
+
+  const isTyping = isNew && displayedLength < text.length;
+
+  return (
+    <span>
+      {text.slice(0, displayedLength)}
+      {isTyping && <span className="typewriter-cursor" aria-hidden="true" />}
+    </span>
+  );
+}
+
 type SpeechResult = { 0: { transcript: string }; isFinal: boolean };
 type SpeechRecognitionLike = {
   lang: string;
@@ -72,16 +104,16 @@ type SpeechWindow = Window & {
 };
 
 const JOB_PROGRESS_LOGS: Record<string, Array<{ speaker: string; text: string }>> = {
-  queued: [{ speaker: "简兮导演", text: "已接到你的创作需求（准备中 10%），正在统筹排期与算力调度。" }],
-  inspecting: [{ speaker: "简兮美术师", text: "素材已收齐并完成画质校验（分析完成 25%），画面无损，准备进入分镜设计。" }],
-  planning: [{ speaker: "简兮导演", text: "分镜脚本与台词已规划定稿（方案进度 40%），已正式交给制作流水线。" }],
+  queued: [{ speaker: "简兮导演", text: "收到你的创作意图啦，正在为你调配算力与分镜资源，马上开始构思～" }],
+  inspecting: [{ speaker: "简兮美术师", text: "画面素材全部收齐、画质校验无损，色调与构图很棒，准备为你设计视觉节奏！" }],
+  planning: [{ speaker: "简兮导演", text: "分镜脚本与台词方案已经打磨完毕，这就正式交付制作流水线全面推进。" }],
   rendering: [
-    { speaker: "简兮剪辑师", text: "正在根据分镜编排运镜与柔和叠画转场（制作进度 55%），让画面衔接自然、节奏清晰。" },
-    { speaker: "简兮音效师", text: "正在合成超自然大模型配音与人声避让混音（制作进度 75%），声画多轨调校中。" },
-    { speaker: "简兮包装师", text: "正在整合发丝级字幕、封面与片尾细节（制作进度 88%），成片封装就绪。" },
+    { speaker: "简兮剪辑师", text: "正在顺着分镜细细编排运镜与柔和叠画，让每一帧画面的转换都自然流动。" },
+    { speaker: "简兮音效师", text: "正在渲染超自然人声配音与多轨避让混音，给画面铺上最有感染力的听觉氛围。" },
+    { speaker: "简兮包装师", text: "发丝级字幕、呼吸感版面与专属片尾正在细致压制，成片很快就能和你见面啦！" },
   ],
-  "quality-check": [{ speaker: "简兮质检师", text: "成片已生成（质检中 95%），正在逐项核验文件完整性、音轨平衡与交付合规信息。" }],
-  completed: [{ speaker: "简兮导演", text: "成片已全流程通过质检（制作完成 100%），已为你送达，请直接点击预览。" }],
+  "quality-check": [{ speaker: "简兮质检师", text: "全片合成完毕，正在做最后的画质平衡、音频平滑与合规细节核验，确保最佳呈现。" }],
+  completed: [{ speaker: "简兮导演", text: "成片已制作完成！每个镜头的节奏与质感都已就绪，快点击播放看看效果吧～" }],
 };
 
 function makeId() {
@@ -564,6 +596,7 @@ export default function App() {
                 role: "director",
                 speaker: stageLog.speaker,
                 text: stageLog.text,
+                createdAt: Date.now(),
                 jobStage: nextStatus,
                 jobStatus: nextStatus,
                 ...(nextProgress !== undefined ? { jobProgress: nextProgress } : {}),
@@ -582,7 +615,10 @@ export default function App() {
       }));
     };
     void refreshJobs();
-    const timer = window.setInterval(() => { void refreshJobs(); }, 2_000);
+    // 动态智能自适应轮询：当有任务处于渲染冲刺阶段（rendering / quality-check）时，将轮询频率从 2000ms 提高到 600ms，消除成片展示延迟
+    const hasRenderingJob = pending.some((m) => m.jobStatus === "rendering" || m.jobStatus === "quality-check" || (typeof m.jobProgress === "number" && m.jobProgress >= 70));
+    const pollInterval = hasRenderingJob ? 600 : 2_000;
+    const timer = window.setInterval(() => { void refreshJobs(); }, pollInterval);
     return () => { active = false; window.clearInterval(timer); };
   }, [conversations.map((conversation) => conversation.messages
     .filter((message) => message.jobId && (!['completed', 'failed', 'cancelled'].includes(message.jobStatus ?? '') || (message.jobStatus === 'completed' && !message.jobWorkId)))
@@ -1117,12 +1153,14 @@ export default function App() {
           // 批量赛马：方案一条 + 每版独立进度卡片（每条各自轮询各自的 jobId）。
           const planMessage: ChatMessage = {
             id: makeId(), role: "director",
-            text: "方案排好了：" + plan.title + "。" + plan.concept + " 我会按这条方案产出 " + createdJobs.length + " 版差异化成片（每版走不同的风格路线），合计消耗 " + createdJobs.length * 200 + " 积分，先做完的版本先给你看。",
+            text: "构思完成啦！为你规划了《" + plan.title + "》：" + plan.concept + " 接下来我会为你制作 " + createdJobs.length + " 版不同风格取向的成片（合计消耗 " + createdJobs.length * 200 + " 积分），哪个版本最先做好就第一时间发给你～",
+            createdAt: Date.now(),
             plan: planList,
           };
           const versionMessages: ChatMessage[] = createdJobs.map((job, index) => ({
             id: makeId(), role: "director",
-            text: "第 " + (index + 1) + "/" + createdJobs.length + " 版开始制作，做好了直接发给你。",
+            text: "第 " + (index + 1) + "/" + createdJobs.length + " 版已开工，做好了直接发给你。",
+            createdAt: Date.now(),
             jobId: job.id,
             jobStatus: job.status,
             jobProgress: job.progress,
@@ -1135,7 +1173,8 @@ export default function App() {
         } else {
           const directorMessage: ChatMessage = {
             id: makeId(), role: "director",
-            text: "方案排好了：" + plan.title + "。" + plan.concept + " 我现在就开始制作，做好了直接发给你（本次制作消耗 200 积分）。",
+            text: "构思完成啦！为你规划了《" + plan.title + "》：" + plan.concept + " 我现在就带领团队全力制作，做好了直接发在对话里（本次制作消耗 200 积分）～",
+            createdAt: Date.now(),
             plan: planList,
             jobId: createdJobs[0]!.id,
             jobStatus: createdJobs[0]!.status,
@@ -1175,7 +1214,8 @@ export default function App() {
         const previewSite = (plan as Record<string, unknown>).site;
         const directorMessage: ChatMessage = {
           id: makeId(), role: "director",
-          text: "方案排好了：" + plan.title + "。" + plan.concept + " 这是预览方案；登录后我就能正式开始制作。",
+          text: "初步构思好啦！这版方案命名为《" + plan.title + "》：" + plan.concept + " 这是为你量身规划的预览方案；登录后就可以正式进入成片流水线制作啦～",
+          createdAt: Date.now(),
           plan: [
             ...plan.scenes.map((scene) => "镜头 " + scene.order + "（" + scene.durationSeconds + " 秒" + ((scene as Record<string, unknown>).side_typo ? " · " + (scene as Record<string, unknown>).side_typo : "") + "）：" + scene.description),
             ...(typeof previewSite === "string" && previewSite.trim() ? ["高奢英文署名：" + previewSite.trim()] : []),
@@ -1410,7 +1450,17 @@ export default function App() {
                 <div className="message-content">
                   <div className="message-author">{message.role === "user" ? "你" : (message.speaker || "简兮导演")}</div>
                   <div className="message-bubble">
-                    <p>{message.text}</p>
+                    <p>
+                      {message.role === "user" ? (
+                        message.text
+                      ) : (
+                        <TypewriterText
+                          text={message.text}
+                          messageId={message.id}
+                          isNew={Boolean(message.createdAt && Date.now() - message.createdAt < 30_000)}
+                        />
+                      )}
+                    </p>
 
 
                     {message.jobWorkId ? (
@@ -1491,7 +1541,11 @@ export default function App() {
 
                     {message.plan && (
                       <div className="director-plan">
-                        <div className="plan-heading">导演构思 · 创作方案</div>
+                        <div className="plan-heading">
+                          {(message.jobDirectorPlan as Record<string, any>)?._providerTelemetry?.selectedModel
+                            ? `AI 导演独家构思 · 《${String((message.jobDirectorPlan as Record<string, unknown>).title || "定制商业成片")}》`
+                            : "AI 导演独家构思 · 创作方案"}
+                        </div>
                         <ol>{message.plan.map((step) => <li key={step}>{step}</li>)}</ol>
                         {message.speechCutSessionId && !message.jobId && (
                           <div className="speech-cut-review" style={{ marginTop: "14px", paddingTop: "12px", borderTop: "1px solid rgba(0,0,0,0.10)" }}>
