@@ -238,11 +238,13 @@ export function buildApp(config: AppConfig): FastifyInstance {
          ORDER BY m.published_at DESC NULLS LAST, m.created_at DESC`,
         [user.id],
       );
-      return reply.send({ messages: result.rows.map((row) => ({
-        id: row.id, subject: row.subject, body: row.body, category: row.category,
-        publishedAt: row.published_at?.toISOString?.() ?? null,
-        readAt: row.read_at?.toISOString?.() ?? null,
-      })) });
+      return reply.send({
+        messages: result.rows.map((row) => ({
+          id: row.id, subject: row.subject, body: row.body, category: row.category,
+          publishedAt: row.published_at?.toISOString?.() ?? null,
+          readAt: row.read_at?.toISOString?.() ?? null,
+        }))
+      });
     });
 
     app.post("/api/v1/inbox/:messageId/read", async (request, reply) => {
@@ -510,10 +512,10 @@ export function buildApp(config: AppConfig): FastifyInstance {
             const diskPath = await config.mediaStorage!.getFilePath(`users/${user?.id || "anon"}/assets/${aId}`).catch(() => null);
             if (diskPath) {
               const workDir = path.join(path.dirname(diskPath), ".prewarm");
-              prewarmAsset(aId, diskPath, rAsset.kind, workDir).catch(() => {});
+              prewarmAsset(aId, diskPath, rAsset.kind, workDir).catch(() => { });
             }
           }
-        } catch {}
+        } catch { }
       })();
     }
 

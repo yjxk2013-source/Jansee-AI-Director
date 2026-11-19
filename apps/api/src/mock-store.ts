@@ -3,7 +3,7 @@ import type { AuthStore, AuthUser, SessionRecord } from "./auth.js";
 import type { AssetStore, AssetRecord } from "./assets.js";
 import type { JobStore, GenerationJobRecord, CreateJobInput } from "./jobs.js";
 import type { OutputStore, OutputRecord, CreateOutputInput } from "./outputs.js";
-import type { SpeechCutStore, SpeechCutRecord, CreateSpeechCutInput } from "./speech-cut-store.js";
+import type { SpeechCutStore, SpeechCutSession, SpeechCutSuggestion } from "./speech-cut-store.js";
 import type { JobStatus } from "@jansee/contracts";
 
 export class MockAuthStore implements AuthStore {
@@ -78,15 +78,14 @@ export class MockAuthStore implements AuthStore {
 export class MockAssetStore implements AssetStore {
   private assets = new Map<string, AssetRecord>();
 
-  async createAssets(userId: string, assets: Array<Omit<AssetRecord, "id">>) {
-    return assets.map((a) => {
+  async createAssets(userId: string, assets: AssetRecord[]) {
+    for (const a of assets) {
       const rec: AssetRecord = {
         ...a,
-        id: randomUUID(),
+        id: a.id || randomUUID(),
       };
       this.assets.set(rec.id, rec);
-      return rec;
-    });
+    }
   }
 
   async findUserAssets(userId: string, assetIds: readonly string[]) {
@@ -95,6 +94,7 @@ export class MockAssetStore implements AssetStore {
 
   async deleteAsset(userId: string, assetId: string) {
     this.assets.delete(assetId);
+    return null;
   }
 }
 
@@ -201,17 +201,22 @@ export class MockOutputStore implements OutputStore {
 }
 
 export class MockSpeechCutStore implements SpeechCutStore {
-  private cuts = new Map<string, SpeechCutRecord>();
+  private cuts = new Map<string, SpeechCutSession>();
 
-  async createSession(userId: string, input: CreateSpeechCutInput) {
-    const rec: SpeechCutRecord = {
+  async createSession(userId: string, assetId: string): Promise<SpeechCutSession> {
+    const rec: SpeechCutSession = {
       id: randomUUID(),
       userId,
-      assetId: input.assetId,
+      assetId,
       status: "analyzing",
-      asrResult: null,
+      durationSec: null,
+      transcript: "",
+      words: [],
       suggestions: [],
-      selectedSuggestionIds: [],
+      selectedSuggestionIds: null,
+      jobId: null,
+      errorMessage: null,
+      expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -219,14 +224,56 @@ export class MockSpeechCutStore implements SpeechCutStore {
     return rec;
   }
 
-  async findSession(userId: string, sessionId: string) {
+  async completeAnalysis(userId: string, sessionId: string, result: {
+    durationSec: number;
+    transcript: string;
+    words: SpeechCutSession["words"];
+    suggestions: SpeechCutSuggestion[];
+  }): Promise<void> {
+    const cut = this.cuts.get(sessionId);
+    if (!cut) return;
+    cut.durationSec = result.durationSec;
+    cut.transcript = result.transcript;
+    cut.words = result.words;
+    cut.suggestions = result.suggestions;
+    cut.status = "awaiting_confirmation";
+    cut.updatedAt = new Date();
+  }
+
+  async failAnalysis(userId: string, sessionId: string, message: string): Promise<void> {
+    const cut = this.cuts.get(sessionId);
+    if (!cut) return;
+    cut.status = "failed";
+    cut.errorMessage = message;
+    cut.updatedAt = new Date();
+  }
+
+  async findSession(userId: string, sessionId: string): Promise<SpeechCutSession | null> {
     return this.cuts.get(sessionId) ?? null;
   }
 
-  async updateSession(userId: string, sessionId: string, updates: Partial<SpeechCutRecord>) {
+  async claimForProduction(userId: string, sessionId: string, suggestionIds: string[]): Promise<boolean> {
     const cut = this.cuts.get(sessionId);
-    if (!cut) return null;
-    Object.assign(cut, updates, { updatedAt: new Date() });
-    return cut;
+    if (!cut || cut.status !== "awaiting_confirmation") return false;
+    cut.status = "producing";
+    cut.selectedSuggestionIds = suggestionIds;
+    cut.updatedAt = new Date();
+    return true;
+  }
+
+  async attachJob(userId: string, sessionId: string, jobId: string): Promise<void> {
+    const cut = this.cuts.get(sessionId);
+    if (!cut) return;
+    cut.jobId = jobId;
+    cut.status = "consumed";
+    cut.updatedAt = new Date();
+  }
+
+  async releaseClaim(userId: string, sessionId: string): Promise<void> {
+    const cut = this.cuts.get(sessionId);
+    if (!cut || cut.status !== "producing") return;
+    cut.status = "awaiting_confirmation";
+    cut.updatedAt = new Date();
   }
 }
+

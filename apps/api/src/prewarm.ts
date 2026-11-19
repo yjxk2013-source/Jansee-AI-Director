@@ -2,7 +2,9 @@ import path from "node:path";
 import { mkdir, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { probeVideoSize, probeDurationSec } from "@jansee/ffmpeg-kit/probe.mjs";
+// @ts-expect-error ending-kit is plain JS
 import { renderEndingPng, fitEndingCard, pickEndingForTask, sceneForEngine } from "@jansee/ending-kit";
+// @ts-expect-error intro-kit is plain JS
 import { composePureCover } from "@jansee/intro-kit";
 
 /**

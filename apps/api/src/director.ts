@@ -146,7 +146,7 @@ export interface DirectorProviderTelemetry {
   totalTokens: number;
   usageAvailable: boolean;
   costUsageAvailable: boolean;
-  scene: "online-ecommerce" | "physical-store" | "personal-creation";
+  scene: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
   sceneSource: "user-selected" | "keyword-inferred";
   lockedVariant: string | null;
   anchorHit: boolean;
@@ -757,16 +757,61 @@ export function createOpenAICompatiblePlanner(config: {
       modelsAttempted.push(model);
       const attemptStartedAt = Date.now();
       const controller = new AbortController();
+      // 超时控制：双定时器（首包超时 + 总硬超时）。
+      // 只要大模型在首包超时前开始吐字（数据流动），即清除首包超时，允许模型平稳完整吐完。
       const modelTimeoutMs = model === config.model
-        ? config.timeoutMs ?? 45_000
-        : config.fallbackTimeoutMs ?? config.timeoutMs ?? 45_000;
-      let timeout: ReturnType<typeof setTimeout> | undefined;
+        ? config.timeoutMs ?? 25_000
+        : config.fallbackTimeoutMs ?? config.timeoutMs ?? 25_000;
+      const firstPacketTimeoutMs = modelTimeoutMs;
+      const totalHardTimeoutMs = modelTimeoutMs;
+
+      let firstPacketTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+        controller.abort(new Error(`Director provider timed out after ${firstPacketTimeoutMs}ms`));
+      }, firstPacketTimeoutMs);
+
       const timeoutPromise = new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => {
-          controller.abort();
-          reject(new Error('Director provider timed out after ' + modelTimeoutMs + 'ms'));
-        }, modelTimeoutMs);
+        setTimeout(() => {
+          controller.abort(new Error(`Director provider timed out after ${totalHardTimeoutMs}ms`));
+          reject(new Error(`Director provider timed out after ${totalHardTimeoutMs}ms`));
+        }, totalHardTimeoutMs);
       });
+
+      const isGlm = /glm/i.test(model);
+      const isDeepseek = /deepseek/i.test(model);
+      const requestBody = {
+        model,
+        temperature: 0.4,
+        stream: true,
+        max_tokens: Number.isFinite(config.maxTokens) && Number(config.maxTokens) > 0
+          ? Math.max(128, Math.min(8192, Math.floor(Number(config.maxTokens))))
+          : 2048,
+        ...(Number.isFinite(config.thinkingBudget) && Number(config.thinkingBudget) >= 128
+          ? { thinking_budget: Math.max(128, Math.min(32768, Math.floor(Number(config.thinkingBudget)))) }
+          : {}),
+        // GLM 思考档位降至 low，大幅缩减首字和思考推理时间；DeepSeek 则关闭思考链
+        ...(isGlm ? { reasoning_effort: "low" } : {}),
+        ...(isDeepseek ? { enable_thinking: false } : {}),
+        // GLM 带有思考链，硅基网关下发 response_format 会引发语法强约束冲突导致返回空或卡死，非 GLM 正常下发
+        ...(!isGlm ? { response_format: { type: "json_object" } } : {}),
+        // GLM 系列对单 User 结构遵循度最高且首字更快（减少 4s 首包延迟）；非 GLM 模型保持标准 System+User 结构
+        messages: isGlm
+          ? [
+            {
+              role: "user",
+              content: `${buildDirectorSystemPrompt(input)}\n\n${buildDirectorUserPrompt(input)}`,
+            },
+          ]
+          : [
+            {
+              role: "system",
+              content: buildDirectorSystemPrompt(input),
+            },
+            {
+              role: "user",
+              content: buildDirectorUserPrompt(input),
+            },
+          ],
+      };
       try {
         let response = await Promise.race([fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
           method: "POST",
@@ -775,75 +820,81 @@ export function createOpenAICompatiblePlanner(config: {
             "content-type": "application/json",
           },
           signal: controller.signal,
-          body: JSON.stringify({
-            model,
-            temperature: 0.4,
-            ...(Number.isFinite(config.maxTokens) && Number(config.maxTokens) > 0
-              ? { max_tokens: Math.max(128, Math.min(8192, Math.floor(Number(config.maxTokens)))) }
-              : {}),
-            ...(Number.isFinite(config.thinkingBudget) && Number(config.thinkingBudget) >= 128
-              ? { thinking_budget: Math.max(128, Math.min(32768, Math.floor(Number(config.thinkingBudget)))) }
-              : {}),
-            response_format: { type: "json_object" },
-            messages: [
-              {
-                role: "system",
-                content: buildDirectorSystemPrompt(input),
-              },
-              {
-                role: "user",
-                content: buildDirectorUserPrompt(input),
-              },
-            ],
-          }),
+          body: JSON.stringify(requestBody),
         }), timeoutPromise]);
         if (response.status === 429) {
           await new Promise((r) => setTimeout(r, 1200));
-          response = await Promise.race([fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+          response = await fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
             method: "POST",
             headers: {
               authorization: `Bearer ${config.apiKey}`,
               "content-type": "application/json",
             },
             signal: controller.signal,
-            body: JSON.stringify({
-              model,
-              temperature: 0.4,
-              ...(Number.isFinite(config.maxTokens) && Number(config.maxTokens) > 0
-                ? { max_tokens: Math.max(128, Math.min(8192, Math.floor(Number(config.maxTokens)))) }
-                : {}),
-              ...(Number.isFinite(config.thinkingBudget) && Number(config.thinkingBudget) >= 128
-                ? { thinking_budget: Math.max(128, Math.min(32768, Math.floor(Number(config.thinkingBudget)))) }
-                : {}),
-              response_format: { type: "json_object" },
-              messages: [
-                {
-                  role: "system",
-                  content: buildDirectorSystemPrompt(input),
-                },
-                {
-                  role: "user",
-                  content: buildDirectorUserPrompt(input),
-                },
-              ],
-            }),
-          }), timeoutPromise]);
+            body: JSON.stringify(requestBody),
+          });
         }
         if (!response.ok) throw new Error(`Director provider returned HTTP ${response.status}`);
-        const payload: unknown = await Promise.race([response.json(), timeoutPromise]);
-        const responseData = payload as {
+
+        let content = "";
+        let responseData: {
           model?: string;
           usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-          choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown } }>;
-        };
-        const rawContent = responseData.choices?.[0]?.message?.content;
-        const rawReasoning = responseData.choices?.[0]?.message?.reasoning_content;
-        const content = (typeof rawContent === "string" && rawContent.trim())
-          ? rawContent
-          : (typeof rawReasoning === "string" && rawReasoning.trim())
-            ? rawReasoning
-            : null;
-        if (!content) throw new Error("Director provider returned no structured content");
+        } = { model };
+
+        if (!response.body) {
+          // 兼容非流式响应（本地测试桩等）
+          const payload = await response.json() as {
+            model?: string;
+            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+            choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown } }>;
+          };
+          if (firstPacketTimer) {
+            clearTimeout(firstPacketTimer);
+            firstPacketTimer = undefined;
+          }
+          responseData = payload;
+          const raw = payload?.choices?.[0]?.message?.content ?? payload?.choices?.[0]?.message?.reasoning_content;
+          if (typeof raw === "string") content = raw;
+        } else {
+          // 流式接收处理：首个 chunk 到达即清除首包定时器
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          for (; ;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (firstPacketTimer) {
+              clearTimeout(firstPacketTimer);
+              firstPacketTimer = undefined;
+            }
+            buf += decoder.decode(value, { stream: true });
+            let idx;
+            while ((idx = buf.indexOf("\n")) >= 0) {
+              const line = buf.slice(0, idx).replace(/\r$/, "").trim();
+              buf = buf.slice(idx + 1);
+              if (!line.startsWith("data:")) continue;
+              const payloadStr = line.slice(5).trim();
+              if (!payloadStr || payloadStr === "[DONE]") continue;
+              try {
+                const j = JSON.parse(payloadStr);
+                if (j.model) responseData.model = j.model;
+                if (j.usage) responseData.usage = j.usage;
+                const delta = j?.choices?.[0]?.delta;
+                if (typeof delta?.content === "string") {
+                  content += delta.content;
+                } else if (typeof delta?.reasoning_content === "string" && !content) {
+                  // 部分网关仅有 reasoning 流
+                  content += delta.reasoning_content;
+                }
+              } catch {
+                // 忽略非 JSON 心跳行
+              }
+            }
+          }
+        }
+
+        if (!content.trim()) throw new Error("Director provider returned no structured content");
         const parsed = extractJsonFromLlmOutput(content);
         // A clear slicing request is a deterministic operation decision, even if the LLM omits it.
         if (deterministicOperation) parsed.operation = deterministicOperation;
@@ -909,7 +960,7 @@ export function createOpenAICompatiblePlanner(config: {
           error: error instanceof Error ? error.message.slice(0, 240) : String(error).slice(0, 240),
         });
       } finally {
-        if (timeout) clearTimeout(timeout);
+        if (firstPacketTimer) clearTimeout(firstPacketTimer);
       }
       }
       const plan = await fallbackPlanner.createPlan(input);

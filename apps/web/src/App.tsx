@@ -540,8 +540,8 @@ export default function App() {
           if (message.jobStatus === "completed") {
             // Completed before the output id was attached (e.g. reload); recover it.
             const completionLog = conversations.flatMap((conversation) => conversation.messages)
-              .find((item) => item.id === `job-log-${jobId}-completed`);
-            attachWorkOutput(jobId, completionLog?.id ?? `job-log-${jobId}-completed`);
+              .find((item) => item.jobId === jobId);
+            attachWorkOutput(jobId, completionLog?.id ?? message.id);
             return;
           }
           const response = await fetch(`/api/v1/jobs/${encodeURIComponent(jobId)}`, { credentials: "include" });
@@ -549,11 +549,13 @@ export default function App() {
           const payload = await response.json() as { job?: { status?: string; progress?: number; errorMessage?: string | null; directorPlan?: Record<string, unknown> | null } };
           if (!active || !payload.job) return;
           const job = payload.job;
+          let matchedAnchorId: string | undefined;
           setConversations((current) => {
             const conversationIndex = current.findIndex((conversation) => conversation.messages.some((item) => item.jobId === jobId));
             if (conversationIndex < 0) return current;
             const conversation = current[conversationIndex]!;
             const anchor = conversation.messages.find((item) => item.jobId === jobId);
+            matchedAnchorId = anchor?.id;
             const nextStatus = job.status ?? anchor?.jobStatus;
             const nextProgress = typeof job.progress === "number" ? job.progress : anchor?.jobProgress;
             const nextError = job.errorMessage ?? undefined;
@@ -583,7 +585,7 @@ export default function App() {
             next[conversationIndex] = nextConversation;
             return next;
           });
-          if (job.status === "completed") attachWorkOutput(jobId, anchor?.id || `job-log-${jobId}-completed`);
+          if (job.status === "completed") attachWorkOutput(jobId, matchedAnchorId || message.id);
         } catch {
           // A temporary network failure must not erase the accepted job or its last known progress.
         }
@@ -1460,14 +1462,18 @@ export default function App() {
                               const speechLine = typeof scene?.line === "string" ? scene.line : "";
                               const motion = typeof scene?.motion === "string" ? scene.motion : (idx === 0 ? "0.7s叠化转场" : "微距慢推");
 
+                              const attObj = att as Record<string, unknown>;
+                              const frameKey = (attObj.id as string) || (attObj.assetId as string) || `frame-${idx}`;
+                              const previewUrl = (attObj.previewUrl as string) || (attObj.url as string) || (attObj.assetId ? `/api/assets/${attObj.assetId}/download` : "");
+
                               return (
-                                <div className="filmstrip-frame" key={att.id || idx}>
+                                <div className="filmstrip-frame" key={frameKey}>
                                   <div className="filmstrip-frame-perforations-top">
                                     <span /><span /><span /><span />
                                   </div>
                                   <div className="filmstrip-thumbnail-box">
-                                    {att.previewUrl ? (
-                                      <img src={att.previewUrl} alt={`第 ${idx + 1} 镜头素材`} className="filmstrip-img" />
+                                    {previewUrl ? (
+                                      <img src={previewUrl} alt={`第 ${idx + 1} 镜头素材`} className="filmstrip-img" />
                                     ) : (
                                       <div className="filmstrip-thumb-placeholder">
                                         <span className="frame-num">0{idx + 1}</span>
