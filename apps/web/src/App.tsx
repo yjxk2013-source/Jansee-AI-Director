@@ -564,15 +564,8 @@ export default function App() {
               && anchor.jobError === nextError
               && JSON.stringify(anchor.jobDirectorPlan ?? null) === JSON.stringify(nextPlan ?? null);
             if (!nextStatus) return current;
-            const stageLogs = nextStatus === "failed"
-              ? [{ speaker: "简兮导演", text: "这次制作遇到了问题：" + (nextError || "未知原因") + "。制作消耗的积分已经原路退回。" }]
-              : (JOB_PROGRESS_LOGS[nextStatus] ?? []);
-            const logIds = stageLogs.map((_, index) => index === 0
-              ? `job-log-${jobId}-${nextStatus}`
-              : `job-log-${jobId}-${nextStatus}-${index + 1}`);
-            const loggedIds = new Set(conversation.messages.filter((item) => logIds.includes(item.id)).map((item) => item.id));
-            if (unchanged && loggedIds.size === logIds.length) return current;
-            const logIndexes = new Map(logIds.map((logId, index) => [logId, index]));
+
+            // 升级：采用单卡片片场分镜手稿原地演进，不再向消息流中重复追加碎屑气泡 log
             const messages = conversation.messages.map((item) => {
               if (item.jobId === jobId) return {
                 ...item,
@@ -581,34 +574,16 @@ export default function App() {
                 ...(nextError !== undefined ? { jobError: nextError } : {}),
                 ...(nextPlan !== undefined ? { jobDirectorPlan: nextPlan } : {}),
               };
-              if (logIndexes.has(item.id)) return {
-                ...item,
-                jobStatus: nextStatus,
-                ...(nextProgress !== undefined ? { jobProgress: nextProgress } : {}),
-              };
               return item;
             });
-            stageLogs.forEach((stageLog, index) => {
-              const logId = logIds[index]!;
-              if (loggedIds.has(logId)) return;
-              messages.push({
-                id: logId,
-                role: "director",
-                speaker: stageLog.speaker,
-                text: stageLog.text,
-                createdAt: Date.now(),
-                jobStage: nextStatus,
-                jobStatus: nextStatus,
-                ...(nextProgress !== undefined ? { jobProgress: nextProgress } : {}),
-                ...(nextStatus === "completed" && nextPlan ? { jobDirectorPlan: nextPlan } : {}),
-              });
-            });
+
+            if (unchanged) return current;
             const nextConversation = { ...conversation, updatedAt: Date.now(), messages };
             const next = [...current];
             next[conversationIndex] = nextConversation;
             return next;
           });
-          if (job.status === "completed") attachWorkOutput(jobId, `job-log-${jobId}-completed`);
+          if (job.status === "completed") attachWorkOutput(jobId, anchor?.id || `job-log-${jobId}-completed`);
         } catch {
           // A temporary network failure must not erase the accepted job or its last known progress.
         }
@@ -1463,6 +1438,87 @@ export default function App() {
                     </p>
 
 
+                    {/* 片场分镜手稿 / 胶片冲洗走带流 (Live Director Filmstrip) */}
+                    {message.jobId && !message.jobWorkId && message.jobStatus !== "failed" && (
+                      <div className="director-filmstrip-panel" aria-label="片场分镜手稿与冲洗监视舱">
+                        <div className="filmstrip-header">
+                          <div className="filmstrip-live-badge">
+                            <span className="filmstrip-rec-dot" />
+                            <span className="filmstrip-rec-text">REC 35MM · DIRECTING</span>
+                          </div>
+                          <div className="filmstrip-meta-status">
+                            {message.jobStatus === "queued" && "排队调度中 · 准备算力"}
+                            {message.jobStatus === "inspecting" && "素材底片校验 · 构图分析"}
+                            {message.jobStatus === "planning" && "导演分镜执笔 · 台词显影"}
+                            {message.jobStatus === "rendering" && `多轨避让混音与转场压制 · ${Math.round(message.jobProgress ?? 45)}%`}
+                            {message.jobStatus === "quality-check" && "画质与音频合规复验 · 即将成片"}
+                          </div>
+                        </div>
+
+                        {/* 电影胶卷轨道 (Film Reel Strip) - 支持 1~9 镜头原生横滑走带 */}
+                        <div className="filmstrip-track-wrapper">
+                          <div className="filmstrip-track">
+                            {(message.attachments && message.attachments.length > 0
+                              ? message.attachments
+                              : Array.from({ length: 4 }, (_, i) => ({ id: `stub-${i}`, name: `镜头 0${i + 1}`, kind: "image" as const }))
+                            ).map((att, idx) => {
+                              const planScenes = (message.jobDirectorPlan?.scenes as Array<Record<string, unknown>>) || [];
+                              const scene = planScenes[idx];
+                              const speechLine = typeof scene?.line === "string" ? scene.line : "";
+                              const motion = typeof scene?.motion === "string" ? scene.motion : (idx === 0 ? "0.7s叠化转场" : "微距慢推");
+
+                              return (
+                                <div className="filmstrip-frame" key={att.id || idx}>
+                                  <div className="filmstrip-frame-perforations-top">
+                                    <span /><span /><span /><span />
+                                  </div>
+                                  <div className="filmstrip-thumbnail-box">
+                                    {att.previewUrl ? (
+                                      <img src={att.previewUrl} alt={`第 ${idx + 1} 镜头素材`} className="filmstrip-img" />
+                                    ) : (
+                                      <div className="filmstrip-thumb-placeholder">
+                                        <span className="frame-num">0{idx + 1}</span>
+                                      </div>
+                                    )}
+                                    <span className="filmstrip-frame-tag">SCENE 0{idx + 1}</span>
+                                  </div>
+                                  <div className="filmstrip-frame-perforations-bottom">
+                                    <span /><span /><span /><span />
+                                  </div>
+
+                                  {/* 导演手稿台词与运镜批注 */}
+                                  <div className="filmstrip-script-notes">
+                                    <div className="filmstrip-motion-tag">{motion}</div>
+                                    <div className="filmstrip-script-text">
+                                      {speechLine ? (
+                                        <span>“{speechLine}”</span>
+                                      ) : (
+                                        <span className="filmstrip-script-placeholder">台词执笔构思中…</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* 电影工业控制信息槽 (音色波形与 BGM 情绪) */}
+                        <div className="filmstrip-footer">
+                          <div className="filmstrip-sound-engine">
+                            <span className="sound-engine-dot" />
+                            <span className="sound-engine-label">
+                              VOICE: {String(message.jobDirectorPlan?.voice_id || "403011")}
+                              {message.jobDirectorPlan?.bgm_emotion ? ` · BGM [${String(message.jobDirectorPlan.bgm_emotion)}]` : " · 混音避让已就绪"}
+                            </span>
+                          </div>
+                          <div className="filmstrip-wave-bars" aria-hidden="true">
+                            <span /><span /><span /><span /><span />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {message.jobWorkId ? (
                       <div className="job-delivery">
                         <video
@@ -1622,6 +1678,58 @@ export default function App() {
       </section>
 
       <footer className="composer-dock">
+        <div className="creation-scene-picker" role="group" aria-label="选择创作场景">
+          <div className="creation-scene-options">
+            <button
+              type="button"
+              className={creationScene === "online-ecommerce" ? "is-selected" : ""}
+              aria-pressed={creationScene === "online-ecommerce"}
+              onClick={() => {
+                setCreationScene("online-ecommerce");
+                setPlaceholderIndex((prev) => prev + 1);
+                setFileError("");
+              }}
+            >
+              带货视频
+            </button>
+            <button
+              type="button"
+              className={creationScene === "physical-store" ? "is-selected" : ""}
+              aria-pressed={creationScene === "physical-store"}
+              onClick={() => {
+                setCreationScene("physical-store");
+                setPlaceholderIndex((prev) => prev + 1);
+                setFileError("");
+              }}
+            >
+              门店获客
+            </button>
+            <button
+              type="button"
+              className={creationScene === "personal-creation" ? "is-selected" : ""}
+              aria-pressed={creationScene === "personal-creation"}
+              onClick={() => {
+                setCreationScene("personal-creation");
+                setPlaceholderIndex((prev) => prev + 1);
+                setFileError("");
+              }}
+            >
+              个人创作
+            </button>
+            <button
+              type="button"
+              className={creationScene === "quick-cut" ? "is-selected" : ""}
+              aria-pressed={creationScene === "quick-cut"}
+              onClick={() => {
+                setCreationScene("quick-cut");
+                setPlaceholderIndex((prev) => prev + 1);
+                setFileError("");
+              }}
+            >
+              一句话剪辑
+            </button>
+          </div>
+        </div>
         <form className="composer" onSubmit={submitMessage}>
           <input
             ref={imageInputRef}
@@ -1723,58 +1831,6 @@ export default function App() {
             </div>
           )}
           {fileError && <p className="composer-error" role="alert">{fileError}</p>}
-          <div className="creation-scene-picker" role="group" aria-label="选择创作场景">
-            <div className="creation-scene-options">
-              <button
-                type="button"
-                className={creationScene === "online-ecommerce" ? "is-selected" : ""}
-                aria-pressed={creationScene === "online-ecommerce"}
-                onClick={() => {
-                  setCreationScene("online-ecommerce");
-                  setPlaceholderIndex((prev) => prev + 1);
-                  setFileError("");
-                }}
-              >
-                带货视频
-              </button>
-              <button
-                type="button"
-                className={creationScene === "physical-store" ? "is-selected" : ""}
-                aria-pressed={creationScene === "physical-store"}
-                onClick={() => {
-                  setCreationScene("physical-store");
-                  setPlaceholderIndex((prev) => prev + 1);
-                  setFileError("");
-                }}
-              >
-                门店获客
-              </button>
-              <button
-                type="button"
-                className={creationScene === "personal-creation" ? "is-selected" : ""}
-                aria-pressed={creationScene === "personal-creation"}
-                onClick={() => {
-                  setCreationScene("personal-creation");
-                  setPlaceholderIndex((prev) => prev + 1);
-                  setFileError("");
-                }}
-              >
-                个人创作
-              </button>
-              <button
-                type="button"
-                className={creationScene === "quick-cut" ? "is-selected" : ""}
-                aria-pressed={creationScene === "quick-cut"}
-                onClick={() => {
-                  setCreationScene("quick-cut");
-                  setPlaceholderIndex((prev) => prev + 1);
-                  setFileError("");
-                }}
-              >
-                一句话剪辑
-              </button>
-            </div>
-          </div>
           <div className="composer-main">
             <div className="upload-menu-anchor">
               <button
