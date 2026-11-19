@@ -1401,8 +1401,11 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px sol
     min-height: 36px;
     max-height: 112px;
     padding: 7px 1px 6px;
-    font-size: 14px;
-    line-height: 1.55;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .composer-main textarea::placeholder {
+    font-size: 12px;
   }
   .pending-attachments {
     display: grid;

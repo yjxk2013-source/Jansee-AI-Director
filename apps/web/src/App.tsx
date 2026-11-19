@@ -110,12 +110,47 @@ export default function App() {
   const messages = conversations.find((conversation) => conversation.id === activeConversationId)?.messages ?? [];
   const [draft, setDraft] = useState("");
   const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut">("online-ecommerce");
-  const scenePlaceholders: Record<typeof creationScene, string> = {
-    "online-ecommerce": "说说产品卖点，想打动谁（线上带货）",
-    "physical-store": "聊聊店铺特色、招牌与想吸引的客人（同城到店）",
-    "personal-creation": "描述素材故事、心情感受与期待画面（个人创作）",
-    "quick-cut": "一句话口语剪辑：如'把3-12秒 18-32秒切出来并合并成一段'、'删掉停顿与语气词保留原声'",
+  const scenePlaceholderCandidates: Record<typeof creationScene, string[]> = {
+    "online-ecommerce": [
+      "说说产品卖点，想打动谁",
+      "如'突出核心功能，适合年轻上班族'",
+      "如'主打高性价比与日常实用场景'",
+      "如'突出爆款特质，节奏明快紧凑'",
+    ],
+    "physical-store": [
+      "聊聊店铺特色、招牌与目标客人",
+      "如'突出招牌美食与舒适用餐环境'",
+      "如'同城探店风格，引导周末打卡'",
+      "如'突出新店开业福利与门店位置'",
+    ],
+    "personal-creation": [
+      "描述素材故事、心情与期待画面",
+      "如'记录旅途美好瞬间，舒缓治愈感'",
+      "如'生活日常vlog，温暖有电影质感'",
+      "如'快节奏卡点，展现活力与热情'",
+      "如'记录萌宠日常互动，温馨轻快'",
+      "如'个人成长随笔，旁白深情有力量'",
+    ],
+    "quick-cut": [
+      "如'截取3-12秒与18-32秒并合并'",
+      "如'只保留3-15秒，其余删掉'",
+      "如'切出前10秒和最后20秒并合成一段'",
+      "如'每隔15秒切成一段，批量输出'",
+      "如'多个视频直接拼接，保留原声'",
+      "如'口播消语气词：呃、嗯、那个、就是'",
+      "如'智能检测长停顿，消除空白卡顿'",
+      "如'剔除连续重复词句，口播表达更紧凑'",
+      "如'剪掉停顿与废话，保留原声'",
+      "如'原声直出，本地识别并烧录字幕'",
+      "如'不用AI配音，用原片自己的声音'",
+      "如'保留我的口播声音，微调BGM人声避让'",
+    ],
   };
+  const [placeholderIndex, setPlaceholderIndex] = useState(() => Math.floor(Math.random() * 4));
+  const activePlaceholder = useMemo(() => {
+    const list = scenePlaceholderCandidates[creationScene] ?? [];
+    return list[placeholderIndex % list.length] || "告诉简兮你想创作什么";
+  }, [creationScene, placeholderIndex]);
   const [files, setFiles] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const uploadPromisesRef = useRef<Map<string, Promise<string>>>(new Map());
@@ -1635,13 +1670,16 @@ export default function App() {
           )}
           {fileError && <p className="composer-error" role="alert">{fileError}</p>}
           <div className="creation-scene-picker" role="group" aria-label="选择创作场景">
-            <span className="creation-scene-label">创作场景</span>
             <div className="creation-scene-options">
               <button
                 type="button"
                 className={creationScene === "online-ecommerce" ? "is-selected" : ""}
                 aria-pressed={creationScene === "online-ecommerce"}
-                onClick={() => { setCreationScene("online-ecommerce"); setFileError(""); }}
+                onClick={() => {
+                  setCreationScene("online-ecommerce");
+                  setPlaceholderIndex((prev) => prev + 1);
+                  setFileError("");
+                }}
               >
                 带货视频
               </button>
@@ -1649,7 +1687,11 @@ export default function App() {
                 type="button"
                 className={creationScene === "physical-store" ? "is-selected" : ""}
                 aria-pressed={creationScene === "physical-store"}
-                onClick={() => { setCreationScene("physical-store"); setFileError(""); }}
+                onClick={() => {
+                  setCreationScene("physical-store");
+                  setPlaceholderIndex((prev) => prev + 1);
+                  setFileError("");
+                }}
               >
                 门店获客
               </button>
@@ -1657,7 +1699,11 @@ export default function App() {
                 type="button"
                 className={creationScene === "personal-creation" ? "is-selected" : ""}
                 aria-pressed={creationScene === "personal-creation"}
-                onClick={() => { setCreationScene("personal-creation"); setFileError(""); }}
+                onClick={() => {
+                  setCreationScene("personal-creation");
+                  setPlaceholderIndex((prev) => prev + 1);
+                  setFileError("");
+                }}
               >
                 个人创作
               </button>
@@ -1665,7 +1711,11 @@ export default function App() {
                 type="button"
                 className={creationScene === "quick-cut" ? "is-selected" : ""}
                 aria-pressed={creationScene === "quick-cut"}
-                onClick={() => { setCreationScene("quick-cut"); setFileError(""); }}
+                onClick={() => {
+                  setCreationScene("quick-cut");
+                  setPlaceholderIndex((prev) => prev + 1);
+                  setFileError("");
+                }}
               >
                 一句话剪辑
               </button>
@@ -1708,7 +1758,7 @@ export default function App() {
               value={draft}
               rows={1}
               maxLength={2000}
-              placeholder={scenePlaceholders[creationScene]}
+              placeholder={activePlaceholder}
               onChange={(event) => {
                 setDraft(event.target.value);
                 event.currentTarget.style.height = "auto";
