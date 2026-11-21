@@ -72,16 +72,16 @@ test("an unavailable Mandarin voice is removed and replaced by a healthy voice o
   assert.equal(mapVoiceFor("tencent", "403010"), 501000, "旧任务遇到已下架主音色时应自动切换到同一性别替补");
 });
 
-test("dynamic candidates are healthy, language-specific, gender-filtered, deduplicated and capped at eight", () => {
+test("dynamic candidates are healthy, language-specific, gender-filtered, and deduplicated", () => {
   applyTencentVoiceHealthSnapshot(healthySnapshot);
   const mandarin = getAvailableTencentVoiceCandidates({ language: "zh" });
-  assert.equal(mandarin.length, 8);
+  assert.ok(mandarin.length >= 8);
   assert.equal(new Set(mandarin.map((item) => item.voiceType)).size, mandarin.length);
   assert.ok(mandarin.every((item) => ["zh", "zh-en"].includes(item.language) && isTencentVoiceAvailable(item.voiceType)));
-  assert.equal(mandarin.filter((item) => item.gender === "male").length, 4);
-  assert.equal(mandarin.filter((item) => item.gender === "female").length, 4);
+  assert.ok(mandarin.filter((item) => item.gender === "male").length >= 4);
+  assert.ok(mandarin.filter((item) => item.gender === "female").length >= 4);
   const maleEnglish = getAvailableTencentVoiceCandidates({ language: "en", gender: "male" });
-  assert.ok(maleEnglish.length > 0 && maleEnglish.length <= 8);
+  assert.ok(maleEnglish.length > 0);
   assert.ok(maleEnglish.every((item) => item.gender === "male" && ["en", "zh-en"].includes(item.language)));
   const cantonese = getAvailableTencentVoiceCandidates({ language: "yue" });
   assert.deepEqual(cantonese.map((item) => item.voiceType).sort((a, b) => a - b), [101019, 404000]);

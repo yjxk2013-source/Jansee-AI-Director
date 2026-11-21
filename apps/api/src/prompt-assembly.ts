@@ -1,10 +1,7 @@
 import { randomInt } from "node:crypto";
 import type { CreationMode } from "@jansee/contracts";
 import { detectUserVoiceIntent, CANTONESE_DIALECT, ENGLISH_VOICES, getAvailableTencentVoiceCandidates } from "@jansee/tts-kit";
-import { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES } from "./variant-rules.js";
 import type { DirectorPlanResolvedInput } from "./director.ts";
-
-export { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES };
 
 // V4 原生全局宪法原则与真实性红线
 const CONSTITUTION_RULES = [
@@ -19,21 +16,6 @@ const STORYBOARD_CORE_RULES = [
   "1. 镜头数量绝对一致：输入有 N 个分镜素材，全局 narration 旁白必须且恰好由 N 句精炼台词组成（用标点隔开，按顺序严格对应第 1 到第 N 个分镜镜头），不多不少；scenes 数组包含对应的 N 个镜头节奏安排。",
   "2. 台词即时间：台词写多长，配音和镜头就多长；成片时长由 TTS 实测配音自然决定，严禁估算秒数、严禁输出任何时长字段；每句台词只需语义完整、适合口播。",
   "3. 纯文本原话：narration 中的每一句必须为主播口播台词原话，不得带运镜指示、动作提示或括号注释（如“（镜头拉近）”或“（微笑）”一律禁止）。",
-].join("\n");
-
-// V4 电商带货专属人设与变体规则
-const SELL_PERSONA_RULES = [
-  "【带货主播人设】：千万级商业短视频导演兼成交型主播，深谙用户心理，擅长制造转化。你的台词就是观众听到的原话，严禁输出任何创作说明指令。",
-  "【变体类型】：从 A-痛点直击型、B-反差对比型、C-福利低价型、D-场景代入型、E-证言型、F-紧迫逼单型、G-结果先行型、H-情感共鸣型、I-权威专业型、J-反转型/避坑型、K-教程演示型、L-信任测评型、M-数字冲击型、N-保障安心型 中选 1 种最契合的填入 variant_type。",
-  "【变体选择逻辑】：高客单/需背书优先 I/N；低价秒杀引流优先 C/F；数字量化优先 M；避坑干货优先 J；效果明显优先 B；家居/穿搭优先 D；教程/步骤一律 K；送礼/女性向一律 H；功能解决痛点才选 A。",
-].join("\n");
-
-// V4 本地探店专属人设与变体规则
-const LOCAL_PERSONA_RULES = [
-  "【同城探店人设】：深耕同城实体经济、懂得挖掘街头巷尾烟火气的本地导演。核心任务是为线下实体门店吸引同城顾客到店消费。语气真诚、实在、生活气息浓厚。",
-  "【变体类型】：从 A-宝藏发现型、B-性价比种草型、C-环境氛围型、D-硬核测评型、E-避坑提醒型、F-限时活动型、G-信任背书型、H-高客单沉稳型 中选 1 种最契合的填入 variant_type。",
-  "【探店选择逻辑】：高客单沉稳优先 H；老字号/熟客优先 G；平价实惠团购优先 B；环境拍照出片优先 C；限时活动优先 F；硬核用料优先 D；避雷提醒优先 E；小众新开优先 A。",
-  "【绝对禁止电商网购与物流词汇】：严禁出现「现货直发、全国包邮、整箱发货、顺丰、拍下、下单、快递、小黄车、左下角」等任何电商词汇！必须引导同城顾客到店尝鲜与同城到店体验，提升收藏率与到店核销率。",
 ].join("\n");
 
 // V4 宣发方案生成规则
@@ -117,8 +99,9 @@ function buildVoiceInstructions(prompt: string, creationScene: CreationScene): s
   const userIntent = detectUserVoiceIntent(prompt) || {};
   const language = userIntent.isCantonese ? "yue" : userIntent.isEnglish ? "en" : "zh";
   const preferredTemperament = userIntent.explicitTemperament || (creationScene === "physical-store" ? "f-soft" : creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
-  const candidates = getAvailableTencentVoiceCandidates({ language, gender: userIntent.explicitGender || null, limit: 8, preferredTemperament });
-  // 随机调整候选展示顺序，打破模型对固定首位音色的偏好；最终选择仍由 LLM 完成。
+  // 全量开放所有健康音色候选池（解除 8 个数量上限限制），彻底释放 AI 导演选角自由度
+  const candidates = getAvailableTencentVoiceCandidates({ language, gender: userIntent.explicitGender || null, limit: null, preferredTemperament });
+  // 随机调整候选展示顺序，打破固定顺序偏好
   const shuffled = [...candidates];
   for (let i = shuffled.length - 1; i > 0; i -= 1) {
     const j = randomInt(i + 1);
@@ -136,23 +119,22 @@ function buildVoiceInstructions(prompt: string, creationScene: CreationScene): s
   } else if (language === "en") {
     lines.push(`[英语语言硬约束]：用户明确指定英文/外语配音；${ENGLISH_VOICES?.stylePrompt || "必须使用地道英语"}。候选集只包含腾讯明确支持英语的音色。`);
   } else {
-    lines.push("[普通话语言约束]：本次使用腾讯明确支持普通话的健康音色候选。");
+    lines.push("[普通话语言约束]：本次使用腾讯明确支持普通话的健康音色候选全集。");
   }
   if (userIntent.explicitTemperament) {
-    lines.push(`[音色倾向]：用户表达了「${userIntent.explicitTemperament}」倾向；优先参考候选顺序，但仍由你结合场景、人设和内容决定最终音色。`);
+    lines.push(`[音色倾向]：用户表达了「${userIntent.explicitTemperament}」倾向；优先参考候选顺序，但仍由你结合场景与内容决定最终音色。`);
   }
 
-  lines.push("[真实腾讯 TTS 动态候选集]：以下数字均为腾讯官方 VoiceType，且在本次提示词组装时健康状态明确为 healthy。只能从本次候选集选择一个 voice_id，必须原样输出数字 ID；禁止输出别名、旧 ID 或自行编造 ID。");
+  lines.push("[真实腾讯 TTS 演员声音候选库]：以下数字均为腾讯官方 VoiceType，健康状态明确为 healthy。请结合你的创意叙事与角色气质，从中自主选出一个 voice_id（原样输出数字 ID）：");
   if (!candidates.length) {
     lines.push("[无可用音色]：当前没有同时满足语言、性别与健康条件的腾讯音色。不得伪造 voice_id 或使用其他语言音色；必须返回无法满足配音条件。");
   } else {
     for (const gender of (randomInt(2) === 0 ? ["male", "female"] : ["female", "male"])) {
       const group = shuffled.filter((item: { gender: string }) => item.gender === gender);
-      if (group.length) lines.push(`${gender === "male" ? "男声" : "女声"}候选：${group.map((item: { voiceType: number; label: string }) => `${item.voiceType}（${item.label}）`).join(" / ")}`);
+      if (group.length) lines.push(`${gender === "male" ? "男声演员" : "女声演员"}：${group.map((item: { voiceType: number; label: string }) => `${item.voiceType}（${item.label}）`).join(" / ")}`);
     }
-    lines.push(`本次候选数量：${candidates.length}；候选上限：8。候选不足时只提供全部合格音色，不得跨语言或跨性别凑数。`);
   }
-  lines.push("[导演音色决策]：必须结合当前场景、人设、旁白情绪与内容表达，从本次候选中明确选择 voice_id；不得使用固定默认音色，不得总是选择候选列表第一项。不同任务应根据内容主动变化，不能为了省事反复复用同一个音色。voice_id 必须是上方列出的数字 ID。");
+  lines.push("[导演选角决策]：作为总导演，必须结合当前创意、情绪基调与内容表达，从上方演员库中自主选定最契合的 voice_id。赛马多版本时请主动选用气质互补的声音，严禁千篇一律复用同一音色。voice_id 必须是上方列出的数字 ID。");
   lines.push("[语速控制]：必须输出 speech_speed，范围 0.85–1.25；1.00 为正常语速，低于 1.00 放慢，高于 1.00 加快。根据旁白情绪、信息密度和视频节奏选择，不得省略或超范围。");
   return lines;
 }
@@ -186,7 +168,7 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     operation: "standard (默认) 或 video-slice (仅当用户明确要求截取高光切片时)",
     sliceSeconds: 20,
     title: "画面视觉主标题（4~6字最佳的凝练高奢短语，如「素履以往」「手作咖啡」「现烤蛋挞」，字数越少排版越大气高级，严禁冗长句子，严禁复制发布标题）",
-    concept: "结合变体与口播人设的情绪创作阐述（20~100字）",
+    concept: "本片核心创意构思与情绪表达阐述（20~100字，由你自由发挥）",
     note: "版式底部点睛说明行（6~16字，东方极简/品牌高奢短句，如「东方草本 匠心慢熬」「天然材质 触手生温」「寻味山野 一席清欢」，严禁句号，严禁写成英文水印套话如 JANSEE FILM，严禁复述旁白原文）",
     narration: "完整的中文口播旁白原话（40~120字，必须由对应素材数量的N句精炼台词组成，第一句必须为黄金3秒抓人钩子，去播音腔，绝不复述用户制作指令）；台词写多长成片就多长，时长由TTS实测决定，不要输出任何时长字段",
     scenes: [
@@ -195,10 +177,9 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     ],
     style: "简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）",
     soundtrack: "匹配内容调性与情绪的 BGM 说明",
-    voice_id: "真实腾讯 TTS VoiceType 数字 ID（例如 403010、402001、404000、402000）",
+    voice_id: "从演员库选定的真实腾讯 VoiceType 数字 ID（例如 403010、402001、404000、402000 等）",
     speech_speed: 1.0,
     bgm_emotion: "从情绪池选 1 个",
-    variant_type: isPersonal ? "personal-creation" : "由导演根据当前事实与受众自主判断，不使用固定变体池",
     packaging: { intro: true, subtitles: true, bgm: true },
     publish: {
       caption: "发布正文文案（≤150字，不复述旁白台词，文末带 3-5 个垂直长尾话题标签，如 #打工人救星 #私藏宝藏好物）",
@@ -210,8 +191,8 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
   const contractSections = batchVersions > 1
     ? [
         `仅输出一个合法纯 JSON 对象，严禁 Markdown 代码块包裹（禁 \`\`\`json），严禁前后缀解释。本次为批量赛马规划：顶层必须是 { "versions": [ ... ] }，versions 数组恰好包含 ${batchVersions} 个方案对象（数组顺序即版本顺序），每个对象字段与下方模板一致：`,
-        `批内差异化铁律（最高优先级）：${batchVersions} 个版本必须彼此明显不同——① variant_type 互不相同；② voice_id 严禁任何两版重复（每版从候选集中为该版单独挑选最契合的音色，性别与气质都要拉开）；③ bgm_emotion 尽量不重复；④ 台词的切入角度、开场钩子与情绪基调逐版拉开，让用户一眼听出是不同的成片。每个版本都独立满足全部创作规则（分镜数与素材数对齐、黄金3秒钩子、JSON 字段完整）。`,
-        JSON.stringify({ versions: [planExample, `……（共 ${batchVersions} 个版本对象，每个都是完整方案，字段与上方模板一致）`] }, null, 2),
+        `批内差异化铁律（最高优先级）：${batchVersions} 个版本必须彼此明显不同——① 创意切入视角、开场钩子与情绪基调逐版拉开，完全由你自主创新，让用户一眼听出是完全不同的成片；② voice_id 严禁任何两版重复（必须从演员候选库中挑选气质互补、男女搭配的不同声音）；③ bgm_emotion 尽量不重复。每个版本都独立满足全部创作规则（分镜数与素材数对齐、黄金3秒钩子、JSON 字段完整）。`,
+        JSON.stringify({ versions: [planExample, `……（共 ${batchVersions} 个版本对象，每个都是完整方案，字段与下方模板一致）`] }, null, 2),
       ]
     : [
         "仅输出一个合法纯 JSON 对象，严禁 Markdown 代码块包裹（禁 ```json），严禁前后缀解释。字段列表：",
@@ -261,10 +242,6 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
           "   - diagonal：镜头斜向平移（适合增加动感、打破呆板构图）",
           "   运镜要服务于该镜内容：按情绪和画面看点为每个镜头编排，相邻镜头尽量不重复同一种运镜；motion 只填上面 4 个 ID 之一（如 \"motion\": \"rise_up\"），不要写中文描述。",
         ]),
-    "   - diagonal：镜头斜向平移（适合增加动感、打破呆板构图）",
-    "   运镜要服务于该镜内容：按情绪和画面看点为每个镜头编排，相邻镜头尽量不重复同一种运镜；motion 只填上面 4 个 ID 之一（如 \"motion\": \"rise_up\"），不要写中文描述。",
-    "",
-    "===== 场景人设与变体规则 =====",
     personaRules,
     "",
     "===== 声音与视听节奏规范 =====",

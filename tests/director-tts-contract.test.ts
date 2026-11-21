@@ -41,10 +41,10 @@ test("director prompt exposes only live Tencent VoiceType numbers and requires s
     aspectRatio: "9:16",
     assets: [{ name: "product.jpg", kind: "image", size: 1024 }],
   });
-  const candidateSection = prompt.split("[真实腾讯 TTS 动态候选集]")[1] || "";
+  const candidateSection = prompt.split("[真实腾讯 TTS 演员声音候选库]")[1] || "";
   const candidateIds = [...candidateSection.matchAll(/\b(\d{6})（/g)].map((match) => Number(match[1]));
-  assert.equal(candidateIds.length, 8);
-  assert.equal(new Set(candidateIds).size, 8);
+  assert.ok(candidateIds.length >= 8);
+  assert.equal(new Set(candidateIds).size, candidateIds.length);
   assert.ok(candidateIds.every((id) => healthySnapshot.some((voice) => voice.voiceType === id)));
   assert.match(prompt, /speech_speed/);
   assert.match(prompt, /0\.85–1\.25/);
@@ -55,12 +55,12 @@ test("explicit Cantonese and English requests pass all healthy language-matched 
   applyTencentVoiceHealthSnapshot(healthySnapshot);
   const base = { mode: "image-film" as const, aspectRatio: "9:16" as const, assets: [{ name: "clip.mp4", kind: "video" as const, size: 1024 }] };
   const cantonese = buildDirectorSystemPrompt({ ...base, prompt: "请用粤语配音" });
-  const cantoneseSection = (cantonese.split("[真实腾讯 TTS 动态候选集]")[1] || "").split("[语速控制]")[0] || "";
+  const cantoneseSection = (cantonese.split("[真实腾讯 TTS 演员声音候选库]")[1] || "").split("[语速控制]")[0] || "";
   assert.match(cantoneseSection, /404000/);
   assert.match(cantoneseSection, /101019/);
   assert.doesNotMatch(cantoneseSection, /403010|402000|402002/);
   const english = buildDirectorSystemPrompt({ ...base, prompt: "Please create an English voiceover" });
-  const englishSection = (english.split("[真实腾讯 TTS 动态候选集]")[1] || "").split("[语速控制]")[0] || "";
+  const englishSection = (english.split("[真实腾讯 TTS 演员声音候选库]")[1] || "").split("[语速控制]")[0] || "";
   for (const id of [402000, 402002, 501008, 501009]) assert.match(englishSection, new RegExp(String(id)));
   assert.doesNotMatch(englishSection, /404000|101019|403010/);
 });

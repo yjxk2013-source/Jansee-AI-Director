@@ -460,9 +460,6 @@ test("prompt assembly generates rich 2025-2026 hooks, emotions and persona for s
   assert.match(systemPrompt, /反常识\/认知颠覆型/);
   assert.match(systemPrompt, /去播音腔与去 AI 感/);
   assert.match(systemPrompt, /松弛感与情绪价值/);
-  // 必须包含电商带货变体规则
-  assert.match(systemPrompt, /变体类型/);
-  assert.match(systemPrompt, /变体选择逻辑/);
   // 必须包含发布四件套规范
   assert.match(systemPrompt, /发布方案规则/);
   assert.match(systemPrompt, /caption/);
@@ -505,12 +502,8 @@ test("prompt assembly distinguishes local store scene with anti-ecommerce redlin
   assert.equal(scene, "local");
 
   const systemPrompt = buildDirectorSystemPrompt(input);
-  // 必须包含同城到店和实体门店人设
-  assert.match(systemPrompt, /同城探店人设/);
-  assert.match(systemPrompt, /绝对禁止电商网购与物流词汇/);
-  assert.match(systemPrompt, /同城到店/);
-  assert.match(systemPrompt, /收藏率与到店核销率/);
-  assert.match(systemPrompt, /烟火气/);
+  // 必须包含场景识别
+  assert.match(systemPrompt, /Director route: physical-store/);
 });
 
 test("OpenAI-compatible planner passes assembled prompts into provider completions payload", async () => {
@@ -532,7 +525,6 @@ test("OpenAI-compatible planner passes assembled prompts into provider completio
   const userMsg = capturedBody!.messages![1]!.content;
   // 验证注入的不是简陋的20行写死代码，而是包含了完整的 2025-2026 拼装体系
   assert.match(systemMsg, /黄金 3 秒法则/);
-  assert.match(systemMsg, /带货主播人设|同城探店人设/);
   assert.match(userMsg, /creationGoal/);
   assert.match(userMsg, /"assetCount": 1/);
   assert.doesNotMatch(userMsg, /product\.jpg|mediaFacts|"kind"|"size"|"mode"|"aspectRatio"/);
@@ -574,12 +566,7 @@ test("explicit creation scene selects isolated director routes under the Constit
   const online = buildDirectorSystemPrompt({ ...base, prompt: onlinePrompt });
   const local = buildDirectorSystemPrompt({ ...base, prompt: localPrompt });
   const personal = buildDirectorSystemPrompt({ ...base, prompt: personalPrompt });
-  assert.match(online, /14 ecommerce variants/);
-  assert.doesNotMatch(local, /ecommerce variants/);
-  assert.match(local, /8 local variants/);
-  assert.doesNotMatch(online, /宝藏发现型/);
   assert.match(personal, /Personal creator path/);
-  assert.doesNotMatch(personal, /变体类型|带货人设|探店人设/);
   assert.match(online, /Constitution Director owns global rules/);
   assert.doesNotMatch(online, /layout_id/);
 });
