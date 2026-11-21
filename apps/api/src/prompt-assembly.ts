@@ -1,3 +1,13 @@
+﻿/**
+ * Copyright (c) 2024-2026 JANSEE (简兮). All Rights Reserved.
+ *
+ * PROPRIETARY SOURCE-AVAILABLE CODE.
+ * This software is licensed under the JANSEE Proprietary Evaluation License (FSL).
+ * For architecture review and evaluation only. Commercial use, reproduction,
+ * or redistribution without prior written authorization is strictly prohibited.
+ *
+ * Official Website: https://jansee.cn | Contact: admin@jansee.cn
+ */
 import { randomInt } from "node:crypto";
 import type { CreationMode } from "@jansee/contracts";
 import { detectUserVoiceIntent, CANTONESE_DIALECT, ENGLISH_VOICES, getAvailableTencentVoiceCandidates } from "@jansee/tts-kit";
@@ -288,3 +298,4 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
     ],
   }, null, 2);
 }
+

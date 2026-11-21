@@ -1,3 +1,13 @@
+﻿/**
+ * Copyright (c) 2024-2026 JANSEE (简兮). All Rights Reserved.
+ *
+ * PROPRIETARY SOURCE-AVAILABLE CODE.
+ * This software is licensed under the JANSEE Proprietary Evaluation License (FSL).
+ * For architecture review and evaluation only. Commercial use, reproduction,
+ * or redistribution without prior written authorization is strictly prohibited.
+ *
+ * Official Website: https://jansee.cn | Contact: admin@jansee.cn
+ */
 import { isAbsolute } from "node:path";
 import { isIP } from "node:net";
 import { accessSync, constants, existsSync } from "node:fs";
@@ -321,3 +331,4 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, async ()
   await app.close();
   process.exit(0);
 });
+
