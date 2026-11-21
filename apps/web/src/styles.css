@@ -10348,7 +10348,7 @@ body,
 }
 
 /* Admin contrast refinement: KPI tiles and boost-pack pricing */
-/* Four headline KPI cards: soft individual tints with readable dark typography. */
+/* Five headline KPI cards: soft individual tints with readable dark typography. */
 .admin-metric-card:nth-child(1) {
   background: #f1f5ff !important;
   border-color: #dce5fb !important;
@@ -10367,6 +10367,11 @@ body,
 .admin-metric-card:nth-child(4) {
   background: #fff6ed !important;
   border-color: #f5e5d3 !important;
+}
+
+.admin-metric-card:nth-child(5) {
+  background: #fdf2f8 !important;
+  border-color: #fce7f3 !important;
 }
 
 .admin-metric-card .metric-label {
@@ -12221,25 +12226,6 @@ body,
 .admin-console-container:has(.admin-body > .overview-viewport) .admin-metric-strip {
   background: #f3f3f1 !important;
   border-bottom-color: #e5e5e2 !important;
-}
-
-.admin-console-container:has(.admin-body > .overview-viewport) .admin-metric-card,
-.admin-console-container:has(.admin-body > .overview-viewport) .admin-metric-card:nth-child(n) {
-  background: #fff !important;
-  border: 1px solid #e5e5e2 !important;
-  box-shadow: none !important;
-}
-
-.admin-console-container:has(.admin-body > .overview-viewport) .metric-label {
-  color: #737579 !important;
-}
-
-.admin-console-container:has(.admin-body > .overview-viewport) .metric-value {
-  color: #292a2c !important;
-}
-
-.admin-console-container:has(.admin-body > .overview-viewport) .metric-sub {
-  color: #85888c !important;
 }
 
 .admin-console-container:has(.admin-body > .overview-viewport) .admin-section-heading h2,
