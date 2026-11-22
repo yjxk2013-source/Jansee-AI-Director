@@ -11690,8 +11690,11 @@ body,
 .workbench-delivered-video-col {
   display: flex;
   flex-direction: column;
+  justify-content: center;
+  align-items: center;
   gap: 10px;
   width: 100%;
+  height: 100%;
 }
 
 .workbench-delivered-video-col .job-delivery {
