@@ -11879,31 +11879,35 @@ body,
 }
 
 .job-delivery-play-icon {
-  width: 56px;
-  height: 56px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 60px;
+  height: 60px;
   border-radius: 50%;
   background: rgba(28, 30, 33, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(8px);
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease, box-shadow 0.2s ease;
 }
 
 .job-delivery-play-icon svg {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   margin-left: 3px;
 }
 
 .job-delivery-cover-wrap:hover .job-delivery-play-icon {
-  transform: scale(1.1);
+  transform: translate(-50%, -50%) scale(1.12);
   background: rgba(16, 185, 129, 0.95);
   border-color: rgba(16, 185, 129, 0.4);
-  box-shadow: 0 10px 28px rgba(16, 185, 129, 0.4);
+  box-shadow: 0 10px 32px rgba(16, 185, 129, 0.5);
 }
 
 .job-delivery-video {
@@ -11931,7 +11935,9 @@ body,
   align-items: center;
   justify-content: center;
   gap: 6px;
+  width: 140px;
   height: 36px;
+  box-sizing: border-box;
   padding: 0 16px;
   font-size: 13px;
   font-weight: 500;
