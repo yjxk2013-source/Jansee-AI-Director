@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type {
+  Attachment,
   AuthUser,
   ChatMessage,
   SavedConversation,
@@ -19,6 +20,12 @@ import {
   saveConversationToServer,
   savePendingConversation,
 } from "./utils/conversationStorage.js";
+import {
+  CACHE_KEYS,
+  getLocalCache,
+  removeLocalCache,
+  setLocalCache,
+} from "./utils/offlineCache.js";
 import { StandaloneAdminApp, isAdminHostRequested } from "./components/admin/StandaloneAdminApp.js";
 import { ChatHeader } from "./components/chat/ChatHeader.js";
 import { ComposerDock } from "./components/composer/ComposerDock.js";
@@ -99,11 +106,29 @@ function ClientApp() {
     return null;
   });
   const [highlightWorkId, setHighlightWorkId] = useState<string | null>(null);
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
+    if (typeof window !== "undefined" && window.location.search.includes("mock=1")) {
+      return {
+        id: "local-preview-user",
+        email: "preview@jansee.local",
+        phone: "13800000000",
+        displayName: "本地测试用户",
+        isGuest: false,
+        createdAt: new Date().toISOString(),
+      };
+    }
+    return getLocalCache<AuthUser>(CACHE_KEYS.AUTH_USER);
+  });
   const [pendingDownloadWork, setPendingDownloadWork] = useState<{ id: string; filename: string } | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
-  const [walletCredits, setWalletCredits] = useState<number | null>(null);
-  const [membership, setMembership] = useState<{ tierId: string; expiresAt: string; active: boolean } | null>(null);
+  const [walletCredits, setWalletCredits] = useState<number | null>(() => {
+    const snap = getLocalCache<{ credits: number; membership: { tierId: string; expiresAt: string; active: boolean } | null }>(CACHE_KEYS.WALLET_SNAPSHOT);
+    return typeof snap?.credits === "number" ? snap.credits : null;
+  });
+  const [membership, setMembership] = useState<{ tierId: string; expiresAt: string; active: boolean } | null>(() => {
+    const snap = getLocalCache<{ credits: number; membership: { tierId: string; expiresAt: string; active: boolean } | null }>(CACHE_KEYS.WALLET_SNAPSHOT);
+    return snap?.membership ?? null;
+  });
   const [recentWorks, setRecentWorks] = useState<WorkItem[]>([]);
   const [recentWorksLoading, setRecentWorksLoading] = useState(false);
   const [recentWorksExpanded, setRecentWorksExpanded] = useState(false);
@@ -137,17 +162,36 @@ function ClientApp() {
       const res = await fetch("/api/v1/billing/wallet", { credentials: "include" });
       if (!res.ok) return;
       const payload = await res.json() as { wallet?: { availableCredits: number }; membership?: { tierId: string; expiresAt: string; active: boolean } };
-      if (typeof payload.wallet?.availableCredits === "number") setWalletCredits(payload.wallet.availableCredits);
-      if (payload.membership) setMembership(payload.membership);
+      let newCredits = walletCredits;
+      let newMembership = membership;
+      if (typeof payload.wallet?.availableCredits === "number") {
+        newCredits = payload.wallet.availableCredits;
+        setWalletCredits(newCredits);
+      }
+      if (payload.membership !== undefined) {
+        newMembership = payload.membership;
+        setMembership(newMembership);
+      }
+      if (typeof newCredits === "number") {
+        setLocalCache(CACHE_KEYS.WALLET_SNAPSHOT, { credits: newCredits, membership: newMembership });
+      }
     } catch {
       // ignore network errors
     }
-  }, []);
+  }, [walletCredits, membership]);
 
   const isGuestViewer = !authUser || authUser.isGuest === true;
 
   // 1. 语音听写 Hook
-  const { isListening, listeningRemainingSeconds, toggleVoiceInput, stopVoiceInput } = useVoiceInput({
+  const {
+    isListening,
+    isCancelling,
+    setIsCancelling,
+    listeningRemainingSeconds,
+    startVoiceInput,
+    stopVoiceInput,
+    toggleVoiceInput,
+  } = useVoiceInput({
     onAppendDraft: useCallback((text: string) => {
       setDraft((current) => `${current}${current.trim() ? " " : ""}${text}`);
     }, []),
@@ -289,22 +333,26 @@ function ClientApp() {
 
     let active = true;
     fetch("/api/v1/auth/me", { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload: { user?: AuthUser } | null) => {
+      .then((res) => {
+        if (res.status === 401) return { unauthenticated: true };
+        return res.ok ? res.json() : null;
+      })
+      .then((payload: { user?: AuthUser; unauthenticated?: boolean } | null) => {
         if (!active) return;
         if (payload?.user) {
           setAuthUser(payload.user);
+          setLocalCache(CACHE_KEYS.AUTH_USER, payload.user);
           if (!payload.user.isGuest) void refreshWallet();
-        } else {
+        } else if (payload?.unauthenticated) {
           setAuthUser(null);
           setWalletCredits(null);
+          setMembership(null);
+          removeLocalCache(CACHE_KEYS.AUTH_USER);
+          removeLocalCache(CACHE_KEYS.WALLET_SNAPSHOT);
         }
       })
       .catch(() => {
-        if (active) {
-          setAuthUser(null);
-          setWalletCredits(null);
-        }
+        // 网络请求故障或弱网离线时保留本地快照，静默降级避免闪退登出
       })
       .finally(() => {
         if (active) setAuthResolved(true);
@@ -313,6 +361,16 @@ function ClientApp() {
       active = false;
     };
   }, [refreshWallet]);
+
+  // 保持本地持久化与用户状态同步（登入/登出）
+  useEffect(() => {
+    if (authUser && !authUser.isGuest) {
+      setLocalCache(CACHE_KEYS.AUTH_USER, authUser);
+    } else if (authResolved && !authUser) {
+      removeLocalCache(CACHE_KEYS.AUTH_USER);
+      removeLocalCache(CACHE_KEYS.WALLET_SNAPSHOT);
+    }
+  }, [authUser, authResolved]);
 
   // 登录后拉取对话历史，并支持跨端（PC与移动端APP）实时多端同步对齐
   useEffect(() => {
@@ -351,36 +409,86 @@ function ClientApp() {
         });
         const merged = Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
 
-        // 自动自愈：检查是否有已完成且有效的作品在当前工作台会话中遗漏挂载
+        // 自动自愈与素材补齐：检查是否有已完成且有效的作品在当前工作台会话中遗漏挂载或素材不全
         try {
           const worksRes = await fetch("/api/v1/works", { credentials: "include" });
           if (worksRes.ok) {
             const worksData = await worksRes.json() as { works?: WorkItem[] };
             const readyWorks = (worksData.works ?? []).filter((w) => !w.expiresAt || Date.parse(w.expiresAt) > Date.now());
             if (readyWorks.length > 0) {
+              const workMap = new Map<string, WorkItem>();
+              readyWorks.forEach((w) => {
+                workMap.set(w.id, w);
+                if (w.jobId) workMap.set(w.jobId, w);
+              });
+
+              // 补齐已有消息中丢失的多素材列表（如历史恢复时仅存了单张封面）
+              let hasEnriched = false;
+              merged.forEach((conv) => {
+                conv.messages = conv.messages.map((m) => {
+                  const matchedWork = (m.jobWorkId ? workMap.get(m.jobWorkId) : null)
+                    || (m.jobId ? workMap.get(m.jobId) : null);
+                  if (matchedWork && matchedWork.assets && matchedWork.assets.length > 1) {
+                    const currentAtts = m.attachments ?? [];
+                    if (currentAtts.length <= 1) {
+                      hasEnriched = true;
+                      return {
+                        ...m,
+                        attachments: matchedWork.assets.map((a, i): Attachment => ({
+                          id: `att-${matchedWork.id}-${a.assetId || i}`,
+                          assetId: a.assetId,
+                          name: a.name || `素材 0${i + 1}`,
+                          kind: (a.kind || "image") as "image" | "video",
+                          size: a.size || 0,
+                          ...(a.assetId ? { previewUrl: `/api/v1/assets/${encodeURIComponent(a.assetId)}/preview` } : {}),
+                        })),
+                      };
+                    }
+                  }
+                  return m;
+                });
+              });
+
               const allMessageWorkIds = new Set(merged.flatMap((c) => c.messages.map((m) => m.jobWorkId)).filter(Boolean));
               const allMessageJobIds = new Set(merged.flatMap((c) => c.messages.map((m) => m.jobId)).filter(Boolean));
               const unattachedWorks = readyWorks.filter((w) => !allMessageWorkIds.has(w.id) && !allMessageJobIds.has(w.jobId));
               if (unattachedWorks.length > 0 && merged.length > 0) {
                 const targetConv = merged[0]!;
-                const restoredMessages: ChatMessage[] = unattachedWorks.map((work) => ({
-                  id: `restored-${work.id}`,
-                  role: "director",
-                  text: `《${work.title || "商业成片"}》已定影交付，欢迎沉浸预览～`,
-                  createdAt: Date.parse(work.createdAt) || Date.now(),
-                  jobId: work.jobId,
-                  jobWorkId: work.id,
-                  jobStatus: "completed",
-                  jobProgress: 100,
-                  jobDirectorPlan: (work.directorPlan as Record<string, unknown>) ?? {
-                    title: work.title || "商业成片",
-                    publish: work.publish ?? {},
-                  },
-                  attachments: work.coverUrl ? [{ name: "cover.jpg", size: 0, id: `cover-${work.id}`, url: work.coverUrl, previewUrl: work.coverUrl, kind: "image" as const }] : [],
-                }));
+                const restoredMessages: ChatMessage[] = unattachedWorks.map((work) => {
+                  const materials: Attachment[] = (work.assets && work.assets.length > 0)
+                    ? work.assets.map((a, i): Attachment => ({
+                      id: `att-${work.id}-${a.assetId || i}`,
+                      assetId: a.assetId,
+                      name: a.name || `素材 0${i + 1}`,
+                      kind: (a.kind || "image") as "image" | "video",
+                      size: a.size || 0,
+                      ...(a.assetId ? { previewUrl: `/api/v1/assets/${encodeURIComponent(a.assetId)}/preview` } : {}),
+                    }))
+                    : (work.coverUrl ? [{ name: "cover.jpg", size: 0, id: `cover-${work.id}`, url: work.coverUrl, previewUrl: work.coverUrl, kind: "image" as const }] : []);
+
+                  return {
+                    id: `restored-${work.id}`,
+                    role: "director",
+                    text: `《${work.title || "商业成片"}》已定影交付，欢迎沉浸预览～`,
+                    createdAt: Date.parse(work.createdAt) || Date.now(),
+                    jobId: work.jobId,
+                    jobWorkId: work.id,
+                    jobStatus: "completed",
+                    jobProgress: 100,
+                    jobDirectorPlan: (work.directorPlan as Record<string, unknown>) ?? {
+                      title: work.title || "商业成片",
+                      publish: work.publish ?? {},
+                    },
+                    attachments: materials,
+                  };
+                });
                 targetConv.messages = [...targetConv.messages, ...restoredMessages];
                 targetConv.updatedAt = Date.now();
-                void saveAccountConversation(targetConv);
+                hasEnriched = true;
+              }
+
+              if (hasEnriched && merged.length > 0) {
+                void saveAccountConversation(merged[0]!);
               }
             }
           }
@@ -617,7 +725,11 @@ function ClientApp() {
         activePlaceholder={activePlaceholder}
         handleKeyDown={handleKeyDown}
         isListening={isListening}
+        isCancelling={isCancelling}
+        setIsCancelling={setIsCancelling}
         listeningRemainingSeconds={listeningRemainingSeconds}
+        startVoiceInput={startVoiceInput}
+        stopVoiceInput={stopVoiceInput}
         toggleVoiceInput={toggleVoiceInput}
         isDirectorThinking={isDirectorThinking}
         isAnyFileUploading={isAnyFileUploading}

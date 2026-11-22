@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AuthUser, SavedConversation, WorkItem } from "../../types/client.js";
 import { NOTICE_DURATION_MS, useTimedNotice } from "../../utils/clientPlatform.js";
+import { getLocalCache, getWorksCacheKey, setLocalCache } from "../../utils/offlineCache.js";
 import { PublishStudio, type PublishKit } from "./PublishStudio.js";
 
 function resolvePublishForWork(work: WorkItem, conversations: SavedConversation[]): PublishKit | null {
@@ -52,7 +53,10 @@ export function WorksPanel({
   onClearHighlight?: () => void;
   onRequestDownload?: (workId: string, filename: string) => void;
 }) {
-  const [works, setWorks] = useState<WorkItem[]>([]);
+  const [works, setWorks] = useState<WorkItem[]>(() => {
+    if (!user) return [];
+    return getLocalCache<WorkItem[]>(getWorksCacheKey(user.id)) ?? [];
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useTimedNotice();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -153,15 +157,35 @@ export function WorksPanel({
 
   useEffect(() => {
     if (!user) return;
-    setLoading(true);
+    const cacheKey = getWorksCacheKey(user.id);
+    const cached = getLocalCache<WorkItem[]>(cacheKey);
+    if (!cached || cached.length === 0) {
+      setLoading(true);
+    }
+    let active = true;
     fetch("/api/v1/works", { credentials: "include" })
       .then((res) => res.json() as Promise<{ works?: WorkItem[]; error?: { message?: string } }>)
       .then((data) => {
-        if (data.works) setWorks(data.works);
-        else if (data.error?.message) setError(data.error.message);
+        if (!active) return;
+        if (data.works) {
+          setWorks(data.works);
+          setLocalCache(cacheKey, data.works);
+        } else if (data.error?.message && (!cached || cached.length === 0)) {
+          setError(data.error.message);
+        }
       })
-      .catch(() => setError("无法获取成片列表"))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (!active) return;
+        if (!cached || cached.length === 0) {
+          setError("无法获取成片列表");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [user, setError]);
 
   useEffect(() => {
