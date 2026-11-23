@@ -135,6 +135,14 @@
   - `admin.jansee.cn`：独立管理控制台（AdminConsole）。
   - `cdn.jansee.cn`：专属音视频加速 CDN。
 
+### 6. 生产发布与镜像构建规范（2026-11-24 实测补充）
+- **发布链路**：宿主机 `npm run build` 产出 dist（api 编译产物 + web 静态包）→ 构建镜像 → `sudo docker compose --env-file .env -f deploy/docker-compose.v4.yml up -d --no-deps api web`（严禁连带重启 postgres）。
+- **容器桥接网络大文件下载卡死（重要坑）**：
+  - 现象：本机 docker 桥接网络（`docker0`/`br-*`/`veth`，MTU 均为 1500）下载大文件会稳定卡死；实测同一地址宿主机直连 12MB 仅 1.3s 正常，而容器内下载 8.7MB 的 Debian `Packages` 无限卡住（小文件可下、大文件死），根因疑似 veth 校验和卸载 / PMTUD 黑洞。
+  - 后果：`docker compose build api` 会在 `apt-get update`（安装 `ca-certificates`/`libgomp1`）的大包下载处无限卡死。
+  - 解决：api 镜像改用**宿主网络构建**：`sudo docker build --network host --target api -t deploy-api:latest -f deploy/Dockerfile.v4 .`；web 镜像不含 apt，正常 `docker compose build web` 即可；随后 `up -d --no-deps --no-build api web`。
+- **发布后自检**：确认仅 `deploy-api-1`/`deploy-web-1`/`deploy-postgres-1` 三容器健康；`curl -I https://jansee.cn/sw.js` 必须返回 `Cache-Control: no-cache`（PWA 铁律）。
+
 ---
 
 ## 四、解耦模块专修速查地图与全链路排障规范
