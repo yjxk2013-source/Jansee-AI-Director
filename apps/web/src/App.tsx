@@ -290,14 +290,17 @@ function ClientApp() {
 
     let active = true;
     fetch("/api/v1/auth/me", { credentials: "include" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload: { user?: AuthUser } | null) => {
+      .then((res) => {
+        if (res.status === 401) return { unauthenticated: true };
+        return res.ok ? res.json() : null;
+      })
+      .then((payload: { user?: AuthUser; unauthenticated?: boolean } | null) => {
         if (!active) return;
         if (payload?.user) {
           setAuthUser(payload.user);
           setLocalCache(CACHE_KEYS.AUTH_USER, payload.user);
           if (!payload.user.isGuest) void refreshWallet();
-        } else {
+        } else if (payload?.unauthenticated) {
           setAuthUser(null);
           setWalletCredits(null);
           removeLocalCache(CACHE_KEYS.AUTH_USER);
@@ -314,6 +317,16 @@ function ClientApp() {
       active = false;
     };
   }, [refreshWallet]);
+
+  // 保持本地持久化与用户状态同步（登入/登出）
+  useEffect(() => {
+    if (authUser && !authUser.isGuest) {
+      setLocalCache(CACHE_KEYS.AUTH_USER, authUser);
+    } else if (authResolved && !authUser) {
+      removeLocalCache(CACHE_KEYS.AUTH_USER);
+      removeLocalCache(CACHE_KEYS.WALLET_SNAPSHOT);
+    }
+  }, [authUser, authResolved]);
 
   // 登录后拉取对话历史，并支持跨端（PC与移动端APP）实时多端同步对齐
   useEffect(() => {
