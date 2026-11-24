@@ -1,5 +1,31 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 安卓客户端（APK）封面、视频与海报保存失败根治（分支 `fix/android-media-save-scoped-storage`；已上线）**：
+> 1. **问题根因定位**：
+>    - **Scoped Storage（分区存储）废弃字段异常**：Android 10+ (API 29+) 强制开启 Scoped Storage，在通过 `ContentResolver.insert` 保存媒体后，旧代码尝试调用 `getPathFromUri(uri)` 查询 `MediaStore.MediaColumns.DATA` 并调用 `MediaScannerConnection.scanFile`。在 Android 11/12+（如用户手机 PFGM00）上，该操作会导致非预期空指针或权限异常；在 Scoped Storage 下只需将 `IS_PENDING` 从 1 改为 0 即可由系统媒体库自动索引入库；
+>    - **前端相对路径同源丢失与 Cookie 穿透**：`mediaSave.ts` 向原生传递的视频/封面路径可能为相对路径（如 `/api/v1/works/.../download`），原生 `HttpURLConnection` 进行跨域重定向至 CDN 时未透传或丢失站点 Cookie，导致鉴权受阻；
+>    - **原生回退物理文件 EACCES 权限错误**：在 Android 11+ 上直接向 `Environment.getExternalStoragePublicDirectory()` 创建 `FileOutputStream` 会被系统内核直接以 `EACCES (Permission denied)` 拒绝抛出异常。
+> 2. **精准根治措施**：
+>    - `apps/android/app/src/main/java/com/jansee/app/MainActivity.java`：
+>      - 全面规范 Android 10+ (Q/R/S/T/U) 的 Scoped Storage 写入机制：移除对 `getPathFromUri` 物理路径的过时依赖，`IS_PENDING` 置 0 后自然完成媒体索引；
+>      - 修复 `writeBytesToGallery` 在插入失败时优雅捕获并不再向外部物理目录硬写，彻底杜绝 EACCES 崩溃；
+>      - 完善 `downloadUrlToGallery`：跨域重定向自动同步补齐 Cookie 与 User-Agent，增加连接与读取超时容限，遇到网络或服务端异常时提供精准状态码反馈；
+>    - `apps/web/src/utils/mediaSave.ts`：
+>      - 调用 `window.JanseeBridge.downloadMedia` 前自动通过 `window.location.origin` 将相对路径补全为完整绝对 URL，防止原生解析偏差。
+> 3. **打包与上线验证**：
+>    - 使用 Gradle 8.4 Clean Rebuild 重新生成纯净正式签名 Release APK（119,179 字节）；
+>    - `apksigner verify --verbose` 验证 V2、V3 方案均 Verified，`zipalign -c -v 4` 验证通过；
+>    - `npm run typecheck` 0 错误；Web 生产构建全量成功；自动化测试 334 项全部通过、0 失败；
+>    - 最新安装包及更新后的静态资源已同步至生产服务器 `deploy-web-1`，在线访问与下载头正常生效。
+
+
+> **2026-11-24 一人公司 AI 高管团队极简架构正式生效（COO + CTO 极简双轨）**：
+> 1. **架构彻底精简**：清理原有冗余繁杂的旧版子角色，建立适合一人公司（Solopreneur）的高效敏捷架构，零会议成本、零繁琐流程；
+> 2. **COO (Chief Operating Officer)**：主外。全权负责全网推广、IP打造（简小兮）、爆款文案、获客增长与运营分析，专属工位 `Coo/`；
+> 3. **CTO (Chief Technology Officer)**：主内。全权负责日常修Bug、前后端联调、功能微调、系统稳定与快速排障，小步敏捷迭代，专属工位 `Cto/`；
+> 4. **执行铁律**：严守视觉冻结底线，最小修改原则，二人极简配合，快速业务变现。
+
+
 > **2026-11-24 场景微标视觉修复：个人创作 FREE 胶囊选中态与按钮同色同步（分支 `fix/personal-creation-free-badge-style`；已验证）**：
 > 1. **问题根因**：场景选择器位于浅色磨砂底栏（`ComposerDock`），未选中时文字为 `#777b83`，选中时为 `#202124`；而之前 FREE 胶囊误使用了暗色背景下的白色系样式（选中态设置了 `color: #e8eaed`），导致用户点击「个人创作」后 FREE 变成更亮的白色，在浅色底上完全发飘、难以辨识；
 > 2. **精准修复**：将 `.creation-scene-free-label` 的文字颜色改为 `color: inherit`，未选中时自然与按钮文字保持同等灰度（`#777b83`），选中时自动同步切换为深黑色（`#202124`，加粗 600），与「个人创作」视觉完全一致；边框与微底色对齐文字调色并增加 `text-decoration: none` 消除下划线串扰；

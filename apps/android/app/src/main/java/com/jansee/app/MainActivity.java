@@ -280,16 +280,14 @@ public class MainActivity extends Activity {
                     values.clear();
                     values.put(MediaStore.MediaColumns.IS_PENDING, 0);
                     resolver.update(uri, values, null, null);
-                    String filePath = getPathFromUri(uri);
-                    if (filePath != null) {
-                        MediaScannerConnection.scanFile(this, new String[]{ filePath }, new String[]{ mimeType }, null);
-                    }
                     return true;
                 } catch (Exception e) {
                     Log.e(TAG, "failed writing to media store", e);
-                    resolver.delete(uri, null, null);
+                    try { resolver.delete(uri, null, null); } catch (Exception ignored) {}
+                    return false;
                 }
             }
+            return false;
         }
 
         try {
@@ -322,15 +320,20 @@ public class MainActivity extends Activity {
             while (redirects < 5) {
                 URL u = new URL(targetUrl);
                 conn = (HttpURLConnection) u.openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(60000);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(90000);
                 String cookie = CookieManager.getInstance().getCookie(targetUrl);
+                if (TextUtils.isEmpty(cookie) && !targetUrl.contains("jansee.cn")) {
+                    cookie = CookieManager.getInstance().getCookie("https://jansee.cn");
+                }
                 if (!TextUtils.isEmpty(cookie)) {
                     conn.setRequestProperty("Cookie", cookie);
                 }
                 WebSettings s = webView != null ? webView.getSettings() : null;
                 if (s != null) {
                     conn.setRequestProperty("User-Agent", s.getUserAgentString());
+                } else {
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 JanseeAndroid/4.0");
                 }
                 conn.setInstanceFollowRedirects(false);
                 int status = conn.getResponseCode();
@@ -350,7 +353,8 @@ public class MainActivity extends Activity {
             }
 
             if (conn == null || conn.getResponseCode() >= 400) {
-                showToast("下载失败：网络或资源响应异常");
+                int code = conn != null ? conn.getResponseCode() : -1;
+                showToast("下载失败：网络或资源响应异常 (" + code + ")");
                 return;
             }
 
@@ -375,7 +379,7 @@ public class MainActivity extends Activity {
                 if (uri != null) {
                     try (InputStream is = conn.getInputStream(); OutputStream os = resolver.openOutputStream(uri)) {
                         if (os != null) {
-                            byte[] buffer = new byte[16384];
+                            byte[] buffer = new byte[32768];
                             int len;
                             while ((len = is.read(buffer)) != -1) {
                                 os.write(buffer, 0, len);
@@ -386,13 +390,11 @@ public class MainActivity extends Activity {
                     values.clear();
                     values.put(MediaStore.MediaColumns.IS_PENDING, 0);
                     resolver.update(uri, values, null, null);
-                    String filePath = getPathFromUri(uri);
-                    if (filePath != null) {
-                        MediaScannerConnection.scanFile(this, new String[]{ filePath }, new String[]{ mimeType }, null);
-                    }
                     showToast("已成功保存到系统相册：" + filename);
                     return;
                 }
+                showToast("保存相册失败：系统相册句柄创建失败");
+                return;
             }
 
             File targetDir = new File(Environment.getExternalStoragePublicDirectory(isVideo ? Environment.DIRECTORY_DCIM : Environment.DIRECTORY_PICTURES), "Jansee");
@@ -401,7 +403,7 @@ public class MainActivity extends Activity {
             }
             File destFile = new File(targetDir, filename);
             try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(destFile)) {
-                byte[] buffer = new byte[16384];
+                byte[] buffer = new byte[32768];
                 int len;
                 while ((len = is.read(buffer)) != -1) {
                     fos.write(buffer, 0, len);

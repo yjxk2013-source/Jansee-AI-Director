@@ -62,7 +62,8 @@ export async function saveMediaToDevice(options: SaveMediaOptions): Promise<bool
     if (url && typeof window.JanseeBridge.downloadMedia === "function") {
       onNotice?.(isVideo ? "正在启动视频直存相册…" : "正在保存图片到系统相册…");
       try {
-        window.JanseeBridge.downloadMedia(url, filename, mimeType);
+        const fullUrl = url.startsWith("/") ? `${window.location.origin}${url}` : url;
+        window.JanseeBridge.downloadMedia(fullUrl, filename, mimeType);
         return true;
       } catch (err) {
         console.warn("[mediaSave] JanseeBridge downloadMedia failed, falling back", err);
