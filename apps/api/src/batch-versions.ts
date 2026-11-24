@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import type { CreationMode } from "@jansee/contracts";
-import { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES } from "./variant-rules.js";
 import { detectCreationScene } from "./prompt-assembly.js";
 
 /** 多版成片（批量赛马）单次上限：对齐 V2 BATCH_VERSION_LIMIT。 */
@@ -35,14 +34,15 @@ function clampVersionCount(raw: number): number {
  * 从用户创作文本（语音转写或手打）解析批量赛马版数。
  * 匹配顺序：阿拉伯数字+单位 → 中文数字+单位 → 关键词默认 3 版 → 未命中 1 版。
  * 场景前缀（"User-selected creation scene: …"）先剥离，避免场景词干扰数字匹配；
- * personal 场景没有变体体系，命中即强制降为单版。
+ * personal 场景当前保持单版生成。
  */
 export function parseBatchVersions(text: string, mode: CreationMode = "image-film"): { total: number; matched: boolean } {
   const cleanText = String(text || "")
-    .replace(/User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation)\.?/gi, "")
+    .replace(/User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation|quick-cut)\.?/gi, "")
     .trim();
   if (!cleanText) return { total: 1, matched: false };
-  if (detectCreationScene(String(text), mode) === "personal-creation") {
+  const scene = detectCreationScene(String(text), mode);
+  if (scene === "personal-creation" || scene === "quick-cut") {
     return { total: 1, matched: false };
   }
 
@@ -77,23 +77,4 @@ export function deriveBatchIdempotencyKey(clientKey: string, index: number): str
     ([8, 9, "a", "b"] as const)[parseInt(digest.slice(16, 17), 16) % 4] + digest.slice(17, 20),
     digest.slice(20, 32),
   ].join("-");
-}
-
-/**
- * 批量赛马变体分配：逐版排重，保证批内尽量不重复。
- * 三段兜底：强信号命中排重 → 池内未用首位 → 池耗尽轮转复用（local 池 8 个 < 10 版时末版允许复用）。
- * 返回长度为 total 的数组；场景无变体体系时由调用方传空池/自行降级。
- */
-export function assignBatchVariants(prompt: string, scene: "sell" | "local", total: number): string[] {
-  const pool: string[] = [...(scene === "local" ? LOCAL_VARIANT_TYPES : SELL_VARIANT_TYPES)];
-  const used: string[] = [];
-  const assignments: string[] = [];
-  for (let index = 0; index < total; index += 1) {
-    const signalHit = decideVariantLocal(prompt, scene, used);
-    const fallback = pool.find((type) => !used.includes(type));
-    const variant = signalHit || fallback || pool[index % pool.length] || "";
-    assignments.push(variant);
-    if (variant) used.push(variant);
-  }
-  return assignments;
 }

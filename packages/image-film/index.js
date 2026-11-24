@@ -12,7 +12,7 @@
  * 调用方（任何需要图片成片的链路）：
  *   import { produceImageFilm } from '@jansee/image-film';
  *   const result = await produceImageFilm({ taskId, taskDir, materials, cut, voiceId, scene });
- * 导演剧本（cut）由调用方生成：LLM 大导演在 app 侧（依赖创作台账与变体判定），失败落程序兜底剧本。
+ * 导演剧本（cut）由调用方生成：LLM 大导演在 app 侧结合用户目标与创作契约规划，失败落程序兜底剧本。
  */
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -154,6 +154,7 @@ export async function produceImageFilm({ taskId, taskDir, materials, cut, voiceI
     layoutId: effectiveLayoutId,
     pairingId: effectivePairingId,
     seed: seedFromTaskId(taskId),
+    style: cut?.style,
     cta: filmCta,
     subtitles: cut?.subtitles_on !== false,
     workDir: filmWorkDir,
@@ -246,6 +247,7 @@ export async function produceImageFilm({ taskId, taskDir, materials, cut, voiceI
       filterThreads: FILTER_THREADS,
       preset: PRESET_OVERRIDE,
       seed: seedFromTaskId(taskId),
+      style: cut?.style,
       cta: filmCta,
       subtitles: cut?.subtitles_on !== false,
       audio: { voiceClips, bgm },

@@ -3,6 +3,8 @@ import { access } from "node:fs/promises";
 import { createProductionEngineRegistry, type ProductionEngine } from "./engine-registry.js";
 // @ts-expect-error workspace package is JavaScript with runtime exports
 import { composeStoryboard, runKeepOriginalAsr } from "@jansee/video-creator";
+// @ts-expect-error video-creator exposes its reusable fixed-interval slicer
+import { prepareSlicer, videoDurationSec } from "@jansee/video-creator/video/slicer.js";
 // @ts-expect-error workspace package is JavaScript with runtime exports
 import { appendEndingTail } from "@jansee/ending-kit";
 // @ts-expect-error workspace package is JavaScript with runtime exports
@@ -15,6 +17,7 @@ import { probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 import { composeSpeechcut } from "@jansee/speech-cut";
 
 function sceneForPrompt(prompt: string): "sell" | "local" | "personal" {
+  if (prompt.includes("quick-cut")) return "personal";
   if (/门店|餐饮|实体|到店|线下|店铺|本地生活/.test(prompt)) return "local";
   if (/个人|口播|自媒体|博主|创作者|个人品牌/.test(prompt)) return "personal";
   return "sell";
@@ -50,36 +53,75 @@ const storyboardEngine: ProductionEngine = {
       : {};
     const videoAssets = context.assets.filter((asset) => asset.mediaType === "video");
     const speechCut = plan.operation === "speech-cut";
-    const keepOriginal = plan.operation === "keep-original" || speechCut;
-    if (videoAssets.length < (keepOriginal ? 1 : 2)) throw new Error(keepOriginal ? "KEEP_ORIGINAL_REQUIRES_ONE_VIDEO" : "STORYBOARD_REQUIRES_TWO_VIDEOS");
+    const keepOriginal = plan.operation === "keep-original" || speechCut || plan.keepOriginalAudio === true;
+    const isSliced = plan.operation === "video-slice";
+    if (videoAssets.length < (keepOriginal || isSliced ? 1 : 2)) throw new Error(keepOriginal || isSliced ? "VIDEO_EDIT_REQUIRES_ONE_VIDEO" : "STORYBOARD_REQUIRES_TWO_VIDEOS");
     if (context.aspectRatio !== "9:16" && context.aspectRatio !== "16:9" && context.aspectRatio !== "1:1" && context.aspectRatio !== "4:3") {
       throw new Error("STORYBOARD_ASPECT_RATIO_UNSUPPORTED");
     }
     const warnings: string[] = [];
     const narration = typeof plan.narration === "string" ? plan.narration.trim() : "";
     const isTtsMode = Boolean(narration && !keepOriginal);
+    if (!keepOriginal && !isTtsMode) throw new Error("DIRECTOR_NARRATION_REQUIRED: 完整成片需要旁白，或由导演明确选择保留原声");
 
     let shotLines: string[] = [];
+    const shotSources: Array<{ mediaType: "video"; file: string }> = [];
+    if (isSliced) {
+      const sliceSeconds = Number(plan.sliceSeconds ?? 20);
+      if (!Number.isInteger(sliceSeconds) || sliceSeconds < 5 || sliceSeconds > 120) {
+        throw new Error("VIDEO_SLICE_INTERVAL_INVALID: segment interval must be 5 to 120 seconds");
+      }
+      let totalSegments = 0;
+      for (let index = 0; index < videoAssets.length; index += 1) {
+        const asset = videoAssets[index]!;
+        const source = await context.storage.getFilePath(asset.storageKey, { tempDir: context.taskDir });
+        const duration = videoDurationSec(source);
+        if (!Number.isFinite(duration) || duration <= 0 || duration > 20 * 60) {
+          throw new Error("VIDEO_SLICE_DURATION_UNSUPPORTED: each source video must be between 0 and 20 minutes");
+        }
+        totalSegments += Math.ceil(duration / sliceSeconds);
+        if (totalSegments > 20) {
+          throw new Error("VIDEO_SLICE_TOO_MANY: maximum 20 storyboard segments per job; increase the segment interval");
+        }
+        const prepared = await prepareSlicer({
+          taskDir: path.join(context.taskDir, `slicer-${index + 1}`),
+          videoFile: source,
+          segSec: sliceSeconds,
+          transcribe: false,
+          onProgress: context.onProgress,
+        });
+        shotSources.push(...prepared.segments.map((segment: { file: string }) => ({
+          mediaType: "video" as const,
+          file: segment.file,
+        })));
+      }
+    } else {
+      shotSources.push(...await Promise.all(videoAssets.map(async (asset) => ({
+        mediaType: "video" as const,
+        file: await context.storage.getFilePath(asset.storageKey, { tempDir: context.taskDir }),
+      }))));
+    }
+
     if (isTtsMode) {
       const sentences = narration.split(/(?<=[。！？；，、])/).map((part) => part.trim()).filter(Boolean);
-      while (sentences.length < videoAssets.length) {
+      while (sentences.length < shotSources.length) {
         const longestIndex = sentences.reduce((best, part, index) => part.length > (sentences[best] || "").length ? index : best, 0);
         const longest = sentences[longestIndex] || narration;
         const splitAt = Math.max(1, Math.floor(longest.length / 2));
         sentences.splice(longestIndex, 1, longest.slice(0, splitAt), longest.slice(splitAt));
       }
-      shotLines = Array.from({ length: videoAssets.length }, (_, index) => {
-        const start = Math.floor(index * sentences.length / videoAssets.length);
-        const end = Math.floor((index + 1) * sentences.length / videoAssets.length);
+      shotLines = Array.from({ length: shotSources.length }, (_, index) => {
+        const start = Math.floor(index * sentences.length / shotSources.length);
+        const end = Math.floor((index + 1) * sentences.length / shotSources.length);
         return sentences.slice(start, Math.max(start + 1, end)).join("");
       });
     }
 
-    const shots = await Promise.all(videoAssets.map(async (asset, idx) => ({
-      mediaType: "video" as const,
-      file: await context.storage.getFilePath(asset.storageKey),
+    const shots = shotSources.map((source, idx) => ({
+      mediaType: source.mediaType,
+      file: source.file,
       text: shotLines[idx] || "",
-    })));
+    }));
 
     if (speechCut) {
       if (context.directorPlan._serverValidatedSpeechCut !== true || !context.directorPlan.speechCut || typeof context.directorPlan.speechCut !== "object") {
@@ -118,6 +160,7 @@ const storyboardEngine: ProductionEngine = {
       const composed = await composeSpeechcut({
         videoFile: shots[0]!.file,
         taskDir: context.taskDir,
+        style: packagingEnabled(packaging.transition, context.prompt, "转场|过渡") ? plan.style : "cut",
         words,
         deletedStarts,
         durationSec: Number(saved.durationSec),
@@ -127,16 +170,16 @@ const storyboardEngine: ProductionEngine = {
         bgmEnabled,
       });
       // 合规收束卡是交付硬约束；CTA 文案可变，但不能省略结尾收束。
-      const endingEnabled = true;
-      const tailed = await appendEndingTail({
-        workDir: context.taskDir,
-        videoFile: composed.finalPath,
-        outPath: path.join(context.taskDir, "final_with_ending.mp4"),
-        taskId: context.jobId,
-        scene: sceneForPrompt(context.prompt),
-        brandZh: "简兮",
-        brandEn: "JANSEE",
-      });
+      const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾");
+      const tailed = endingEnabled ? await appendEndingTail({
+          workDir: context.taskDir,
+          videoFile: composed.finalPath,
+          outPath: path.join(context.taskDir, "final_with_ending.mp4"),
+          taskId: context.jobId,
+          scene: sceneForPrompt(context.prompt),
+          brandZh: "简兮",
+          brandEn: "JANSEE",
+        }) : null;
       if (endingEnabled && !tailed) warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
       const outputPath = tailed?.output || composed.finalPath;
       const size = probeVideoSize(outputPath);
@@ -212,6 +255,7 @@ const storyboardEngine: ProductionEngine = {
     const result = await composeStoryboard({
       taskDir: context.taskDir,
       shots,
+      transitionStyle: packagingEnabled(packaging.transition, context.prompt, "转场|过渡") ? plan.style : "cut",
       autoMode: isTtsMode ? "tts" : "asr",
       voiceId,
       speed: speechSpeed,
@@ -222,7 +266,8 @@ const storyboardEngine: ProductionEngine = {
       keepOriginalAudio: keepOriginal,
     });
 
-    const tailed = await appendEndingTail({
+    const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾");
+    const tailed = endingEnabled ? await appendEndingTail({
           workDir: context.taskDir,
           videoFile: result.output,
           outPath: path.join(context.taskDir, "final_with_ending.mp4"),
@@ -230,8 +275,8 @@ const storyboardEngine: ProductionEngine = {
           scene: sceneForPrompt(context.prompt),
           brandZh: "简兮",
           brandEn: "JANSEE",
-        });
-    if (!tailed) {
+        }) : null;
+    if (endingEnabled && !tailed) {
       warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
     }
     const outputPath = tailed?.output || result.output;
@@ -239,34 +284,36 @@ const storyboardEngine: ProductionEngine = {
 
     // 纯净宣发封面海报：基于首镜原视频纯净原画 + 开场排版设计 + 100%纯黑羽化遮罩，绝不含台词字幕与AI标识
     let coverStorageKey: string | undefined;
-    const coverPath = path.join(context.taskDir, "cover.jpg");
-    try {
-      // 设计卡视觉主标题：坚决只取 plan.title（4~6字极简主标），严禁取发布引流长句 cover_title
-      const introTitle = String(
-        plan.title ||
-        plan.intro_title ||
-        "JANSEE FILM"
-      ).trim();
-      const introEn = String(plan.intro_en || plan.site || "JANSEE FILM").trim();
-      // 设计卡点睛副标：优先取 plan.note（6~16字调性短句），严禁取几百字的 concept
-      const introNote = String(plan.note || plan.intro_note || "一席留白 · 静待亲临").trim();
-      await composePureCover({
-        bgSource: shots[0]!.file,
-        title: introTitle,
-        brandEn: introEn,
-        site: introEn,
-        note: introNote,
-        idx: `NO. 01 / ${String(shots.length).padStart(2, "0")} SHOTS`,
-        width: size?.width || canvas.width,
-        height: size?.height || canvas.height,
-        outPath: coverPath,
-        captureSec: 1.0,
-      });
-      const key = `users/${context.userId}/covers/${context.jobId}`;
-      await context.storage.putFile(key, coverPath);
-      coverStorageKey = key;
-    } catch (covErr) {
-      console.warn("[storyboard] 纯净封面海报生成异常(非阻断):", covErr);
+    if (packagingEnabled(packaging.cover, context.prompt, "封面|海报")) {
+      const coverPath = path.join(context.taskDir, "cover.jpg");
+      try {
+        // 设计卡视觉主标题：坚决只取 plan.title（4~6字极简主标），严禁取发布引流长句 cover_title
+        const introTitle = String(
+          plan.title ||
+          plan.intro_title ||
+          "JANSEE FILM"
+        ).trim();
+        const introEn = String(plan.intro_en || plan.site || "JANSEE FILM").trim();
+        // 设计卡点睛副标：优先取 plan.note（6~16字调性短句），严禁取几百字的 concept
+        const introNote = String(plan.note || plan.intro_note || "一席留白 · 静待亲临").trim();
+        await composePureCover({
+          bgSource: shots[0]!.file,
+          title: introTitle,
+          brandEn: introEn,
+          site: introEn,
+          note: introNote,
+          idx: `NO. 01 / ${String(shots.length).padStart(2, "0")} SHOTS`,
+          width: size?.width || canvas.width,
+          height: size?.height || canvas.height,
+          outPath: coverPath,
+          captureSec: 1.0,
+        });
+        const key = `users/${context.userId}/covers/${context.jobId}`;
+        await context.storage.putFile(key, coverPath);
+        coverStorageKey = key;
+      } catch (covErr) {
+        console.warn("[storyboard] 纯净封面海报生成异常(非阻断):", covErr);
+      }
     }
 
     return {

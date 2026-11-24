@@ -8,6 +8,7 @@ export interface PublishKit {
   cover_title?: string;
   pinned_comment?: string;
   post_time?: string;
+  coverEnabled?: boolean;
 }
 
 interface PublishStudioProps {
@@ -56,7 +57,7 @@ export function PublishStudio({
         </div>
       )}
 
-      <div className="work-publish-cover-card">
+      {publishKit.coverEnabled !== false && <div className="work-publish-cover-card">
         <div
           className="work-publish-cover-preview"
           style={{ cursor: coverUrl ? "pointer" : "default" }}
@@ -118,7 +119,7 @@ export function PublishStudio({
             </button>
           </div>
         </div>
-      </div>
+      </div>}
 
       {publishKit.caption && (
         <div className="work-publish-row">

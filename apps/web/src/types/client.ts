@@ -59,6 +59,9 @@ export type ChatMessage = {
   jobQueuePosition?: number;
   jobEstimatedWaitSec?: number;
   speechCutSessionId?: string;
+  speechCutStyle?: "cut" | "slide_down";
+  speechCutPlan?: Record<string, unknown>;
+  speechCutPrompt?: string;
   speechCutStatus?: "analyzing" | "awaiting_confirmation" | "producing" | "consumed" | "failed";
   speechCutError?: string;
   speechCutSuggestions?: Array<{ id: string; start: number; end: number; word: string; reason: "filler" | "repeat" | "phrase" | "pause" }>;

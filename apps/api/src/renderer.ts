@@ -16,6 +16,7 @@ import { selectBgmByEmotion, buildDuckFilter } from "@jansee/audio-kit";
 import { buildTtsAudio } from "@jansee/tts-kit";
 // @ts-expect-error subtitle-kit has no bundled type declarations
 import { buildDrawtextFilters, resolveObsidianFont } from "@jansee/subtitle-kit";
+import { packagingEnabled } from "./engine-adapters.js";
 import type { LocalObjectStorage } from "./storage-local.js";
 import type { GenerationJobRecord } from "./jobs.js";
 import { detectCreationScene, type CreationScene } from "./prompt-assembly.js";
@@ -84,6 +85,11 @@ async function stageCover(
   job: GenerationJobRecord,
   taskDir: string,
 ): Promise<string | undefined> {
+  const plan = job.directorPlan;
+  const packaging = plan?.packaging && typeof plan.packaging === "object"
+    ? plan.packaging as Record<string, unknown>
+    : {};
+  if (!packagingEnabled(packaging.cover, job.prompt, "封面|海报")) return undefined;
   const coverPath = join(taskDir, "cover.jpg");
   try {
     await access(coverPath);
@@ -196,16 +202,22 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             subtitle: typeof plan?.note === "string" ? plan.note.trim().slice(0, 24) : "",
             site: "JANSEE",
             bgm_emotion: typeof plan?.bgm_emotion === "string" ? plan.bgm_emotion : "warm",
-            bgm_on: (plan?.packaging as Record<string, unknown> | undefined)?.bgm !== false,
+            bgm_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.bgm, job.prompt, "背景音乐|BGM|配乐|音乐"),
             speech_speed: speechSpeed,
-            intro_on: (plan?.packaging as Record<string, unknown> | undefined)?.intro !== false,
-            ending_on: true,
-            subtitles_on: (plan?.packaging as Record<string, unknown> | undefined)?.subtitles !== false,
+            intro_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.intro, job.prompt, "开场|片头"),
+            ending_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.ending, job.prompt, "结尾|片尾"),
+            subtitles_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.subtitles, job.prompt, "字幕"),
+            style: {
+              transition: packagingEnabled(
+                (plan?.packaging as Record<string, unknown> | undefined)?.transition,
+                job.prompt,
+                "转场|过渡",
+              ) && (plan?.style === "cut" || plan?.style === "slide_down") ? plan.style : "cut",
+            },
             shots: assets.map((_, index) => ({
               asset: index + 1,
               line: shotLines[index] || "",
-              side_typo: "",
-              climax: index === assets.length - 1,
+              side_typo: typeof planScenes[index]?.side_typo === "string" ? planScenes[index]!.side_typo : "",
               // 运镜放权：把导演为每镜编排的 motion ID 透传给引擎。
               // 引擎 imageFilm.js 的 MOTION_MAP 只认 sweep_lr/sweep_rl/rise_up/diagonal，
               // schema 已用 strict enum 约束，这里只做透传；缺失时引擎会按 seed 抽选兜底。
@@ -217,7 +229,9 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
           const result = await (produceImageFilm as (input: Record<string, unknown>) => Promise<{ outputPath: string; videoSec: number; timings?: Record<string, number> }>)({
             taskId: job.id,
             taskDir,
-            materials: await Promise.all(assets.map(async (asset) => ({ filePath: await options.storage.getFilePath(asset.storageKey) }))),
+            materials: await Promise.all(assets.map(async (asset) => ({
+              filePath: await options.storage.getFilePath(asset.storageKey, { tempDir: taskDir }),
+            }))),
             cut,
             voiceId,
             scene: renderScene,
@@ -279,11 +293,11 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             intro_note: typeof plan?.note === "string" ? plan.note : "AI DIRECTOR",
             shots,
             bgm_emotion: typeof plan?.bgm_emotion === "string" ? plan.bgm_emotion : "warm",
-            bgm_on: (plan?.packaging as Record<string, unknown> | undefined)?.bgm !== false && plan?.bgm_on !== false,
+            bgm_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.bgm, job.prompt, "背景音乐|BGM|配乐|音乐") && plan?.bgm_on !== false,
             speech_speed: speechSpeed,
-            intro_on: (plan?.packaging as Record<string, unknown> | undefined)?.intro !== false,
-            ending_on: true,
-            subtitles_on: (plan?.packaging as Record<string, unknown> | undefined)?.subtitles !== false,
+            intro_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.intro, job.prompt, "开场|片头"),
+            ending_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.ending, job.prompt, "结尾|片尾"),
+            subtitles_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.subtitles, job.prompt, "字幕"),
             ...(typeof plan?.end_line === "string" ? { end_line: plan.end_line } : {}),
           };
           const engine = options.videoDubEngine ?? (produceVideoDub as VideoDubEngine);
@@ -291,7 +305,7 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
           const result = await engine({
             taskId: job.id,
             taskDir,
-            videoFile: await options.storage.getFilePath(assets[0]!.storageKey),
+            videoFile: await options.storage.getFilePath(assets[0]!.storageKey, { tempDir: taskDir }),
             cut,
             voiceId,
             scene,
@@ -411,15 +425,21 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
 
       if (hasFfmpeg) {
         // 调用真实 FFmpeg 执行确定性媒体合成
+        const inputTempDir = await mkdtemp(join(tmpdir(), `jansee-render-input-${job.id}-`));
         try {
           const assetPaths: string[] = [];
           for (const asset of assets) {
-            assetPaths.push(await options.storage.getFilePath(asset.storageKey));
+            assetPaths.push(await options.storage.getFilePath(asset.storageKey, { tempDir: inputTempDir }));
           }
 
           // 构造 FFmpeg 参数，生成安全标准 H.264/AAC MP4 视频，并混合避让 BGM 与发丝字幕
           // 每份素材独立成为一个镜头；台词是唯一时间源，画面时长由该句 TTS 实测时间窗决定。
-          const fadeDuration = assets.length > 1 ? XFADE.duration : 0;
+          const transitionsEnabled = packagingEnabled(
+            packaging.transition,
+            job.prompt,
+            "转场|过渡",
+          );
+          const fadeDuration = assets.length > 1 && transitionsEnabled ? XFADE.duration : 0;
           const fallbackClipDuration = assets.length === 1 ? 10 : Math.min(5, 30 / assets.length);
           const clipDurations = resolveShotDurations({
             shotCount: assets.length,
@@ -446,12 +466,18 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
 
           let currentLabel = "v0";
           let currentDuration = clipDurations[0]!;
-          for (let index = 1; index < assets.length; index += 1) {
-            const nextLabel = `vx${index}`;
-            const offset = Math.max(0, currentDuration - fadeDuration);
-            filterParts.push(`[${currentLabel}][v${index}]xfade=transition=fade:duration=${fadeDuration.toFixed(3)}:offset=${offset.toFixed(3)}[${nextLabel}]`);
-            currentLabel = nextLabel;
-            currentDuration += clipDurations[index]! - fadeDuration;
+          if (fadeDuration > 0) {
+            for (let index = 1; index < assets.length; index += 1) {
+              const nextLabel = `vx${index}`;
+              const offset = Math.max(0, currentDuration - fadeDuration);
+              filterParts.push(`[${currentLabel}][v${index}]xfade=transition=fade:duration=${fadeDuration.toFixed(3)}:offset=${offset.toFixed(3)}[${nextLabel}]`);
+              currentLabel = nextLabel;
+              currentDuration += clipDurations[index]! - fadeDuration;
+            }
+          } else if (assets.length > 1) {
+            const inputs = assets.map((_, index) => `[v${index}]`).join("");
+            filterParts.push(`${inputs}concat=n=${assets.length}:v=1:a=0[vconcat]`);
+            currentLabel = "vconcat";
           }
 
           filterParts.push(`[${currentLabel}]${subtitleFilterText || "null"}[vout]`);
@@ -545,6 +571,7 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             ffmpegDurationMs,
           };
         } finally {
+          await rm(inputTempDir, { recursive: true, force: true }).catch(() => undefined);
           await rm(tempOutput, { force: true }).catch(() => undefined);
           if (ttsWorkDir) await rm(ttsWorkDir, { recursive: true, force: true }).catch(() => undefined);
         }

@@ -210,3 +210,9 @@ For a genuine exception, document the user problem, why existing tokens/componen
 - Utility icons use unfilled outline SVGs with `currentColor`, consistent 1.6px strokes, and rounded caps/joins. Do not mix filled and outline icons within the same navigation system.
 - The composer placeholder must remain concise enough to fit on one line at 320 CSS px while preserving the natural-language invitation.
 - On narrow mobile admin layouts, reserve clear vertical separation between the header action rail and the tab strip; neither may overlap the other.
+
+## 21. Frosted navigation overlay (approved exception)
+
+- The top navigation bar is an approved single exception to the "avoid glassmorphism-heavy" guidance in sections 5 and 16: it uses the same frosted surface as the composer so workbench content scrolls visibly beneath it.
+- The effect is defined once by the shared tokens `--jansee-glass-bg` and `--jansee-glass-blur` (used by both `.composer` and `.app-header`). Do not duplicate the values; change the tokens instead.
+- The bar floats over the scroll area via `position: absolute` and reserves its height through `--jansee-header-height` (66px desktop, 56px at ≤760px), which scroll containers consume as top padding. No other element may introduce a second glass surface.

@@ -112,3 +112,9 @@ test('buildShiftFn：pause 剪除后字幕时间轴正确重映射（区间内�
   assert.ok(Math.abs(shift(1.0) - 1.0) < 1e-9);          // 保留区间 1 内不动
   assert.ok(Math.abs(shift(2.5) - (2.5 - 0.96)) < 1e-9); // 越过一个 pause 删除块（1.42~2.38，长 0.96）
 });
+
+test('buildShiftFn：slide_down 音画交叉淡化后字幕同步扣除镜间重叠时长', () => {
+  const ranges = [[0, 1.42], [2.38, 10]];
+  const shift = buildShiftFn(ranges, [0.7]);
+  assert.ok(Math.abs(shift(2.5) - 0.84) < 1e-9);
+});

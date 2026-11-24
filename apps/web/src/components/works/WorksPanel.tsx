@@ -7,6 +7,15 @@ import { useCachedVideoSrc } from "../../utils/videoCache.js";
 import { PublishStudio, type PublishKit } from "./PublishStudio.js";
 
 function resolvePublishForWork(work: WorkItem, conversations: SavedConversation[]): PublishKit | null {
+  const matchedMessage = conversations
+    .flatMap((conversation) => conversation.messages)
+    .find((message) => message.jobWorkId === work.id || message.jobId === work.jobId);
+  const workPlan = (work.directorPlan ?? matchedMessage?.jobDirectorPlan) as Record<string, unknown> | undefined;
+  const packaging = workPlan?.packaging && typeof workPlan.packaging === "object"
+    ? workPlan.packaging as Record<string, unknown>
+    : {};
+  if (packaging.promotion === false) return null;
+
   let base: NonNullable<WorkItem["publish"]> | null = null;
   if (work.publish && (work.publish.title || work.publish.caption || work.publish.cover_title || work.publish.pinned_comment)) {
     base = work.publish;
@@ -33,7 +42,6 @@ function resolvePublishForWork(work: WorkItem, conversations: SavedConversation[
 
   // 获取成片设计卡视觉短标题
   let visualTitle = "";
-  const workPlan = work.directorPlan as Record<string, unknown> | undefined;
   if (typeof workPlan?.title === "string" && workPlan.title.trim()) visualTitle = workPlan.title.trim();
   if (!visualTitle && typeof work.title === "string" && work.title.trim()) visualTitle = work.title.trim();
   if (!visualTitle) {
@@ -61,7 +69,11 @@ function resolvePublishForWork(work: WorkItem, conversations: SavedConversation[
   }
 
   if (!base && !publishTitle) return null;
-  return { ...(base ?? {}), ...(publishTitle ? { title: publishTitle } : {}) };
+  return {
+    ...(base ?? {}),
+    ...(publishTitle ? { title: publishTitle } : {}),
+    coverEnabled: packaging.cover !== false,
+  };
 }
 
 interface WorkDeliveryCardItemProps {

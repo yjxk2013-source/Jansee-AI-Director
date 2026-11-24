@@ -1,5 +1,5 @@
 import { createReadStream, existsSync } from "node:fs";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AuthStore } from "./auth.js";
 import { authenticatedUser } from "./assets.js";
-import type { ObjectStorage } from "./storage-local.js";
+import { withStorageFilePath, type ObjectStorage } from "./storage-local.js";
 // @ts-expect-error intro-kit exposes composePureCover
 import { composePureCover } from "@jansee/intro-kit";
 
@@ -102,9 +102,21 @@ export interface OutputRoutesOptions {
   outputStore: OutputStore;
   storage: ObjectStorage;
   allowedOrigins: string[];
+  requireCdnDelivery?: boolean | undefined;
+  cdnDomain?: string | undefined;
 }
 
 export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutesOptions): void {
+  const isExpectedCdnUrl = (value: string): boolean => {
+    if (!options.cdnDomain) return false;
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && url.hostname.toLowerCase() === options.cdnDomain.toLowerCase();
+    } catch {
+      return false;
+    }
+  };
+
   app.get("/api/v1/works", async (request, reply) => {
     const user = await authenticatedUser(request, options.authStore);
     if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED" } });
@@ -166,69 +178,78 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
         coverKey = output.coverStorageKey;
       }
 
-      // 动态抽帧保底：针对历史作品或未生成封面的视频成片，现场通过 composePureCover 叠加开场设计，生成无字幕、无AI标纯净封面
-      if (!coverKey && output && output.mimeType === "video/mp4") {
+      if (!coverKey && output?.mimeType === "video/mp4") {
+        const generatedKey = `users/${output.userId}/covers/${output.id}`;
         try {
-          const cacheDir = join(tmpdir(), "jansee-work-covers");
-          await mkdir(cacheDir, { recursive: true });
-          const cachedCoverPath = join(cacheDir, `${id}.jpg`);
-          if (!existsSync(cachedCoverPath)) {
-            const videoFilePath = await options.storage.getFilePath(output.storageKey);
-            const plan = (output.directorPlan ?? {}) as Record<string, unknown>;
-            const introTitle = String(output.publish?.cover_title || output.title || plan.title || "JANSEE FILM").trim();
-            const introEn = String(plan.site || "JANSEE FILM").trim();
-            const introNote = String(plan.concept || "一席留白 · 静待亲临").trim();
-            await composePureCover({
-              bgSource: videoFilePath,
-              title: introTitle,
-              brandEn: introEn,
-              site: introEn,
-              note: introNote,
-              idx: "NO. 01 / CINEMATIC COVER",
-              width: output.width || 1080,
-              height: output.height || 1920,
-              outPath: cachedCoverPath,
-              captureSec: 1.0,
-            });
-          }
-          if (existsSync(cachedCoverPath)) {
-            const fileStat = await stat(cachedCoverPath);
-            const etag = `W/"${fileStat.size.toString(16)}-${Math.floor(fileStat.mtimeMs).toString(16)}"`;
-            const ifNoneMatch = request.headers["if-none-match"];
-            if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch.includes(etag))) {
-              return reply.code(304).header("etag", etag).header("cache-control", "private, max-age=2592000, stale-while-revalidate=86400").send();
+          if (await options.storage.hasObject?.(generatedKey)) {
+            coverKey = generatedKey;
+          } else {
+            const tempDir = await mkdtemp(join(tmpdir(), "jansee-work-cover-"));
+            try {
+              const videoFilePath = await options.storage.getFilePath(output.storageKey, { tempDir });
+              const plan = (output.directorPlan ?? {}) as Record<string, unknown>;
+              const coverPath = join(tempDir, "cover.jpg");
+              const site = String(plan.site || "JANSEE FILM").trim();
+              await composePureCover({
+                bgSource: videoFilePath,
+                title: String(output.publish?.cover_title || output.title || plan.title || "JANSEE FILM").trim(),
+                brandEn: site,
+                site,
+                note: String(plan.concept || "一席留白 · 静待亲临").trim(),
+                idx: "NO. 01 / CINEMATIC COVER",
+                width: output.width || 1080,
+                height: output.height || 1920,
+                outPath: coverPath,
+                captureSec: 1.0,
+              });
+              if (!existsSync(coverPath)) throw new Error("Generated cover file is missing");
+              await options.storage.putFile(generatedKey, coverPath);
+              coverKey = generatedKey;
+            } finally {
+              await rm(tempDir, { recursive: true, force: true });
             }
-            reply.header("etag", etag);
-            reply.header("cache-control", "private, max-age=2592000, stale-while-revalidate=86400");
-            reply.header("content-type", "image/jpeg");
-            reply.header("content-length", fileStat.size);
-            if (request.method === "HEAD") return reply.send();
-            return reply.send(createReadStream(cachedCoverPath));
           }
-        } catch (err) {
-          console.warn(`[outputs] 成片动态加开场纯净封面兜底失败 work=${id}:`, err instanceof Error ? err.message : String(err));
+        } catch {
+          request.log.warn({ outputId: id }, "Could not materialize and store generated cover");
         }
       }
 
       if (!coverKey) return reply.code(404).send({ error: { code: "COVER_NOT_FOUND" } });
 
-      // 封面图片以同源数据流直接返回，避免 302 重定向到外部 COS 域名触发浏览器 Content-Security-Policy 拦截导致黑屏
       try {
-        const filePath = await options.storage.getFilePath(coverKey);
-        const fileStat = await stat(filePath);
-        const etag = `W/"${fileStat.size.toString(16)}-${Math.floor(fileStat.mtimeMs).toString(16)}"`;
-        const ifNoneMatch = request.headers["if-none-match"];
-        if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch.includes(etag))) {
-          return reply.code(304).header("etag", etag).header("cache-control", "private, max-age=2592000, stale-while-revalidate=86400").send();
+        const signedUrl = await options.storage.createSignedUrl(coverKey, { ttlSeconds: 3600 });
+        if (isExpectedCdnUrl(signedUrl)) {
+          reply.header("cache-control", "private, no-cache");
+          return reply.redirect(signedUrl, 302);
         }
-        reply.header("etag", etag);
-        reply.header("cache-control", "private, max-age=2592000, stale-while-revalidate=86400");
-        reply.header("content-type", "image/jpeg");
-        reply.header("content-length", fileStat.size);
-        if (request.method === "HEAD") return reply.send();
-        return reply.send(createReadStream(filePath));
-      } catch (err) {
-        console.warn(`[outputs] 读取封面文件失败 coverKey=${coverKey}:`, err instanceof Error ? err.message : String(err));
+        if (options.requireCdnDelivery) {
+          request.log.error({ outputId: id }, "CDN cover URL is unavailable or points to an unexpected host");
+          return reply.code(503).send({ error: { code: "CDN_DELIVERY_UNAVAILABLE" } });
+        }
+      } catch {
+        if (options.requireCdnDelivery) {
+          request.log.error({ outputId: id }, "CDN cover signing failed");
+          return reply.code(503).send({ error: { code: "CDN_DELIVERY_UNAVAILABLE" } });
+        }
+      }
+
+      try {
+        return await withStorageFilePath(options.storage, coverKey, async (filePath) => {
+          const [fileStat, bytes] = await Promise.all([stat(filePath), readFile(filePath)]);
+          const etag = `W/"${fileStat.size.toString(16)}-${Math.floor(fileStat.mtimeMs).toString(16)}"`;
+          const ifNoneMatch = request.headers["if-none-match"];
+          if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch.includes(etag))) {
+            return reply.code(304).header("etag", etag).header("cache-control", "private, max-age=2592000, stale-while-revalidate=86400").send();
+          }
+          reply.header("etag", etag);
+          reply.header("cache-control", "private, max-age=2592000, stale-while-revalidate=86400");
+          reply.header("content-type", "image/jpeg");
+          reply.header("content-length", bytes.length);
+          if (request.method === "HEAD") return reply.send();
+          return reply.send(bytes);
+        });
+      } catch {
+        request.log.warn({ outputId: id }, "Could not read cover from storage");
         return reply.code(404).send({ error: { code: "COVER_NOT_FOUND" } });
       }
     },
@@ -260,40 +281,46 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
       catch { /* 统计失败不影响作品下载 */ }
     }
 
-    // 端到端创作·并发观看专项优化（卸载服务器出口瓶颈）：
-    // 成片播放与下载一律优先 302 重定向至腾讯云 CDN 边缘节点（cdn.jansee.cn），
-    // 把最重的视频分发流量从服务器 3Mbps 出口卸载给 CDN，彻底消除多人同时观看时的卡顿；
-    // 仅当远端对象存储不可用（本地存储驱动 / 离线开发环境）时，才回退本地磁盘同源直发的兜底路径。
+    let signedUrl: string | null = null;
     try {
-      const signedUrl = await options.storage.createSignedUrl(output.storageKey, {
+      signedUrl = await options.storage.createSignedUrl(output.storageKey, {
         ...(isDownload ? { downloadFilename: `jansee_${output.id.slice(0, 8)}.mp4` } : {}),
         ttlSeconds: isDownload ? 600 : 3600,
       });
-      if (typeof signedUrl === "string" && (signedUrl.startsWith("http://") || signedUrl.startsWith("https://"))) {
-        reply.header("cache-control", "private, no-cache");
-        return reply.redirect(signedUrl, 302);
-      }
-    } catch (err) {
-      console.warn(`[outputs] CDN 直链签名失败，回退本地磁盘直发 work=${id}:`, err instanceof Error ? err.message : String(err));
+    } catch {
+      request.log.warn({ outputId: id }, "Could not sign media delivery URL");
+    }
+    if (signedUrl && (isExpectedCdnUrl(signedUrl) || (!options.cdnDomain && /^https?:\/\//i.test(signedUrl)))) {
+      reply.header("cache-control", "private, no-cache");
+      return reply.redirect(signedUrl, 302);
+    }
+    if (options.requireCdnDelivery) {
+      request.log.error({ outputId: id }, "CDN delivery URL is unavailable or points to an unexpected host");
+      return reply.code(503).send({ error: { code: "CDN_DELIVERY_UNAVAILABLE" } });
     }
 
-    // 本地存储兜底：同源磁盘直发（含 HTTP 206 Range 分片，供本地开发 / 未配置 CDN 环境使用）。
+    // 仅本地开发存储允许由 API 直接回传；生产 COS 路径必须经 CDN。
     let filePath: string | null = null;
     let fileSize = 0;
+    let candidatePath: string | null = null;
     try {
-      const candidatePath = await options.storage.getFilePath(output.storageKey);
+      candidatePath = await options.storage.getFilePath(output.storageKey);
       const st = await stat(candidatePath);
       if (st.isFile() && st.size > 0) {
         filePath = candidatePath;
         fileSize = st.size;
+      } else {
+        await options.storage.releaseFilePath?.(candidatePath);
       }
     } catch {
+      if (candidatePath) await options.storage.releaseFilePath?.(candidatePath).catch(() => undefined);
       filePath = null;
     }
 
     if (!filePath) {
       return reply.code(404).send({ error: { code: "WORK_FILE_NOT_FOUND", message: "作品文件不可用" } });
     }
+    const streamPath = filePath;
     const rangeHeader = request.headers.range;
 
     // 支持移动端和现代浏览器标准的 HTTP 206 字节分片请求 (Range)
@@ -305,6 +332,7 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
       const end = endStr ? parseInt(endStr, 10) : fileSize - 1;
 
       if (isNaN(start) || start >= fileSize || (parts[1] && end >= fileSize) || start > end) {
+        await options.storage.releaseFilePath?.(streamPath).catch(() => undefined);
         reply.header("content-range", `bytes */${fileSize}`);
         return reply.code(416).send();
       }
@@ -316,7 +344,10 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
       reply.header("content-length", chunkSize);
       reply.header("content-type", output.mimeType || "video/mp4");
       reply.header("cache-control", "private, max-age=604800, immutable");
-      return reply.send(createReadStream(filePath, { start, end }));
+      const stream = createReadStream(streamPath, { start, end });
+      stream.once("close", () => { void options.storage.releaseFilePath?.(streamPath).catch(() => undefined); });
+      stream.once("error", () => { void options.storage.releaseFilePath?.(streamPath).catch(() => undefined); });
+      return reply.send(stream);
     }
 
     reply.header("cache-control", isDownload ? "private, no-cache" : "private, max-age=604800, immutable");
@@ -326,7 +357,10 @@ export function registerOutputRoutes(app: FastifyInstance, options: OutputRoutes
     if (isDownload) {
       reply.header("content-disposition", `attachment; filename="${encodeURIComponent(`jansee_${output.id.slice(0, 8)}.mp4`)}"`);
     }
-    return reply.send(createReadStream(filePath));
+    const stream = createReadStream(streamPath);
+    stream.once("close", () => { void options.storage.releaseFilePath?.(streamPath).catch(() => undefined); });
+    stream.once("error", () => { void options.storage.releaseFilePath?.(streamPath).catch(() => undefined); });
+    return reply.send(stream);
   };
 
   app.get("/api/v1/works/:id/stream", async (request, reply) => {

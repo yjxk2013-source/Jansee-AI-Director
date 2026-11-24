@@ -91,7 +91,7 @@ PAY_SIMULATE=0
 
 MEDIA_STORAGE_DRIVER=local
 MEDIA_STORAGE_ROOT=/app/storage/media
-MEDIA_CACHE_ROOT=/app/storage/cache
+MEDIA_TEMP_ROOT=/tmp/jansee-v4-cos-temp
 MEDIA_MIN_FREE_BYTES=1073741824
 JX_WHISPER_CLI=/app/whisper.cpp/bin/whisper-cli
 JX_WHISPER_MODEL=/app/whisper.cpp/models/ggml-small.bin

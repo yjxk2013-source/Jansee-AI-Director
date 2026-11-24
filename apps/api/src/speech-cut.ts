@@ -7,14 +7,19 @@ import type { FastifyInstance } from "fastify";
 import type { AuthStore } from "./auth.js";
 import { authenticatedUser, type AssetStore } from "./assets.js";
 import type { JobStore } from "./jobs.js";
-import type { LocalObjectStorage } from "./storage-local.js";
+import { withStorageFilePath, type LocalObjectStorage } from "./storage-local.js";
 import type { SpeechCutStore, SpeechCutSuggestion } from "./speech-cut-store.js";
+import { DirectorPlanSchema } from "./director.js";
+import { withCreationSceneMarker } from "./prompt-assembly.js";
 // @ts-expect-error ffmpeg-kit exports runtime media probes
 import { hasAudioStream, probeDurationSec } from "@jansee/ffmpeg-kit/probe.mjs";
 
 const AnalyzeSchema = z.object({ assetId: z.string().uuid() }).strict();
 const ConfirmSchema = z.object({
   suggestionIds: z.array(z.string().uuid()).max(1000).refine((ids) => new Set(ids).size === ids.length, "建议不能重复"),
+  style: z.enum(["cut", "slide_down"]).default("cut"),
+  directorPlan: z.record(z.string(), z.unknown()).optional(),
+  prompt: z.string().trim().max(2_000).optional(),
 }).strict();
 const MAX_SPEECH_SECONDS = 180;
 
@@ -86,30 +91,32 @@ export function registerSpeechCutRoutes(app: FastifyInstance, options: SpeechCut
     void (async () => {
       let workDir: string | null = null;
       try {
-        const filePath = await options.storage.getFilePath(asset.storageKey);
-        const media = options.inspectVideo
-          ? await options.inspectVideo(filePath)
-          : { durationSec: probeDurationSec(filePath), hasAudio: hasAudioStream(filePath) };
-        if (!media.hasAudio) throw new Error("该视频没有音轨，语音精剪需要原始人声");
-        const durationSec = Number(media.durationSec);
-        if (!Number.isFinite(durationSec) || durationSec <= 0) throw new Error("视频时长探测失败，文件可能已损坏");
-        if (durationSec > MAX_SPEECH_SECONDS) throw new Error("口播素材暂支持 3 分钟以内，请先缩短素材后重新分析");
-        workDir = await mkdtemp(join(tmpdir(), `jansee-speech-cut-${session.id}-`));
-        const asr = await options.analyzeVideo(filePath, workDir);
-        const words = safeWords(asr.words);
-        if (!words.length) throw new Error("未能识别出有效语音内容，请确认视频包含清晰人声");
-        const suggestions = options.detectSuggestions(words).map((item) => ({
-          id: randomUUID(),
-          start: Number(item.start),
-          end: Number(item.end),
-          word: String(item.word),
-          reason: item.reason,
-        }));
-        await options.speechCutStore.completeAnalysis(user.id, session.id, {
-          durationSec,
-          transcript: String(asr.text ?? "").slice(0, 20_000),
-          words,
-          suggestions,
+        const analysisDir = await mkdtemp(join(tmpdir(), `jansee-speech-cut-${session.id}-`));
+        workDir = analysisDir;
+        await withStorageFilePath(options.storage, asset.storageKey, async (filePath) => {
+          const media = options.inspectVideo
+            ? await options.inspectVideo(filePath)
+            : { durationSec: probeDurationSec(filePath), hasAudio: hasAudioStream(filePath) };
+          if (!media.hasAudio) throw new Error("该视频没有音轨，语音精剪需要原始人声");
+          const durationSec = Number(media.durationSec);
+          if (!Number.isFinite(durationSec) || durationSec <= 0) throw new Error("视频时长探测失败，文件可能已损坏");
+          if (durationSec > MAX_SPEECH_SECONDS) throw new Error("口播素材暂支持 3 分钟以内，请先缩短素材后重新分析");
+          const asr = await options.analyzeVideo(filePath, analysisDir);
+          const words = safeWords(asr.words);
+          if (!words.length) throw new Error("未能识别出有效语音内容，请确认视频包含清晰人声");
+          const suggestions = options.detectSuggestions(words).map((item) => ({
+            id: randomUUID(),
+            start: Number(item.start),
+            end: Number(item.end),
+            word: String(item.word),
+            reason: item.reason,
+          }));
+          await options.speechCutStore.completeAnalysis(user.id, session.id, {
+            durationSec,
+            transcript: String(asr.text ?? "").slice(0, 20_000),
+            words,
+            suggestions,
+          });
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -143,6 +150,17 @@ export function registerSpeechCutRoutes(app: FastifyInstance, options: SpeechCut
     if (!z.string().uuid().safeParse(id).success) return reply.code(400).send({ error: { code: "INVALID_SESSION_ID" } });
     const parsed = ConfirmSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: { code: "INVALID_CONFIRMATION" } });
+    let confirmedPlan: Record<string, unknown> = {};
+    if (parsed.data.directorPlan) {
+      const rawPlan = { ...parsed.data.directorPlan };
+      delete rawPlan["_providerTelemetry"];
+      delete rawPlan["_telemetry"];
+      const validatedPlan = DirectorPlanSchema.safeParse(rawPlan);
+      if (!validatedPlan.success || validatedPlan.data.operation !== "speech-cut") {
+        return reply.code(400).send({ error: { code: "INVALID_DIRECTOR_PLAN", message: "导演方案不符合口播精剪要求" } });
+      }
+      confirmedPlan = validatedPlan.data;
+    }
 
     const session = await options.speechCutStore.findSession(user.id, id);
     if (!session) return reply.code(404).send({ error: { code: "SPEECH_CUT_SESSION_NOT_FOUND" } });
@@ -170,13 +188,22 @@ export function registerSpeechCutRoutes(app: FastifyInstance, options: SpeechCut
     try {
       const job = await options.jobStore.createJob(user.id, {
         mode: "video-dub",
-        prompt: "根据用户确认的语音精剪建议处理视频，保留原始人声与原始台词。",
+        prompt: withCreationSceneMarker(
+          [
+            "根据用户确认的语音精剪建议处理视频，保留原始人声与原始台词。",
+            parsed.data.prompt,
+          ].filter(Boolean).join("\n"),
+          "quick-cut",
+        ),
         aspectRatio: "9:16",
         assetIds: [session.assetId],
         idempotencyKey: randomUUID(),
         creationScene: "quick-cut",
         directorPlan: {
+          ...confirmedPlan,
           operation: "speech-cut",
+          style: parsed.data.style,
+          keepOriginalAudio: true,
           _serverValidatedSpeechCut: true,
           speechCut: {
             durationSec: session.durationSec,

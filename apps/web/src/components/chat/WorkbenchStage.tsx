@@ -12,7 +12,14 @@ interface WorkbenchStageProps {
   setActivePlayingVideoId: (id: string | null | ((curr: string | null) => string | null)) => void;
   onRestoreDraft: (text: string) => void;
   toggleSpeechCutSuggestion: (messageId: string, suggestionId: string, checked: boolean) => void;
-  confirmSpeechCut: (messageId: string, sessionId: string, selectedIds: string[]) => void;
+  confirmSpeechCut: (
+    messageId: string,
+    sessionId: string,
+    selectedIds: string[],
+    style: "cut" | "slide_down",
+    directorPlan?: Record<string, unknown>,
+    prompt?: string,
+  ) => void;
   onRequestDownload?: ((workId: string, filename: string) => void) | undefined;
   onShowNotice?: ((notice: string) => void) | undefined;
 }
@@ -161,7 +168,14 @@ export function WorkbenchStage({
                               style={{ marginTop: "12px", width: "auto", padding: "8px 16px", fontSize: "14px" }}
                               disabled={message.speechCutSubmitting}
                               onClick={() =>
-                                confirmSpeechCut(message.id, message.speechCutSessionId!, selectedIds)
+                                confirmSpeechCut(
+                                  message.id,
+                                  message.speechCutSessionId!,
+                                  selectedIds,
+                                  message.speechCutStyle ?? "cut",
+                                  message.speechCutPlan,
+                                  message.speechCutPrompt,
+                                )
                               }
                             >
                               {message.speechCutSubmitting ? "正在提交…" : "确认精剪并开始制作（免费）"}
@@ -180,7 +194,6 @@ export function WorkbenchStage({
               </div>
             );
           })}
-          <div id="workbench-bottom-anchor" style={{ height: "1px", width: "100%", pointerEvents: "none" }} />
         </div>
       )}
     </section>

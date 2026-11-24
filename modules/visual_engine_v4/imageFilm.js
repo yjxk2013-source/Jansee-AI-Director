@@ -172,7 +172,14 @@ export function planImageFilm({
 
   const textAnimKinds = pickKinds(rand, TEXT_ANIMS, 2 + Math.floor(rand() * 2));
   const motionKinds = pickKinds(rand, MOTIONS, 2 + Math.floor(rand() * 2));
-  const transKinds = pickKinds(rand, TRANSITIONS, Math.min(2, TRANSITIONS.length));
+
+  // 转场放权：优先采纳导演指定的全局转场；未指定时按 seed 抽选。
+  const reqTransition = typeof style.transition === 'string' ? style.transition.trim().toLowerCase() : '';
+  if (reqTransition && !TRANSITIONS.includes(reqTransition)) {
+    throw new Error(`planImageFilm: 不支持的转场类型 ${reqTransition}`);
+  }
+  const randomTransKinds = pickKinds(rand, TRANSITIONS, Math.min(2, TRANSITIONS.length));
+  const transKinds = reqTransition ? [reqTransition] : randomTransKinds;
 
   let cursor = 0;
   let lastPanDir = 'sweep_rl';
@@ -726,6 +733,7 @@ export async function prepareImageFilm({
       layoutId: plan.layout.id,
       pairing: plan.pairing,
       fps: FILM_DEFAULTS.fps,
+      transitionKinds: plan.pools.transKinds,
       subtitleCount: plan.subtitleCards.length,
       endingId: plan.ending ? plan.ending.id : null,
       sig: shotsFingerprint(shots),
@@ -813,6 +821,7 @@ export async function renderImageFilm({
     const mismatch = plan.layout.id !== probe.layoutId
       || plan.pairing !== probe.pairing
       || fps !== probe.fps
+      || JSON.stringify(plan.pools.transKinds) !== JSON.stringify(probe.transitionKinds)
       || plan.subtitleCards.length !== probe.subtitleCount
       || (plan.ending ? plan.ending.id : null) !== probe.endingId
       || sig !== probe.sig;

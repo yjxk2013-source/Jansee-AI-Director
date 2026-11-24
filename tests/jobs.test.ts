@@ -309,7 +309,11 @@ test("batch versions create N independent jobs with per-version credit holds", a
       prompt: "做一支带货解说视频，突出性价比",
       aspectRatio: "9:16",
       assetIds: ["11111111-1111-4111-8111-111111111111"],
-      directorPlan: { title: "批量方案" },
+      directorPlans: [
+        { title: "批量方案一" },
+        { title: "批量方案二" },
+        { title: "批量方案三" },
+      ],
       idempotencyKey: clientKey,
       versions: 3,
     },
@@ -330,21 +334,49 @@ test("batch versions create N independent jobs with per-version credit holds", a
   assert.equal(records.length, 3);
   const v1 = records.find((record) => record.idempotencyKey === clientKey)!;
   assert.ok(v1);
-  assert.deepEqual(v1.directorPlan, { title: "批量方案" });
-  assert.equal(v1.requestPayload.batchIndex, undefined);
+  assert.deepEqual(v1.directorPlan, { title: "批量方案一" });
+  assert.equal(v1.requestPayload.batchIndex, 1);
 
   for (let index = 1; index < 3; index += 1) {
     const record = records.find((item) => item.idempotencyKey !== clientKey && item.requestPayload.batchIndex === index + 1)!;
     assert.ok(record, `version ${index + 1} record missing`);
-    // v2..N：剥掉客户端方案，由 worker 补跑 LLM；幂等键为确定性派生的合法 uuid
-    assert.equal(record.directorPlan, null);
-    assert.equal(typeof record.requestPayload.variantOverride, "string");
+    // 每版任务携带对应方案，批次序号独立且不注入变体字段；幂等键确定性派生
+    assert.deepEqual(record.directorPlan, { title: `批量方案${index === 1 ? "二" : "三"}` });
+    assert.equal(record.requestPayload.variantOverride, undefined);
     assert.match(record.idempotencyKey, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   }
-  const overrides = records
-    .filter((record) => record.idempotencyKey !== clientKey)
-    .map((record) => record.requestPayload.variantOverride);
-  assert.equal(new Set(overrides).size, overrides.length, "batch variants must be distinct within the batch");
+});
+
+test("batch creation rejects missing per-version director plans instead of reusing one plan", async (t) => {
+  const mocks = createMocks();
+  const app = buildApp({
+    allowedOrigins: [origin],
+    logLevel: "silent",
+    production: false,
+    authStore: mocks.authStore,
+    assetStore: mocks.assetStore,
+    jobStore: mocks.jobStore,
+  });
+  t.after(async () => app.close());
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/v1/jobs",
+    headers: { origin, cookie: `jansee_session=${token}` },
+    payload: {
+      mode: "video-dub",
+      prompt: "做一支带货解说视频",
+      aspectRatio: "9:16",
+      assetIds: ["11111111-1111-4111-8111-111111111111"],
+      directorPlan: { title: "不能复用的单版方案" },
+      idempotencyKey: "dddddddd-1111-4111-8111-111111111111",
+      versions: 3,
+    },
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json().error.code, "BATCH_DIRECTOR_PLAN_COUNT_MISMATCH");
+  assert.equal(mocks.jobs.size, 0);
 });
 
 test("batch creation requires N×200 credits upfront", async (t) => {
@@ -370,6 +402,7 @@ test("batch creation requires N×200 credits upfront", async (t) => {
       prompt: "做一支带货解说视频",
       aspectRatio: "9:16",
       assetIds: ["11111111-1111-4111-8111-111111111111"],
+      directorPlans: [{ title: "方案一" }, { title: "方案二" }, { title: "方案三" }],
       idempotencyKey: "99999999-9999-4999-8999-999999999999",
       versions: 3,
     },
@@ -413,6 +446,7 @@ test("batch creation rolls back created jobs and refunds holds when a hold fails
       prompt: "做一支带货解说视频",
       aspectRatio: "9:16",
       assetIds: ["11111111-1111-4111-8111-111111111111"],
+      directorPlans: [{ title: "方案一" }, { title: "方案二" }, { title: "方案三" }],
       idempotencyKey: "aaaaaaaa-1111-4111-8111-111111111111",
       versions: 3,
     },

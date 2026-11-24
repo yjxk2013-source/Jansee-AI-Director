@@ -219,12 +219,42 @@ test("speech-cut confirmation accepts only stored suggestion IDs and creates a p
     method: "POST",
     url: `/api/v1/speech-cut/${sessionId}/confirm`,
     headers: { origin, cookie: `jansee_session=${token}` },
-    payload: { suggestionIds: [suggestionId] },
+    payload: {
+      suggestionIds: [suggestionId],
+      style: "slide_down",
+      prompt: "保留原声，不要 BGM，也不要片尾",
+      directorPlan: {
+        operation: "speech-cut",
+        sliceSeconds: 20,
+        title: "口播精剪",
+        concept: "保留真实表达并去除明显口头语。",
+        narration: "原声内容保持自然流畅。",
+        scenes: [{ side_typo: "JANSEE", motion: "sweep_lr" }],
+        style: "slide_down",
+        soundtrack: "轻柔氛围",
+        voice_id: "403010",
+        speech_speed: 1,
+        packaging: { intro: true, subtitles: true, bgm: false, ending: false },
+        publish: {
+          title: "口播精剪发布标题",
+          caption: "自然表达，完整呈现。",
+          cover_title: "真实口播精剪",
+          pinned_comment: "你更喜欢自然表达还是精炼表达？",
+          post_time: "晚间发布",
+        },
+      },
+    },
   });
   assert.equal(confirmed.statusCode, 202);
   assert.equal(confirmed.json().jobId, "33333333-3333-4333-8333-333333333333");
   assert.equal(mocks.getSession().status, "consumed");
   assert.equal(mocks.getJob()?.directorPlan?.operation, "speech-cut");
+  assert.equal(mocks.getJob()?.directorPlan?.style, "slide_down");
+  assert.equal((mocks.getJob()?.directorPlan?.packaging as Record<string, unknown>)?.bgm, false);
+  assert.equal((mocks.getJob()?.directorPlan?.packaging as Record<string, unknown>)?.ending, false);
+  assert.match(mocks.getJob()?.prompt ?? "", /不要 BGM，也不要片尾/);
+  assert.match(mocks.getJob()?.prompt ?? "", /User-selected creation scene: quick-cut/);
+  assert.equal((mocks.getJob()?.directorPlan?.publish as Record<string, unknown>)?.cover_title, "真实口播精剪");
   assert.equal(mocks.getJob()?.requestPayload.creationScene, "quick-cut");
   const speechCut = mocks.getJob()?.directorPlan?.speechCut as { selectedSuggestions: SpeechCutSuggestion[] };
   assert.equal(speechCut.selectedSuggestions[0]?.id, suggestionId);

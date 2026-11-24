@@ -1,15 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createTencentCosObjectStorage } from "../apps/api/src/storage-cos-object.js";
 
-test("Tencent COS object storage persists files remotely and verifies cached downloads", async (t) => {
+test("Tencent COS stores durable objects remotely and releases temporary downloads", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "jansee-cos-object-"));
   const source = join(root, "source.mp4");
+  const tempRoot = join(root, "temp");
   const remote = new Map<string, Buffer>();
+  let downloadCount = 0;
   const fakeClient = {
     async uploadFile({ Key, FilePath }: { Key: string; FilePath: string }) {
       remote.set(Key, await readFile(FilePath));
@@ -17,12 +19,13 @@ test("Tencent COS object storage persists files remotely and verifies cached dow
     },
     async headObject({ Key }: { Key: string }) {
       const data = remote.get(Key);
-      if (!data) throw new Error("NoSuchKey");
+      if (!data) throw Object.assign(new Error("NoSuchKey"), { code: "NoSuchKey", statusCode: 404 });
       return { headers: { "content-length": String(data.length) } };
     },
     getObjectStream({ Key }: { Key: string }) {
       const data = remote.get(Key);
-      if (!data) throw new Error("NoSuchKey");
+      if (!data) throw Object.assign(new Error("NoSuchKey"), { code: "NoSuchKey", statusCode: 404 });
+      downloadCount += 1;
       return Readable.from([data]);
     },
     async deleteObject({ Key }: { Key: string }) {
@@ -42,7 +45,7 @@ test("Tencent COS object storage persists files remotely and verifies cached dow
     secretKey: "test-secret",
     bucket: "jansee-test-1250000000",
     region: "ap-guangzhou",
-    cacheRoot: join(root, "cache"),
+    tempRoot,
     maxObjectBytes: 1024 * 1024,
     minFreeBytes: 0,
     client: fakeClient as never,
@@ -51,14 +54,24 @@ test("Tencent COS object storage persists files remotely and verifies cached dow
   const stored = await storage.putFile("users/test/source", source);
   assert.equal(stored.sizeBytes, payload.length);
   assert.deepEqual(remote.get("users/test/source"), payload);
+  await assert.rejects(stat(tempRoot));
 
   const downloadedPath = await storage.getFilePath("users/test/source");
   assert.deepEqual(await readFile(downloadedPath), payload);
-  const cachedPath = await storage.getFilePath("users/test/source");
-  assert.equal(cachedPath, downloadedPath);
+  const secondDownloadedPath = await storage.getFilePath("users/test/source");
+  assert.notEqual(secondDownloadedPath, downloadedPath);
+  assert.deepEqual(await readFile(secondDownloadedPath), payload);
+  assert.equal(downloadCount, 2);
+  assert.equal(await storage.hasObject?.("users/test/source"), true);
+  assert.equal(await storage.hasObject?.("users/test/missing"), false);
+  await storage.releaseFilePath?.(downloadedPath);
+  await storage.releaseFilePath?.(secondDownloadedPath);
+  await assert.rejects(readFile(downloadedPath));
+  assert.deepEqual(await readdir(tempRoot), []);
 
   await storage.deleteObject("users/test/source");
   assert.equal(remote.has("users/test/source"), false);
+  assert.equal(await storage.hasObject?.("users/test/source"), false);
   await assert.rejects(storage.getFilePath("users/test/source"));
 });
 
@@ -80,7 +93,7 @@ test("Tencent COS object storage rejects unsafe keys and oversized source files"
     secretKey: "test-secret",
     bucket: "jansee-test-1250000000",
     region: "ap-guangzhou",
-    cacheRoot: join(root, "cache"),
+    tempRoot: join(root, "temp"),
     maxObjectBytes: 16,
     minFreeBytes: 0,
     client: fakeClient as never,

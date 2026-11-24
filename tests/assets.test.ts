@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
+import multipartPlugin from "@fastify/multipart";
 import { registerAssetRoutes, cleanupExpiredAssets, isImageMetadataWithinLimits, resolveUploadConcurrencyLimit, type AssetRecord, type AssetStore } from "../apps/api/src/assets.js";
 import type { AuthStore, AuthUser } from "../apps/api/src/auth.js";
 import type { LocalObjectStorage } from "../apps/api/src/storage-local.js";
@@ -56,6 +57,11 @@ function multipart(file:Buffer,filename="sample.png",mime="image/png") {
  return {boundary,payload:Buffer.concat([head,file,tail])};
 }
 function pngHeader(){return Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nKkAAAAASUVORK5CYII=","base64");}
+function createAssetTestApp() {
+ const app = Fastify();
+ app.register(multipartPlugin, { limits: { files: 9, fileSize: 200 * 1024 * 1024, fields: 10, parts: 20 } });
+ return app;
+}
 
 test("upload concurrency is bounded for the 4-core production host and invalid settings fail safely", () => {
  assert.equal(resolveUploadConcurrencyLimit(undefined), 2);
@@ -77,14 +83,14 @@ test("image metadata limits reject decompression bombs and excessive dimensions"
 });
 
 test("asset upload requires an authenticated session",async()=>{
- const s=stores(),app=Fastify();
+ const s=stores(),app=createAssetTestApp();
  registerAssetRoutes(app,{authStore:s.auth,assetStore:s.assetStore,storage:s.storage,allowedOrigins:[origin]});
  try { const form=multipart(pngHeader()); const response=await app.inject({method:"POST",url:"/api/v1/assets",headers:{origin,"content-type":"multipart/form-data; boundary="+form.boundary},payload:form.payload}); assert.equal(response.statusCode,401); }
  finally {await app.close();}
 });
 
 test("authenticated upload validates file signature, stores privately and records owner-bound asset metadata",async()=>{
- const s=stores(),app=Fastify();
+ const s=stores(),app=createAssetTestApp();
  registerAssetRoutes(app,{authStore:s.auth,assetStore:s.assetStore,storage:s.storage,allowedOrigins:[origin],production:false});
  try {
   const form=multipart(pngHeader(),"../../product.png","application/octet-stream");
@@ -101,7 +107,7 @@ test("authenticated upload validates file signature, stores privately and record
 });
 
 test("asset upload rejects truncated image data even when the file signature claims PNG", async () => {
- const s=stores(),app=Fastify();
+ const s=stores(),app=createAssetTestApp();
  registerAssetRoutes(app,{authStore:s.auth,assetStore:s.assetStore,storage:s.storage,allowedOrigins:[origin],production:false});
  try {
   const form=multipart(Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]),"truncated.png","image/png");
@@ -113,7 +119,7 @@ test("asset upload rejects truncated image data even when the file signature cla
 });
 
 test("asset upload rejects a file with an unknown signature",async()=>{
- const s=stores(),app=Fastify();
+ const s=stores(),app=createAssetTestApp();
  registerAssetRoutes(app,{authStore:s.auth,assetStore:s.assetStore,storage:s.storage,allowedOrigins:[origin],production:false});
  try {
   const form=multipart(Buffer.from("this is not an image"),"fake.png","image/png");
@@ -123,14 +129,14 @@ test("asset upload rejects a file with an unknown signature",async()=>{
 });
 
 test("asset upload rejects untrusted origins",async()=>{
- const s=stores(),app=Fastify();
+ const s=stores(),app=createAssetTestApp();
  registerAssetRoutes(app,{authStore:s.auth,assetStore:s.assetStore,storage:s.storage,allowedOrigins:[origin],production:false});
  try { const form=multipart(pngHeader()); const response=await app.inject({method:"POST",url:"/api/v1/assets",headers:{origin:"https://evil.example",cookie:"jansee_session="+token,"content-type":"multipart/form-data; boundary="+form.boundary},payload:form.payload}); assert.equal(response.statusCode,403); }
  finally {await app.close();}
 });
 
 test("storage objects are rolled back when the asset database transaction fails",async()=>{
- const s=stores(),app=Fastify();
+ const s=stores(),app=createAssetTestApp();
  const failingStore:AssetStore={async createAssets(){throw new Error("database unavailable");}};
  registerAssetRoutes(app,{authStore:s.auth,assetStore:failingStore,storage:s.storage,allowedOrigins:[origin]});
  try {
@@ -142,7 +148,7 @@ test("storage objects are rolled back when the asset database transaction fails"
 });
 
 test("authenticated user can list own assets and delete an owned asset", async () => {
-  const s = stores(), app = Fastify();
+  const s = stores(), app = createAssetTestApp();
   registerAssetRoutes(app, { authStore: s.auth, assetStore: s.assetStore, storage: s.storage, allowedOrigins: [origin], production: false });
   try {
     const form = multipart(pngHeader(), "photo.png", "image/png");
@@ -184,7 +190,7 @@ test("authenticated user can list own assets and delete an owned asset", async (
 });
 
 test("delete rejects invalid asset id format and unauthenticated requests", async () => {
-  const s = stores(), app = Fastify();
+  const s = stores(), app = createAssetTestApp();
   registerAssetRoutes(app, { authStore: s.auth, assetStore: s.assetStore, storage: s.storage, allowedOrigins: [origin], production: false });
   try {
     const unauthRes = await app.inject({ method: "DELETE", url: "/api/v1/assets/not-a-uuid" });
@@ -199,7 +205,7 @@ test("delete rejects invalid asset id format and unauthenticated requests", asyn
 });
 
 test("asset preview serves the owner image privately and rejects anonymous or invalid requests", async () => {
-  const s = stores(), app = Fastify();
+  const s = stores(), app = createAssetTestApp();
   registerAssetRoutes(app, { authStore: s.auth, assetStore: s.assetStore, storage: s.storage, allowedOrigins: [origin], production: false });
   try {
     const form = multipart(pngHeader(), "photo.png", "image/png");
@@ -237,11 +243,66 @@ test("asset preview serves the owner image privately and rejects anonymous or in
   } finally { await app.close(); }
 });
 
+test("video asset previews redirect the stored thumbnail to the configured CDN", async () => {
+  const s = stores(), app = createAssetTestApp();
+  const assetId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const previewKey = `users/${user.id}/previews/${assetId}.jpg`;
+  let localReads = 0;
+  const localReadKeys: string[] = [];
+  let checkedKey: string | undefined;
+  let signedKey: string | undefined;
+  s.storage.hasObject = async (key) => {
+    checkedKey = key;
+    return key === previewKey;
+  };
+  s.storage.createSignedUrl = (key) => {
+    signedKey = key;
+    return `https://cdn.jansee.example/${key}?sign=short-lived`;
+  };
+  const getFilePath = s.storage.getFilePath;
+  s.storage.getFilePath = async (...args) => {
+    localReads += 1;
+    localReadKeys.push(String(args[0]));
+    return getFilePath(...args);
+  };
+  await s.assetStore.createAssets(user.id, [{
+    id: assetId,
+    originalName: "source.mp4",
+    mediaType: "video",
+    mimeType: "video/mp4",
+    sizeBytes: 1024,
+    sha256: "test",
+    storageKey: `users/${user.id}/${assetId}`,
+  }]);
+  registerAssetRoutes(app, {
+    authStore: s.auth,
+    assetStore: s.assetStore,
+    storage: s.storage,
+    allowedOrigins: [origin],
+    requireCdnDelivery: true,
+    cdnDomain: "cdn.jansee.example",
+  });
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/v1/assets/${assetId}/preview`,
+      headers: { cookie: `jansee_session=${token}` },
+    });
+    assert.equal(checkedKey, previewKey);
+    assert.equal(signedKey, previewKey);
+    assert.equal(response.statusCode, 302, response.body);
+    assert.equal(response.headers.location, `https://cdn.jansee.example/${previewKey}?sign=short-lived`);
+    assert.deepEqual(localReadKeys, []);
+  } finally { await app.close(); }
+});
+
 test("cleanupExpiredAssets removes storage files and marks database assets", async () => {
   const s = stores();
   const assetId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const storageKey = `users/user-123/${assetId}`;
+  const previewKey = `users/user-123/previews/${assetId}.jpg`;
   s.saved.set(storageKey, Buffer.from("test"));
+  s.saved.set(previewKey, Buffer.from("preview"));
   await s.assetStore.createAssets("user-123", [{
     id: assetId,
     originalName: "expired.png",
@@ -251,7 +312,7 @@ test("cleanupExpiredAssets removes storage files and marks database assets", asy
     sha256: "dummy",
     storageKey,
   }]);
-  assert.equal(s.saved.size, 1);
+  assert.equal(s.saved.size, 2);
   assert.equal(s.inserted.length, 1);
 
   const res = await cleanupExpiredAssets(s.assetStore, s.storage);

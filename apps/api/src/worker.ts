@@ -2,27 +2,25 @@ import type { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { withDatabaseRetry } from "./database.js";
-import type { LocalObjectStorage } from "./storage-local.js";
+import { withStorageFilePath, type LocalObjectStorage } from "./storage-local.js";
 import type { MediaRenderer, RenderResult } from "./renderer.js";
 import type { JobStore, GenerationJobRecord } from "./jobs.js";
 import type { AssetStore, AssetRecord } from "./assets.js";
 import type { OutputStore } from "./outputs.js";
 import { isFreeCreationEntry, type BillingStore } from "./billing.js";
-import { DirectorPlanSchema, isDirectorPlanCompatible, type DirectorPlan, type DirectorPlanner } from "./director.js";
+import { DirectorPlanSchema, type DirectorPlan, type DirectorPlanner } from "./director.js";
 import { resolveDirectorRoute } from "./prompt-assembly.js";
 import type { ProductionEngineRegistry } from "./engine-registry.js";
 import { packagingEnabled } from "./engine-adapters.js";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-// @ts-expect-error video-creator exports its mature JavaScript slicer
-import { prepareSlicer, composeSlicer, videoDurationSec } from "@jansee/video-creator/video/slicer.js";
 // @ts-expect-error ffmpeg-kit exposes media probing helpers
-import { probeVideoSize, hasAudioStream, probeDurationSec } from "@jansee/ffmpeg-kit/probe.mjs";
+import { hasAudioStream } from "@jansee/ffmpeg-kit/probe.mjs";
 // @ts-expect-error Auto-QC is a JavaScript workspace package
 import { performAutoQc } from "@jansee/ffmpeg-kit/autoQc.mjs";
 // @ts-expect-error publish-kit is a JavaScript workspace package
@@ -156,10 +154,12 @@ export async function processJob(
     if (typeof activeJob.directorPlan?.narration === "string") {
       ttsChars = Array.from(activeJob.directorPlan.narration).length;
     }
+    const speechCutPlan = activeJob.directorPlan?.speechCut;
     const isServerValidatedSpeechCut =
       activeJob.directorPlan?.operation === "speech-cut" &&
       activeJob.directorPlan?._serverValidatedSpeechCut === true &&
-      Boolean(activeJob.directorPlan?.speechCut);
+      speechCutPlan !== null &&
+      typeof speechCutPlan === "object";
     // 执行层铁律（2026-11-22）：只要任务携带了 LLM 正常返回的方案，执行层必须无条件执行！
     // 严禁因格式严苛校验差异而判定无效并二次调用大模型，一条成片严格只调用一次 LLM。
     const clientPlanRaw = activeJob.directorPlan && typeof activeJob.directorPlan === "object"
@@ -174,31 +174,36 @@ export async function processJob(
     const clientPlanParse = clientPlanRaw ? DirectorPlanSchema.safeParse(clientPlanRaw) : null;
     const hasValidClientPlan = Boolean(
       clientPlanRaw &&
-      (clientPlanParse?.success || Array.isArray(clientPlanRaw.scenes) || typeof clientPlanRaw.title === "string" || typeof clientPlanRaw.concept === "string" || typeof clientPlanRaw.narration === "string")
+      (isServerValidatedSpeechCut || clientPlanParse?.success || Array.isArray(clientPlanRaw.scenes) || typeof clientPlanRaw.title === "string" || typeof clientPlanRaw.concept === "string" || typeof clientPlanRaw.narration === "string")
     );
     if (hasValidClientPlan) {
       const plan: DirectorPlan = clientPlanParse?.success
         ? clientPlanParse.data
         : {
-          operation: (["standard", "video-slice", "keep-original"].includes(String(clientPlanRaw!.operation))
+          operation: (isServerValidatedSpeechCut
+            ? "speech-cut"
+            : ["standard", "video-slice", "keep-original"].includes(String(clientPlanRaw!.operation))
             ? clientPlanRaw!.operation as "standard" | "video-slice" | "keep-original"
             : "standard"),
           sliceSeconds: Number(clientPlanRaw!.sliceSeconds) > 0 ? Number(clientPlanRaw!.sliceSeconds) : 20,
+          keepOriginalAudio: clientPlanRaw!.keepOriginalAudio === true,
           title: String(clientPlanRaw!.title || "简兮视频").trim().slice(0, 60) || "简兮视频",
           concept: String(clientPlanRaw!.concept || clientPlanRaw!.title || "简兮商业短视频方案").trim().padEnd(10, "。").slice(0, 500),
           narration: typeof clientPlanRaw!.narration === "string" ? clientPlanRaw!.narration : undefined,
           note: typeof clientPlanRaw!.note === "string" ? clientPlanRaw!.note : undefined,
           scenes: Array.isArray(clientPlanRaw!.scenes) && clientPlanRaw!.scenes.length > 0
-            ? clientPlanRaw!.scenes.map((s: any, idx: number) => ({
-              order: Number(s?.order) || idx + 1,
-              description: String(s?.description || `第${idx + 1}分镜`).trim().slice(0, 180) || `第${idx + 1}分镜`,
-              durationSeconds: Number(s?.durationSeconds) > 0 ? Number(s.durationSeconds) : undefined,
+            ? clientPlanRaw!.scenes.map((s: any) => ({
+              side_typo: typeof s?.side_typo === "string" && s.side_typo.trim()
+                ? s.side_typo.trim().slice(0, 40)
+                : "JANSEE",
               motion: (["sweep_lr", "sweep_rl", "rise_up", "diagonal"].includes(String(s?.motion))
                 ? s.motion
                 : "sweep_lr"),
             }))
-            : [{ order: 1, description: "镜头画面展示", motion: "sweep_lr" as const }],
-          style: String(clientPlanRaw!.style || "商业短视频").trim().slice(0, 100),
+            : [{ side_typo: "JANSEE", motion: "sweep_lr" as const }],
+          style: clientPlanRaw!.style === "cut" || clientPlanRaw!.style === "slide_down"
+            ? clientPlanRaw!.style
+            : isServerValidatedSpeechCut ? "cut" : "slide_down",
           soundtrack: String(clientPlanRaw!.soundtrack || "精选配乐").trim().slice(0, 100),
           voice_id: (/^\d{4,9}$/.test(String(clientPlanRaw!.voice_id).trim())
             ? String(clientPlanRaw!.voice_id).trim()
@@ -210,14 +215,17 @@ export async function processJob(
           packaging: (clientPlanRaw!.packaging && typeof clientPlanRaw!.packaging === "object")
             ? {
               intro: (clientPlanRaw!.packaging as Record<string, unknown>).intro !== false,
+              transition: (clientPlanRaw!.packaging as Record<string, unknown>).transition !== false,
               subtitles: (clientPlanRaw!.packaging as Record<string, unknown>).subtitles !== false,
               bgm: (clientPlanRaw!.packaging as Record<string, unknown>).bgm !== false,
+              ending: (clientPlanRaw!.packaging as Record<string, unknown>).ending !== false,
+              cover: (clientPlanRaw!.packaging as Record<string, unknown>).cover !== false,
+              promotion: (clientPlanRaw!.packaging as Record<string, unknown>).promotion !== false,
             }
-            : { intro: true, subtitles: true, bgm: true },
+            : { intro: true, transition: true, subtitles: true, bgm: true, ending: true, cover: true, promotion: true },
           publish: (clientPlanRaw!.publish && typeof clientPlanRaw!.publish === "object")
             ? clientPlanRaw!.publish as Record<string, string | undefined>
             : undefined,
-          variant_type: typeof clientPlanRaw!.variant_type === "string" ? clientPlanRaw!.variant_type : undefined,
         };
       const planningInput = {
         mode: job.mode, prompt: job.prompt, aspectRatio: job.aspectRatio,
@@ -235,7 +243,6 @@ export async function processJob(
         : 0;
       providerTelemetry = {
         ...sourceTelemetry, scene: route.creationScene, sceneSource: route.sceneSource,
-        variantMatched: route.decidedVariant ? plan.variant_type === route.decidedVariant : null,
         voiceId: plan.voice_id, voiceType: plan.voice_id,
         providerMode: sourceTelemetry.providerMode ?? "unreported",
         selectedModel: sourceTelemetry.selectedModel ?? null,
@@ -243,6 +250,13 @@ export async function processJob(
       };
       const directorPlan = {
         ...plan,
+        ...(isServerValidatedSpeechCut
+          ? {
+            operation: "speech-cut" as const,
+            _serverValidatedSpeechCut: true,
+            speechCut: speechCutPlan,
+          }
+          : {}),
         _telemetry: {
           llmDurationMs: planningDurationMs, ffmpegDurationMs: 0, rendererDurationMs: 0, e2eDurationMs: 0, ttsDurationMs: 0,
           ttsChars: typeof plan.narration === "string" ? Array.from(plan.narration).length : 0,
@@ -254,9 +268,8 @@ export async function processJob(
           costEstimateYuan: estimateDirectorCostYuan(providerTelemetry),
           costSource: providerTelemetry.usageAvailable !== true ? "usage_unavailable" : providerTelemetry.costUsageAvailable !== true ? "token_breakdown_unavailable" : estimateDirectorCostYuan(providerTelemetry) === null ? "unconfigured" : "director_model_pricing",
           providerFailureReason: providerTelemetry.failureReason ?? null,
-          scene: route.creationScene, sceneSource: route.sceneSource, lockedVariant: providerTelemetry.lockedVariant ?? null,
-          variantMatched: route.decidedVariant ? plan.variant_type === route.decidedVariant : null,
-          modelAttempts: providerTelemetry.modelAttempts ?? [], variantType: plan.variant_type ?? null,
+          scene: route.creationScene, sceneSource: route.sceneSource,
+          modelAttempts: providerTelemetry.modelAttempts ?? [],
           voiceId: plan.voice_id, voiceType: plan.voice_id, voiceCandidateIds: providerTelemetry.voiceCandidateIds ?? [],
           speechSpeed: plan.speech_speed ?? 1,
         },
@@ -264,7 +277,7 @@ export async function processJob(
       await jobStore.updateDirectorPlan?.(job.userId, job.id, directorPlan, context.workerId);
       activeJob = { ...job, directorPlan };
       ttsChars = typeof plan.narration === "string" ? Array.from(plan.narration).length : 0;
-      console.info(`[jansee-director] plan reused job=${job.id} scene=${route.creationScene}/${route.sceneSource} providerMode=${String(providerTelemetry.providerMode)} selectedModel=${String(providerTelemetry.selectedModel ?? "heuristic/unreported")} fallbackUsed=${providerTelemetry.fallbackUsed === true} variant=${String(plan.variant_type ?? "none")} voiceType=${plan.voice_id} candidates=${JSON.stringify(providerTelemetry.voiceCandidateIds ?? [])} attempts=${JSON.stringify(providerTelemetry.modelAttempts ?? [])}`);
+      console.info(`[jansee-director] plan reused job=${job.id} scene=${route.creationScene}/${route.sceneSource} providerMode=${String(providerTelemetry.providerMode)} selectedModel=${String(providerTelemetry.selectedModel ?? "heuristic/unreported")} fallbackUsed=${providerTelemetry.fallbackUsed === true} voiceType=${plan.voice_id} candidates=${JSON.stringify(providerTelemetry.voiceCandidateIds ?? [])} attempts=${JSON.stringify(providerTelemetry.modelAttempts ?? [])}`);
     } else {
       // 宪法铁律（2026-11-23）：一条成片严格只调用一次 LLM，杜绝 Worker 后台私自补跑刷爆 Token
       throw new Error("MISSING_DIRECTOR_PLAN: 任务未携带有效导演方案，执行层拒绝后台重复规划");
@@ -279,54 +292,19 @@ export async function processJob(
     let renderResult: RenderResult | undefined;
     let renderResults: RenderResult[] = [];
     const directorOperation = String(activeJob.directorPlan?.operation ?? "standard");
-    if (directorOperation === "video-slice" && job.mode === "video-dub") {
-      if (assets.length !== 1 || assets[0]!.mediaType !== "video") throw new Error("VIDEO_SLICE_REQUIRES_ONE_VIDEO");
-      const taskDir = await mkdtemp(join(tmpdir(), `jansee-slicer-${job.id}-`));
-      try {
-        const sourcePath = await storage.getFilePath(assets[0]!.storageKey);
-        const sourceDuration = videoDurationSec(sourcePath);
-        if (!Number.isFinite(sourceDuration) || sourceDuration <= 0 || sourceDuration > 20 * 60) throw new Error("VIDEO_SLICE_DURATION_UNSUPPORTED: source video must be between 0 and 20 minutes");
-        const segmentSeconds = Number(activeJob.directorPlan?.sliceSeconds ?? 20);
-        if (!Number.isInteger(segmentSeconds) || segmentSeconds < 5 || segmentSeconds > 120) throw new Error("VIDEO_SLICE_INTERVAL_INVALID: segment interval must be 5 to 120 seconds");
-        if (Math.ceil(sourceDuration / segmentSeconds) > 20) throw new Error("VIDEO_SLICE_TOO_MANY: maximum 20 segments per job; increase the segment interval");
-        const plan = (activeJob.directorPlan ?? {}) as Record<string, unknown>;
-        const packaging = plan.packaging && typeof plan.packaging === "object" ? plan.packaging as Record<string, unknown> : {};
-        const subtitlesEnabled = packagingEnabled(packaging.subtitles, job.prompt, "字幕");
-        const bgmEnabled = packagingEnabled(packaging.bgm, job.prompt, "背景音乐|BGM|配乐|音乐");
-        const prepared = await prepareSlicer({ taskDir, videoFile: sourcePath, segSec: segmentSeconds, transcribe: subtitlesEnabled });
-        const composed = await composeSlicer({
-          taskDir,
-          bgmEnabled,
-          subtitlesEnabled,
-          segments: prepared.segments.map((segment: Record<string, unknown>) => ({ ...segment, final_text: segment.text ?? "", deleted: [] })),
-        });
-        const uploadedSliceKeys: string[] = [];
-        try {
-          for (const slice of composed.slices) {
-            const outputPath = path.join(taskDir, "slices", slice.name);
-            const fileStat = await stat(outputPath);
-            if (!fileStat.size) throw new Error(`VIDEO_SLICE_EMPTY: ${slice.name}`);
-            const storageKey = `users/${job.userId}/outputs/${job.id}_slice_${String(slice.index).padStart(3, "0")}`;
-            const stored = await storage.putFile(storageKey, outputPath);
-            uploadedSliceKeys.push(storageKey);
-            stagedStorageKeys.push(storageKey);
-            const dimensions = probeVideoSize(outputPath);
-            renderResults.push({ storageKey, mimeType: "video/mp4", sizeBytes: stored.sizeBytes, durationMs: Math.round(slice.durationSec * 1000), width: dimensions?.width ?? 1080, height: dimensions?.height ?? 1920 });
-          }
-        } catch (error) {
-          await Promise.all(uploadedSliceKeys.map((key) => storage.deleteObject(key).catch(() => undefined)));
-          throw error;
-        }
-        if (!renderResults.length) throw new Error("VIDEO_SLICE_NO_OUTPUT");
-        renderResult = renderResults[0];
-      } finally {
-        await rm(taskDir, { recursive: true, force: true });
-      }
-    } else if (context.engineRegistry) {
+    if (directorOperation === "video-slice" && !context.engineRegistry) {
+      throw new Error("VIDEO_SLICE_ENGINE_UNAVAILABLE: slicing requires the complete storyboard composition engine");
+    }
+    if (context.engineRegistry) {
       const taskDir = await mkdtemp(join(tmpdir(), `jansee-engine-${job.id}-`));
       try {
         const plan = (activeJob.directorPlan ?? {}) as Record<string, unknown>;
-        const engineMode = (directorOperation === "keep-original" || directorOperation === "speech-cut") && job.mode === "video-dub" ? "storyboard" : job.mode;
+        const requiresStoryboardEngine =
+          directorOperation === "keep-original" ||
+          directorOperation === "speech-cut" ||
+          directorOperation === "video-slice" ||
+          plan.keepOriginalAudio === true;
+        const engineMode = requiresStoryboardEngine && job.mode === "video-dub" ? "storyboard" : job.mode;
         const engine = context.engineRegistry.resolve(engineMode);
         const engineResult = await engine.execute({
           jobId: job.id,
@@ -395,12 +373,14 @@ export async function processJob(
       const packaging = plan.packaging && typeof plan.packaging === "object"
         ? plan.packaging as Record<string, unknown>
         : {};
+      const usesTts = typeof plan.narration === "string" && plan.narration.trim().length > 0 &&
+        plan.keepOriginalAudio !== true && directorOperation !== "keep-original" && directorOperation !== "speech-cut";
       const bgmEnabled = packagingEnabled(packaging.bgm, job.prompt, "背景音乐|BGM|配乐|音乐");
       let sourceHasAudio = false;
       if (job.mode !== "image-film") {
         for (const asset of assets.filter((item) => item.mediaType === "video")) {
           try {
-            if (hasAudioStream(await storage.getFilePath(asset.storageKey))) {
+            if (await withStorageFilePath(storage, asset.storageKey, hasAudioStream)) {
               sourceHasAudio = true;
               break;
             }
@@ -410,10 +390,16 @@ export async function processJob(
         }
       }
       const isSpeechOrImageMode = job.mode === "image-film" || (job.mode === "video-dub" && directorOperation !== "video-slice");
-      const requireAudio = isSpeechOrImageMode || bgmEnabled || sourceHasAudio;
+      const requireAudio = isSpeechOrImageMode || usesTts || bgmEnabled || sourceHasAudio;
       for (const output of renderResults.length ? renderResults : [renderResult]) {
-        const outputPath = await storage.getFilePath(output.storageKey);
-        const qc = await context.qualityChecker(outputPath, { requireAudio, requireUdtaAigc: true, requireContinuousSpeech: directorOperation === 'speech-cut', ...(output.subtitleTimeline ? { subtitleTimeline: output.subtitleTimeline } : {}) });
+        const qc = await withStorageFilePath(storage, output.storageKey, (outputPath) =>
+          context.qualityChecker!(outputPath, {
+            requireAudio,
+            requireUdtaAigc: true,
+            requireContinuousSpeech: directorOperation === "speech-cut",
+            ...(output.subtitleTimeline ? { subtitleTimeline: output.subtitleTimeline } : {}),
+          })
+        );
         qcSummaries.push({
           grade: qc.grade,
           metrics: qc.metrics as Record<string, unknown>,
@@ -432,22 +418,27 @@ export async function processJob(
     const outputsToPersist = renderResults.length ? renderResults : [renderResult];
     for (const output of outputsToPersist) {
       let coverStorageKey = output.coverStorageKey;
+      const plan = (activeJob.directorPlan ?? {}) as Record<string, unknown>;
+      const packaging = plan.packaging && typeof plan.packaging === "object"
+        ? plan.packaging as Record<string, unknown>
+        : {};
+      const coverEnabled = packagingEnabled(packaging.cover, job.prompt, "封面|海报");
+      if (!coverEnabled) coverStorageKey = undefined;
       // 统一成片保底：若引擎未生成封面，调用 composePureCover 生成带开场设计的纯净海报（无字幕、无AI标）
-      if (!coverStorageKey && output.mimeType === "video/mp4") {
+      if (coverEnabled && !coverStorageKey && output.mimeType === "video/mp4") {
+        const tmpCoverDir = await mkdtemp(join(tmpdir(), "jansee-auto-cover-"));
         try {
           const firstAsset = assets[0];
           let bgSource: string | undefined;
           if (firstAsset) {
             try {
-              bgSource = await storage.getFilePath(firstAsset.storageKey);
+              bgSource = await storage.getFilePath(firstAsset.storageKey, { tempDir: tmpCoverDir });
             } catch (_) { }
           }
           if (!bgSource) {
-            bgSource = await storage.getFilePath(output.storageKey);
+            bgSource = await storage.getFilePath(output.storageKey, { tempDir: tmpCoverDir });
           }
-          const tmpCoverDir = await mkdtemp(join(tmpdir(), "jansee-auto-cover-"));
           const tmpCoverPath = join(tmpCoverDir, "cover.jpg");
-          const plan = (activeJob.directorPlan ?? {}) as Record<string, unknown>;
           const introTitle = String(
             (plan.publish as Record<string, unknown> | undefined)?.cover_title ||
             plan.intro_title ||
@@ -473,9 +464,10 @@ export async function processJob(
             await storage.putFile(key, tmpCoverPath);
             coverStorageKey = key;
           }
-          await rm(tmpCoverDir, { recursive: true, force: true }).catch(() => undefined);
         } catch (coverErr) {
           console.warn(`[Worker | 任务:${job.id.slice(0, 8)}] 纯净宣发封面保底制作异常:`, coverErr instanceof Error ? coverErr.message : String(coverErr));
+        } finally {
+          await rm(tmpCoverDir, { recursive: true, force: true }).catch(() => undefined);
         }
       }
 
@@ -513,24 +505,32 @@ export async function processJob(
     if (activeJob.directorPlan) {
       const plan = activeJob.directorPlan;
       const promptText = job.prompt;
-      const scene = /\u95e8\u5e97|\u9910\u996e|\u5b9e\u4f53|\u5230\u5e97|\u7ebf\u4e0b|\u5e97\u94fa|\u672c\u5730\u751f\u6d3b/.test(promptText) ? "local" : /\u4e2a\u4eba|\u53e3\u64ad|\u81ea\u5a92\u4f53|\u535a\u4e3b|\u521b\u4f5c\u8005|\u4e2a\u4eba\u54c1\u724c/.test(promptText) ? "personal" : "sell";
-      const publish = sanitizePublish((plan.publish as Record<string, unknown> | undefined) ?? null, {
-        scene,
-        title: String(plan.title ?? "").trim().slice(0, 24),
-        subtitle: String(plan.subtitle ?? "").trim().slice(0, 16),
-        coverTitleRequired: true,
-      });
-      const publishDeliverables = {
-        title: publish.title,
-        caption: publish.caption,
-        cover_title: publish.cover_title,
-        pinned_comment: publish.pinned_comment,
-        post_time: publish.post_time,
-      };
+      const scene = promptText.includes("quick-cut") ? "personal" : /\u95e8\u5e97|\u9910\u996e|\u5b9e\u4f53|\u5230\u5e97|\u7ebf\u4e0b|\u5e97\u94fa|\u672c\u5730\u751f\u6d3b/.test(promptText) ? "local" : /\u4e2a\u4eba|\u53e3\u64ad|\u81ea\u5a92\u4f53|\u535a\u4e3b|\u521b\u4f5c\u8005|\u4e2a\u4eba\u54c1\u724c/.test(promptText) ? "personal" : "sell";
+      const packaging = plan.packaging && typeof plan.packaging === "object"
+        ? plan.packaging as Record<string, unknown>
+        : {};
+      const promotionEnabled = packagingEnabled(packaging.promotion, job.prompt, "宣发套件|宣发文案|发布方案|发布文案");
+      const finalPlan: Record<string, unknown> = { ...plan };
+      if (promotionEnabled) {
+        const publish = sanitizePublish((plan.publish as Record<string, unknown> | undefined) ?? null, {
+          scene,
+          title: String(plan.title ?? "").trim().slice(0, 24),
+          subtitle: String(plan.subtitle ?? "").trim().slice(0, 16),
+          coverTitleRequired: true,
+        });
+        finalPlan.publish = {
+          title: publish.title,
+          caption: publish.caption,
+          cover_title: publish.cover_title,
+          pinned_comment: publish.pinned_comment,
+          post_time: publish.post_time,
+        };
+      } else {
+        delete finalPlan.publish;
+      }
       const previousTelemetry = (plan._telemetry as Record<string, unknown> | undefined) ?? {};
       await jobStore.updateDirectorPlan?.(job.userId, job.id, {
-        ...plan,
-        publish: publishDeliverables,
+        ...finalPlan,
         _telemetry: {
           ...previousTelemetry,
           qualityChecks: qcSummaries,

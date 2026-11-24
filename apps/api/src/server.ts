@@ -1,4 +1,5 @@
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { tmpdir } from "node:os";
 import { isIP } from "node:net";
 import { accessSync, constants, existsSync } from "node:fs";
 import "./env.js";
@@ -131,15 +132,19 @@ if (production && opcpayBaseUrl) {
 }
 const mediaDriver = process.env.MEDIA_STORAGE_DRIVER ?? "local";
 const mediaRoot = process.env.MEDIA_STORAGE_ROOT;
-const mediaCacheRoot = process.env.MEDIA_CACHE_ROOT ?? mediaRoot;
+const mediaTempRoot = process.env.MEDIA_TEMP_ROOT ?? join(tmpdir(), "jansee-v4-cos-temp");
+const mediaCdnDomain = process.env.COS_CDN_DOMAIN || (process.env.CDN_BASE_URL ? new URL(process.env.CDN_BASE_URL).host : undefined);
 const maxMediaObjectBytes = 200 * 1024 * 1024;
 const minMediaFreeBytes = Number(process.env.MEDIA_MIN_FREE_BYTES ?? (1024 * 1024 * 1024));
 if (mediaDriver !== "local" && mediaDriver !== "cos") throw new Error("MEDIA_STORAGE_DRIVER must be either local or cos");
 if (mediaDriver === "local" && mediaRoot && !isAbsolute(mediaRoot)) throw new Error("MEDIA_STORAGE_ROOT must be an absolute dedicated V4 path");
-if (mediaDriver === "cos" && (!mediaCacheRoot || !isAbsolute(mediaCacheRoot))) throw new Error("MEDIA_CACHE_ROOT (or MEDIA_STORAGE_ROOT) must be an absolute local cache path when COS storage is enabled");
+if (mediaDriver === "cos" && !isAbsolute(mediaTempRoot)) throw new Error("MEDIA_TEMP_ROOT must be an absolute temporary workspace path when COS storage is enabled");
 if (production && mediaDriver === "local" && !mediaRoot) throw new Error("MEDIA_STORAGE_ROOT must be configured for production local media storage");
 if (production && mediaDriver === "cos" && (!process.env.COS_SECRET_ID || !process.env.COS_SECRET_KEY || !process.env.COS_BUCKET || !process.env.COS_REGION)) {
   throw new Error("COS_SECRET_ID, COS_SECRET_KEY, COS_BUCKET and COS_REGION are required when MEDIA_STORAGE_DRIVER=cos");
+}
+if (production && mediaDriver === "cos" && !mediaCdnDomain) {
+  throw new Error("COS_CDN_DOMAIN or CDN_BASE_URL is required when production COS delivery is enabled");
 }
 if (databasePool) {
   const applied = await runMigrations(databasePool);
@@ -147,15 +152,15 @@ if (databasePool) {
 }
 const database = databasePool ? { isHealthy: () => checkDatabase(databasePool), close: () => databasePool.end() } : undefined;
 const mediaStorage = mediaDriver === "cos"
-  ? (process.env.COS_SECRET_ID && process.env.COS_SECRET_KEY && process.env.COS_BUCKET && process.env.COS_REGION && mediaCacheRoot
+  ? (process.env.COS_SECRET_ID && process.env.COS_SECRET_KEY && process.env.COS_BUCKET && process.env.COS_REGION && mediaTempRoot
     ? createTencentCosObjectStorage({
       secretId: process.env.COS_SECRET_ID,
       secretKey: process.env.COS_SECRET_KEY,
       bucket: process.env.COS_BUCKET,
       region: process.env.COS_REGION,
-      cdnDomain: process.env.COS_CDN_DOMAIN || (process.env.CDN_BASE_URL ? new URL(process.env.CDN_BASE_URL).host : undefined),
+      cdnDomain: mediaCdnDomain,
       cdnAuthKey: process.env.CDN_AUTH_KEY || process.env.COS_CDN_AUTH_KEY,
-      cacheRoot: mediaCacheRoot,
+      tempRoot: mediaTempRoot,
       maxObjectBytes: maxMediaObjectBytes,
       minFreeBytes: minMediaFreeBytes,
     })
@@ -188,6 +193,8 @@ let workerLoop: { stop(): void } | undefined;
 
 const app = buildApp({
   allowedOrigins: origins, logLevel: process.env.LOG_LEVEL ?? "info", production,
+  requireCdnDelivery: production && mediaDriver === "cos",
+  cdnDomain: mediaCdnDomain,
   // Trust only the fixed Nginx container IP; never trust arbitrary X-Forwarded-For clients.
   trustProxy: production ? trustProxyIp! : false,
   adminEmails, adminPhones, adminPool: databasePool,

@@ -15,15 +15,13 @@ const apiPackage = JSON.parse(readFileSync(new URL("../apps/api/package.json", i
   dependencies?: Record<string, string>;
 };
 
-test("V4 Docker build compiles web and API in Linux build stage using host-installed dependencies", () => {
-  assert.match(dockerfile, /FROM node:22-bookworm-slim AS build/);
-  // Dependencies are installed on the host (China mirror) and copied in, to avoid
-  // in-container npm postinstall (ffmpeg-static) stalling behind regional networks.
-  assert.match(dockerfile, /COPY node_modules \.\/node_modules/);
-  assert.match(dockerfile, /RUN npm run build/);
+test("V4 release images package the host-built API and web artifacts", () => {
+  assert.match(dockerfile, /Uses pre-built dist\/ artifacts from host `npm run build`/);
   assert.match(dockerfile, /FROM node:22-bookworm-slim AS api/);
-  // node_modules is bind-mounted from the host at runtime, not baked into the api image.
-  assert.doesNotMatch(dockerfile, /COPY --from=build \/app\/node_modules \.\/node_modules/);
+  assert.match(dockerfile, /COPY apps\/api\/dist \.\/apps\/api\/dist/);
+  assert.match(dockerfile, /FROM nginx:1\.27-alpine AS web/);
+  assert.match(dockerfile, /COPY apps\/web\/dist\/ \/usr\/share\/nginx\/html\//);
+  assert.doesNotMatch(dockerfile, /AS build|RUN npm run build/);
   assert.ok(apiPackage.dependencies?.["ffmpeg-static"]);
 });
 

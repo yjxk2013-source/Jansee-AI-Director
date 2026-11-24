@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import multipart from "@fastify/multipart";
 import { authenticatedSession, type AuthStore, type AuthUser } from "./auth.js";
-import type { LocalObjectStorage } from "./storage-local.js";
+import { withStorageFilePath, type LocalObjectStorage } from "./storage-local.js";
 import { detectMediaMagicBytes, type DetectedMedia } from "./security-shield.js";
 import sharp from "sharp";
 
@@ -48,7 +48,14 @@ export interface AssetStore {
   findExpiredAssets?(cutoff: Date, limit?: number): Promise<Array<{ id: string; userId: string; storageKey: string }>>;
   markAssetsExpired?(ids: string[]): Promise<void>;
 }
-export interface UploadOptions { authStore: AuthStore; assetStore: AssetStore; storage: LocalObjectStorage; allowedOrigins: string[] }
+export interface UploadOptions {
+  authStore: AuthStore;
+  assetStore: AssetStore;
+  storage: LocalObjectStorage;
+  allowedOrigins: string[];
+  requireCdnDelivery?: boolean | undefined;
+  cdnDomain?: string | undefined;
+}
 export type Detected = { mediaType: "image" | "video"; mimeType: string };
 export function detectFile(bytes: Buffer): Detected | null {
   const result = detectMediaMagicBytes(bytes);
@@ -56,6 +63,18 @@ export function detectFile(bytes: Buffer): Detected | null {
   return { mediaType: result.mediaType, mimeType: result.mimeType };
 }
 function safeName(value: string): string { const name = basename(value.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").trim(); return (name || "upload").slice(0, 255); }
+function previewStorageKey(userId: string, assetId: string): string {
+  return `users/${userId}/previews/${assetId}.jpg`;
+}
+
+function isCdnDeliveryUrl(value: string, cdnDomain?: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && (!cdnDomain || url.hostname.toLowerCase() === cdnDomain.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 export function isImageMetadataWithinLimits(metadata: { width?: number | undefined; height?: number | undefined; pageHeight?: number | undefined; pages?: number | undefined }): boolean {
   const width = Number(metadata.width ?? 0);
@@ -79,7 +98,8 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
     let staging: string | null = null;
     const staged: Array<{ path: string; name: string; size: number; detected: Detected; id: string; key: string; sha256: string }> = []; let total = 0; let kind: "image" | "video" | null = null;
     try {
-      staging = await mkdtemp(join(tmpdir(), "jansee-v4-upload-"));
+      const uploadStagingDir = await mkdtemp(join(tmpdir(), "jansee-v4-upload-"));
+      staging = uploadStagingDir;
       for await (const part of request.parts()) {
         if (part.type !== "file") continue;
         if (staged.length >= MAX_FILES) return reply.code(413).send({ error: { code: "TOO_MANY_FILES", message: "\u6bcf\u6b21\u6700\u591a\u4e0a\u4f20 9 \u4e2a\u7d20\u6750" } });
@@ -113,10 +133,10 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
           await options.storage.putFile(item.key, item.path);
           stored.push(item.key);
 
-          // 视频素材即时抽帧预热：在本地暂存盘直接抽帧缓存，避免后续请求 preview 产生阻塞或黑屏
+          // 视频素材预览从上传暂存文件抽帧，并将缩略图写入对象存储。
           if (item.detected.mediaType === "video") {
             try {
-              const cacheDir = join(tmpdir(), "jansee-video-thumbs");
+              const cacheDir = join(uploadStagingDir, "thumbs");
               await mkdir(cacheDir, { recursive: true });
               const thumbPath = join(cacheDir, `${item.id}.jpg`);
               const ffmpegBin = bundledFfmpeg || "ffmpeg";
@@ -143,8 +163,13 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
                   thumbPath,
                 ], { timeout: 8000, stdio: "ignore" });
               }
-            } catch {
-              // 预抽帧失败不影响素材上传主流程
+              if (existsSync(thumbPath)) {
+                const previewKey = previewStorageKey(user.id, item.id);
+                await options.storage.putFile(previewKey, thumbPath);
+                stored.push(previewKey);
+              }
+            } catch (error) {
+              request.log.warn({ assetId: item.id, err: error }, "Could not pre-generate video preview");
             }
           }
         }
@@ -199,69 +224,103 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
         if (!SERVABLE_IMAGE_MIME_RE.test(asset.mimeType)) {
           return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "图片格式不支持预览" } });
         }
-        const signedUrl = await options.storage.createSignedUrl(asset.storageKey, {
-          ttlSeconds: 3600,
-        });
-        reply.header("cache-control", "private, no-cache");
-        return reply.redirect(signedUrl, 302);
-      }
-
-      const filePath = await options.storage.getFilePath(asset.storageKey);
-
-      // 静态图片素材：直接读取返回
-      if (asset.mediaType === "image") {
-        if (!SERVABLE_IMAGE_MIME_RE.test(asset.mimeType)) {
-          return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "图片格式不支持预览" } });
-        }
-        const bytes = await readFile(filePath);
-        return reply
-          .header("content-type", asset.mimeType)
-          .header("content-length", bytes.length)
-          .header("cache-control", "private, max-age=3600")
-          .header("x-content-type-options", "nosniff")
-          .send(bytes);
-      }
-
-      // 视频素材：提取第 0.5s 或首帧作为缩略图并做轻量级本地缓存
-      const cacheDir = join(tmpdir(), "jansee-video-thumbs");
-      const thumbPath = join(cacheDir, `${asset.id}.jpg`);
-      if (!existsSync(thumbPath)) {
-        const handle = await import("node:fs/promises");
-        await handle.mkdir(cacheDir, { recursive: true });
-        const ffmpegBin = bundledFfmpeg || "ffmpeg";
         try {
-          execFileSync(ffmpegBin, [
-            "-nostdin",
-            "-y",
-            "-ss", "0.5",
-            "-i", filePath,
-            "-vframes", "1",
-            "-vf", "scale='min(480,iw)':-2",
-            "-q:v", "3",
-            thumbPath,
-          ], { timeout: 8000, stdio: "ignore" });
-        } catch {
-          // 若 0.5s 抽帧失败（视频极短），降级从 0s 抽首帧
-          execFileSync(ffmpegBin, [
-            "-nostdin",
-            "-y",
-            "-i", filePath,
-            "-vframes", "1",
-            "-vf", "scale='min(480,iw)':-2",
-            "-q:v", "3",
-            thumbPath,
-          ], { timeout: 8000, stdio: "ignore" });
+          const signedUrl = await options.storage.createSignedUrl(asset.storageKey, { ttlSeconds: 3600 });
+          if (isCdnDeliveryUrl(signedUrl, options.cdnDomain)) {
+            reply.header("cache-control", "private, no-cache");
+            return reply.redirect(signedUrl, 302);
+          }
+        } catch (error) {
+          if (options.requireCdnDelivery) {
+            request.log.error({ assetId: id, err: error }, "Could not sign asset preview CDN URL");
+            return reply.code(503).send({ error: { code: "CDN_DELIVERY_UNAVAILABLE" } });
+          }
+        }
+        if (options.requireCdnDelivery) {
+          request.log.error({ assetId: id }, "Asset preview URL is not on the configured CDN");
+          return reply.code(503).send({ error: { code: "CDN_DELIVERY_UNAVAILABLE" } });
         }
       }
 
-      const thumbBytes = await readFile(thumbPath);
-      return reply
-        .header("content-type", "image/jpeg")
-        .header("content-length", thumbBytes.length)
-        .header("cache-control", "private, max-age=3600")
-        .header("x-content-type-options", "nosniff")
-        .send(thumbBytes);
-    } catch {
+      if (asset.mediaType === "video") {
+        const previewKey = previewStorageKey(user.id, asset.id);
+        const sendStoredPreview = async () => withStorageFilePath(options.storage, previewKey, async (previewPath) => {
+          const bytes = await readFile(previewPath);
+          return reply
+            .header("content-type", "image/jpeg")
+            .header("content-length", bytes.length)
+            .header("cache-control", "private, max-age=3600")
+            .header("x-content-type-options", "nosniff")
+            .send(bytes);
+        });
+        if (await options.storage.hasObject?.(previewKey)) {
+          if (await createPreviewRedirect(request, reply, options, previewKey, asset.id)) return reply;
+          return sendStoredPreview();
+        }
+      }
+
+      return await withStorageFilePath(options.storage, asset.storageKey, async (filePath) => {
+        // 静态图片素材：直接读取返回
+        if (asset.mediaType === "image") {
+          if (!SERVABLE_IMAGE_MIME_RE.test(asset.mimeType)) {
+            return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "图片格式不支持预览" } });
+          }
+          const bytes = await readFile(filePath);
+          return reply
+            .header("content-type", asset.mimeType)
+            .header("content-length", bytes.length)
+            .header("cache-control", "private, max-age=3600")
+            .header("x-content-type-options", "nosniff")
+            .send(bytes);
+        }
+
+        // 视频缩略图属于对象存储资产；仅在生成过程中使用临时工作目录。
+        const previewKey = previewStorageKey(user.id, asset.id);
+        const previewDir = await mkdtemp(join(tmpdir(), "jansee-video-preview-"));
+        try {
+          const thumbPath = join(previewDir, "preview.jpg");
+          const ffmpegBin = bundledFfmpeg || "ffmpeg";
+          try {
+            execFileSync(ffmpegBin, [
+              "-nostdin",
+              "-y",
+              "-ss", "0.5",
+              "-i", filePath,
+              "-vframes", "1",
+              "-vf", "scale='min(480,iw)':-2",
+              "-q:v", "3",
+              thumbPath,
+            ], { timeout: 8000, stdio: "ignore" });
+          } catch {
+            // 极短视频可能无法在 0.5 秒处抽帧，退回首帧。
+            execFileSync(ffmpegBin, [
+              "-nostdin",
+              "-y",
+              "-i", filePath,
+              "-vframes", "1",
+              "-vf", "scale='min(480,iw)':-2",
+              "-q:v", "3",
+              thumbPath,
+            ], { timeout: 8000, stdio: "ignore" });
+          }
+          await options.storage.putFile(previewKey, thumbPath);
+          if (await createPreviewRedirect(request, reply, options, previewKey, asset.id)) return reply;
+          const thumbBytes = await readFile(thumbPath);
+          return reply
+            .header("content-type", "image/jpeg")
+            .header("content-length", thumbBytes.length)
+            .header("cache-control", "private, max-age=3600")
+            .header("x-content-type-options", "nosniff")
+            .send(thumbBytes);
+        } finally {
+          await rm(previewDir, { recursive: true, force: true });
+        }
+      });
+    } catch (error) {
+      request.log.warn({ assetId: id, err: error }, "Could not serve asset preview");
+      if (options.requireCdnDelivery) {
+        return reply.code(503).send({ error: { code: "CDN_DELIVERY_UNAVAILABLE" } });
+      }
       return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "素材文件不存在或无法生成缩略图" } });
     }
   });
@@ -281,7 +340,10 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
     if (!deleted) {
       return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "素材不存在或已被删除" } });
     }
-    await options.storage.deleteObject(deleted.storageKey).catch(() => undefined);
+    await Promise.all([
+      options.storage.deleteObject(deleted.storageKey).catch(() => undefined),
+      options.storage.deleteObject(previewStorageKey(user.id, id)).catch(() => undefined),
+    ]);
     return reply.code(204).send();
   });
 }
@@ -299,6 +361,7 @@ export async function cleanupExpiredAssets(
     for (const item of expired) {
       try {
         await storage.deleteObject(item.storageKey);
+        await storage.deleteObject(previewStorageKey(item.userId, item.id));
         storageDeleted += 1;
         deletedIds.push(item.id);
       } catch {
@@ -311,5 +374,30 @@ export async function cleanupExpiredAssets(
     }
   }
   return { databaseMarked, storageDeleted };
+}
+
+async function createPreviewRedirect(
+  request: FastifyRequest,
+  reply: import("fastify").FastifyReply,
+  options: UploadOptions,
+  key: string,
+  assetId: string,
+): Promise<boolean> {
+  try {
+    const signedUrl = await options.storage.createSignedUrl(key, { ttlSeconds: 3600 });
+    if (isCdnDeliveryUrl(signedUrl, options.cdnDomain)) {
+      reply.header("cache-control", "private, no-cache");
+      reply.redirect(signedUrl, 302);
+      return true;
+    }
+  } catch (error) {
+    if (!options.requireCdnDelivery) {
+      request.log.warn({ assetId, err: error }, "Could not sign asset preview URL");
+    }
+  }
+  if (!options.requireCdnDelivery) return false;
+  request.log.error({ assetId }, "Asset preview URL is unavailable on the configured CDN");
+  reply.code(503).send({ error: { code: "CDN_DELIVERY_UNAVAILABLE" } });
+  return true;
 }
 

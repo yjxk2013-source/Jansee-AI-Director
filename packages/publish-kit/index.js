@@ -102,7 +102,7 @@ function fallbackPublishTitle({ scene, title, coverTitle, caption }) {
  * @param {string} ctx.scene sell / local / personal（决定兜底语气）
  * @param {string} ctx.title 成片主标题（兜底拼装原料）
  * @param {string} ctx.subtitle 成片副标题（兜底拼装原料）
- * @param {boolean} [ctx.coverTitleRequired=true] 视频标题必填
+ * @param {boolean} [ctx.coverTitleRequired=true] 是否输出封面标题；false 时强制留空
  * @returns {{ title: string, caption: string, cover_title: string, pinned_comment: string, post_time: string, _banned_hits: string[] }}
  */
 export function sanitizePublish(raw, { scene = '', title = '', subtitle = '', coverTitleRequired = true } = {}) {
@@ -142,7 +142,9 @@ export function sanitizePublish(raw, { scene = '', title = '', subtitle = '', co
   pinned = scrubText(c3.text);
 
   if (!caption) caption = fallbackCaption({ scene, title, subtitle });
-  if (!coverTitle && coverTitleRequired) {
+  if (!coverTitleRequired) {
+    coverTitle = '';
+  } else if (!coverTitle) {
     coverTitle = fallbackCoverTitle(title, scene);
   }
 

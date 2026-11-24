@@ -108,7 +108,7 @@
  
 ## P3 COS 后端接线补充（2026-11-16）
 
-最新实现已新增 Tencent COS 作为 LocalObjectStorage 兼容后端。设置 MEDIA_STORAGE_DRIVER=cos，并配置 COS_SECRET_ID/COS_SECRET_KEY/COS_BUCKET/COS_REGION 与 MEDIA_CACHE_ROOT 后，API 上传和 Worker 输入/输出存储均使用私有 COS 对象；Worker 通过本地缓存路径向 FFmpeg 提供文件。生产真实 Bucket、凭据、网络、权限策略、生命周期策略和 Linux/Docker 仍未实测。默认 MEDIA_STORAGE_DRIVER=local，不会在没有明确配置时切换远端存储。
+最新实现已新增 Tencent COS 作为 ObjectStorage 后端。设置 MEDIA_STORAGE_DRIVER=cos，并配置 COS_SECRET_ID/COS_SECRET_KEY/COS_BUCKET/COS_REGION 与 MEDIA_TEMP_ROOT 后，COS 是媒体唯一的持久对象存储；API/Worker 仅在处理时把输入下载到临时工作目录，完成或失败后清理。成片播放与下载经短时签名 URL 由 CDN 分发，CDN 不可用时生产 API fail closed，不从应用服务器回传视频。客户端在用户实际观看至少 5 秒或播放完成后尝试写入 CacheStorage，后续回看优先读设备缓存。生产凭据、真实 Bucket 生命周期配置与线上完整播放链路需单独部署验证；默认 MEDIA_STORAGE_DRIVER=local，不会在没有明确配置时切换远端存储。
 
 
 ### Audio/video timestamp drift gate

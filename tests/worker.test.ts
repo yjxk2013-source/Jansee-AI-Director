@@ -259,7 +259,7 @@ test("video-dub jobs dispatch to the migrated V2 production engine with default 
     const cut = received.cut as Record<string, unknown>;
     assert.equal(cut.intro_en, "JANSEE");
     assert.equal(cut.bgm_on, true);
-    assert.deepEqual(cut.shots, [{ line: "这是用户提供产品信息后形成的旁白。", pause_after: 0.25 }]);
+    assert.deepEqual(cut.shots, [{ line: "这是用户提供产品信息后形成的旁白。", pause_after: 0.15 }]);
     assert.equal(received.voiceId, "403010");
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -282,12 +282,27 @@ test("renderer refuses to publish placeholder MP4 files when FFmpeg is unavailab
 
 test("worker pipeline transitions job through stages, renders output, and publishes ready work", async () => {
   const h = createTestHarness();
+  const prompt = "生产一支短片";
+  const basePlan = await createHeuristicDirectorPlanner().createPlan({
+    mode: "image-film",
+    prompt,
+    aspectRatio: "9:16",
+    assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+  });
+  const directorPlan = Object.assign(basePlan, {
+    _providerTelemetry: {
+      providerMode: "primary", requestedModel: "unit-test-model", selectedModel: "unit-test-model",
+      modelsAttempted: ["unit-test-model"], fallbackUsed: false,
+      promptTokens: 10, completionTokens: 20, totalTokens: 30, usageAvailable: true, costUsageAvailable: true,
+    },
+  });
   const job = await h.jobStore.createJob(user.id, {
     mode: "image-film",
-    prompt: "生产一支短片",
+    prompt,
     aspectRatio: "9:16",
     assetIds: [h.assetId],
     idempotencyKey: "11111111-2222-4333-8444-555555555555",
+    directorPlan,
   });
 
   const success = await processJob(job, {
@@ -315,7 +330,7 @@ test("worker pipeline transitions job through stages, renders output, and publis
   assert.equal(job.progress, 100);
   assert.equal(h.outputs.size, 1);
   assert.ok(job.directorPlan);
-  assert.equal(typeof job.directorPlan?.variant_type, "string");
+  assert.equal("variant_type" in job.directorPlan!, false);
   const telemetry = job.directorPlan?._telemetry as Record<string, unknown>;
   assert.equal(typeof telemetry.llmDurationMs, "number");
   assert.equal(typeof telemetry.ffmpegDurationMs, "number");
@@ -340,7 +355,7 @@ test("worker preserves planning API model, scene and selected voice telemetry wh
     providerMode: "fallback", requestedModel: "primary-model", selectedModel: "fallback-model",
     modelsAttempted: ["primary-model", "fallback-model"], fallbackUsed: true,
     promptTokens: 11, completionTokens: 19, totalTokens: 30, usageAvailable: true, costUsageAvailable: true,
-    scene: "online-ecommerce", sceneSource: "user-selected", variantMatched: null,
+    scene: "online-ecommerce", sceneSource: "user-selected",
     voiceId: generated.voice_id, voiceType: Number(generated.voice_id), voiceCandidateIds: [Number(generated.voice_id)],
   };
   const job = await h.jobStore.createJob(user.id, {
@@ -361,12 +376,16 @@ test("worker preserves planning API model, scene and selected voice telemetry wh
 });
 test("worker runs Auto-QC before publishing and records the quality grade", async () => {
   const h = createTestHarness();
+  const prompt = "生成一条完整产品短片";
   const job = await h.jobStore.createJob(user.id, {
     mode: "image-film",
-    prompt: "生成一条完整产品短片",
+    prompt,
     aspectRatio: "9:16",
     assetIds: [h.assetId],
     idempotencyKey: "77777777-2222-4333-8444-555555555555",
+    directorPlan: await createHeuristicDirectorPlanner().createPlan({
+      mode: "image-film", prompt, aspectRatio: "9:16", assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+    }),
   });
   let checks = 0;
   const success = await processJob(job, {
@@ -394,12 +413,16 @@ test("worker runs Auto-QC before publishing and records the quality grade", asyn
 
 test("worker blocks publication and refunds the job when Auto-QC rejects a render", async () => {
   const h = createTestHarness();
+  const prompt = "生成一条完整产品短片";
   const job = await h.jobStore.createJob(user.id, {
     mode: "image-film",
-    prompt: "生成一条完整产品短片",
+    prompt,
     aspectRatio: "9:16",
     assetIds: [h.assetId],
     idempotencyKey: "66666666-2222-4333-8444-555555555555",
+    directorPlan: await createHeuristicDirectorPlanner().createPlan({
+      mode: "image-film", prompt, aspectRatio: "9:16", assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+    }),
   });
   let deletedOutputs = 0;
   const deleteObject = h.storage.deleteObject.bind(h.storage);
@@ -433,12 +456,16 @@ test("worker blocks publication and refunds the job when Auto-QC rejects a rende
 
 test("free entry jobs complete without touching billing settlement", async () => {
   const h = createTestHarness();
+  const prompt = "[User-selected creation scene: personal-creation.]\n拍一支个人口播自我介绍";
   const job = await h.jobStore.createJob(user.id, {
     mode: "image-film",
-    prompt: "[User-selected creation scene: personal-creation.]\n拍一支个人口播自我介绍",
+    prompt,
     aspectRatio: "9:16",
     assetIds: [h.assetId],
     idempotencyKey: "12121212-2222-4333-8444-555555555555",
+    directorPlan: await createHeuristicDirectorPlanner().createPlan({
+      mode: "image-film", prompt, aspectRatio: "9:16", assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+    }),
   });
   job.requestPayload = { creationScene: "personal-creation" };
   let billingCalls = 0;
@@ -554,12 +581,16 @@ test("worker retries refunds for already-failed exhausted jobs after a previous 
 
 test("queue worker atomically claims one queued job before releasing it to rendering", async () => {
   const h = createTestHarness();
+  const prompt = "验证队列任务原子领取";
   const job = await h.jobStore.createJob(user.id, {
     mode: "image-film",
-    prompt: "验证队列任务原子领取",
+    prompt,
     aspectRatio: "9:16",
     assetIds: [h.assetId],
     idempotencyKey: "99999999-2222-4333-8444-555555555555",
+    directorPlan: await createHeuristicDirectorPlanner().createPlan({
+      mode: "image-film", prompt, aspectRatio: "9:16", assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+    }),
   });
   let claimSql = "";
   const pool = {
@@ -622,6 +653,12 @@ test("authenticated user can query works library and stream mp4 output", async (
     aspectRatio: "9:16",
     assetIds: [h.assetId],
     idempotencyKey: "11111111-2222-4333-8444-555555555555",
+    directorPlan: await createHeuristicDirectorPlanner().createPlan({
+      mode: "image-film",
+      prompt: "生产一支短片",
+      aspectRatio: "9:16",
+      assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+    }),
   });
   await processJob(job, {
     storage: h.storage,
@@ -663,7 +700,7 @@ test("authenticated user can query works library and stream mp4 output", async (
 });
 
 
-test("worker routes an explicit fixed-duration slicing request to the multi-output V2 slicer", async () => {
+test("worker composes fixed-duration slices into one complete video deliverable", async () => {
   const root = await mkdtemp(join(tmpdir(), "jansee-worker-video-slice-"));
   const sourcePath = join(root, "source.mp4");
   const h = createTestHarness();
@@ -694,24 +731,46 @@ test("worker routes an explicit fixed-duration slicing request to the multi-outp
     await h.storage.putFile(assetKey, sourcePath);
     h.assetStore.findUserAssets = async (userId, ids) => userId === user.id && ids.includes(assetId) ? [asset] : [];
 
-    const job = await h.jobStore.createJob(user.id, {
-      mode: "video-dub",
-      prompt: "\u6bcf\u6bb5 5 \u79d2\u5207\u7247\uff0c\u4e0d\u8981\u5b57\u5e55\uff0c\u4e0d\u8981\u80cc\u666f\u97f3\u4e50",
-      aspectRatio: "9:16",
-      assetIds: [assetId],
-      idempotencyKey: "88888888-2222-4333-8444-555555555555",
-    });
-
     // 模拟 LLM 经过意图分析后，向执行层输出的结构化切片与分发决策
     const customPlanner: DirectorPlanner = {
       async createPlan(input) {
         const base = await createHeuristicDirectorPlanner().createPlan(input);
-        return { ...base, operation: "video-slice", sliceSeconds: 5 };
+        return {
+          ...base,
+          operation: "video-slice",
+          sliceSeconds: 5,
+          keepOriginalAudio: true,
+          style: "slide_down",
+          packaging: {
+            intro: false,
+            transition: false,
+            subtitles: false,
+            bgm: false,
+            ending: false,
+            cover: false,
+            promotion: false,
+          },
+        };
       },
       async createPlans(input) {
         return [await this.createPlan(input)];
       },
     };
+    const prompt = "\u6bcf\u6bb5 5 \u79d2\u5207\u7247\uff0c\u4fdd\u7559\u539f\u58f0\uff0c\u4e0d\u8981\u7247\u5934\u3001\u5b57\u5e55\u3001\u80cc\u666f\u97f3\u4e50\u6216\u7247\u5c3e";
+    const directorPlan = await customPlanner.createPlan({
+      mode: "video-dub",
+      prompt,
+      aspectRatio: "9:16",
+      assets: [{ name: "source.mp4", kind: "video", size: 1024 }],
+    });
+    const job = await h.jobStore.createJob(user.id, {
+      mode: "video-dub",
+      prompt,
+      aspectRatio: "9:16",
+      assetIds: [assetId],
+      idempotencyKey: "88888888-2222-4333-8444-555555555555",
+      directorPlan,
+    });
 
     const success = await processJob(job, {
       storage: h.storage,
@@ -720,12 +779,16 @@ test("worker routes an explicit fixed-duration slicing request to the multi-outp
       assetStore: h.assetStore,
       outputStore: h.outputStore,
       directorPlanner: customPlanner,
+      engineRegistry: createDefaultProductionEngineRegistry(),
     });
 
     assert.equal(success, true);
     assert.equal(job.status, "completed");
     assert.equal(job.directorPlan?.operation, "video-slice");
-    assert.equal(outputWrites, 3);
+    assert.equal(outputWrites, 1);
+    assert.equal(h.outputs.size, 1);
+    const output = [...h.outputs.values()][0]!;
+    assert.ok(output.durationMs && output.durationMs >= 11_800 && output.durationMs <= 12_300);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -757,12 +820,19 @@ test("worker routes a one-video preserve-original-audio request through the ASR/
     h.assetStore.findUserAssets = async (userId, ids) => userId === user.id && ids.includes(assetId) ? [asset] : [];
 
     const prompt = String.fromCharCode(0x4fdd, 0x7559, 0x539f, 0x58f0, 0xff0c, 0x4e0d, 0x8981, 0x914d, 0x97f3, 0xff0c, 0x4e0d, 0x8981, 0x5b57, 0x5e55, 0xff0c, 0x4e0d, 0x8981, 0x80cc, 0x666f, 0x97f3, 0x4e50);
+    const directorPlan = await createHeuristicDirectorPlanner().createPlan({
+      mode: "video-dub",
+      prompt,
+      aspectRatio: "9:16",
+      assets: [{ name: "source.mp4", kind: "video", size: 1024 }],
+    });
     const job = await h.jobStore.createJob(user.id, {
       mode: "video-dub",
       prompt,
       aspectRatio: "9:16",
       assetIds: [assetId],
       idempotencyKey: "77777777-2222-4333-8444-555555555555",
+      directorPlan,
     });
 
     const success = await processJob(job, {
@@ -820,6 +890,7 @@ test("worker executes server-confirmed speech-cut using persisted ASR words and 
       idempotencyKey: "88888888-2222-4333-8444-555555555556",
       directorPlan: {
         operation: "speech-cut",
+        style: "slide_down",
         _serverValidatedSpeechCut: true,
         title: "口播精剪",
         packaging: { intro: false, ending: false, subtitles: false, bgm: false },
@@ -851,6 +922,7 @@ test("worker executes server-confirmed speech-cut using persisted ASR words and 
     assert.equal(success, true);
     assert.equal(job.status, "completed");
     assert.equal(job.directorPlan?.operation, "speech-cut");
+    assert.equal(job.directorPlan?.style, "slide_down");
     assert.equal(h.outputs.size, 1);
     const output = [...h.outputs.values()][0]!;
     assert.ok(output.sizeBytes > 1024);
@@ -866,12 +938,24 @@ test("worker loop runs two queued heavy media jobs concurrently by default", asy
   const first = await h.jobStore.createJob(user.id, {
     mode: "image-film", prompt: "第一条并发验收", aspectRatio: "9:16",
     assetIds: [h.assetId], idempotencyKey: "worker-slot-first",
+    directorPlan: await createHeuristicDirectorPlanner().createPlan({
+      mode: "image-film",
+      prompt: "第一条并发验收",
+      aspectRatio: "9:16",
+      assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+    }),
   });
   const second = {
     ...first,
     id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbc",
     idempotencyKey: "worker-slot-second",
     prompt: "第二条并发验收",
+    directorPlan: await createHeuristicDirectorPlanner().createPlan({
+      mode: "image-film",
+      prompt: "第二条并发验收",
+      aspectRatio: "9:16",
+      assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+    }),
     status: "queued" as const,
   };
   h.jobs.set(second.id, second);
@@ -936,35 +1020,42 @@ test("worker loop runs two queued heavy media jobs concurrently by default", asy
   assert.equal(maxActiveRenders, 2, "V2 baseline allows exactly two concurrent heavy media jobs");
 });
 
-test("worker honors batch variantOverride from requestPayload when replanning", async () => {
+test("worker removes retired director fields and normalizes legacy transition styles", async () => {
   const h = createTestHarness();
+  const prompt = "生产一支短片";
+  const generated = await createHeuristicDirectorPlanner().createPlan({
+    mode: "image-film",
+    prompt,
+    aspectRatio: "9:16",
+    assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
+  });
+  const legacyPlan = Object.assign({}, generated, {
+    style: "自然光、克制的商业电影感",
+    scenes: generated.scenes.map((scene, index) => ({
+      order: index + 1,
+      description: `旧分镜描述${index + 1}`,
+      durationSeconds: 4,
+      motion: scene.motion,
+    })),
+    variant_type: "C-福利低价型",
+  });
   const job = await h.jobStore.createJob(user.id, {
     mode: "image-film",
-    prompt: "生产一支短片",
+    prompt,
     aspectRatio: "9:16",
     assetIds: [h.assetId],
     idempotencyKey: "55555555-2222-4333-8444-555555555555",
+    directorPlan: legacyPlan,
   });
-  // 批量赛马 v2..N：服务端在 requestPayload 注入轮转变体，worker 补跑 LLM 时必须锁定
-  job.requestPayload = { variantOverride: "C-福利低价型" };
-
-  const seenInputs: Array<{ variantOverride?: string }> = [];
-  const success = await processJob(job, {
-    storage: h.storage,
-    renderer: h.renderer,
-    jobStore: h.jobStore,
-    assetStore: h.assetStore,
-    outputStore: h.outputStore,
-    directorPlanner: {
-      async createPlan(input) {
-        seenInputs.push(input);
-        return createHeuristicDirectorPlanner().createPlan(input);
-      },
-    },
-  });
+  const success = await processJob(job, { storage: h.storage, renderer: h.renderer, jobStore: h.jobStore, assetStore: h.assetStore, outputStore: h.outputStore });
 
   assert.equal(success, true);
   assert.equal(job.status, "completed");
-  assert.equal(seenInputs[0]?.variantOverride, "C-福利低价型");
-  assert.equal(job.directorPlan?.variant_type, "C-福利低价型");
+  assert.equal(job.directorPlan?.style, "slide_down");
+  assert.equal("variant_type" in job.directorPlan!, false);
+  const [scene] = job.directorPlan?.scenes ?? [];
+  assert.equal(scene?.side_typo, "JANSEE");
+  assert.equal("description" in (scene ?? {}), false);
+  const telemetry = job.directorPlan?._telemetry as Record<string, unknown>;
+  assert.equal("variantType" in telemetry, false);
 });

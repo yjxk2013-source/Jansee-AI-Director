@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import type {
   Attachment,
   AuthUser,
@@ -8,6 +8,7 @@ import type {
 } from "./types/client.js";
 import {
   useTimedNotice,
+  detectClientPlatform,
 } from "./utils/clientPlatform.js";
 import {
   clearPendingConversationIfMatches,
@@ -107,14 +108,15 @@ function ClientApp() {
   const [recentWorksLoading, setRecentWorksLoading] = useState(false);
   const [recentWorksExpanded, setRecentWorksExpanded] = useState(false);
   const [conversationsOwnerId, setConversationsOwnerId] = useState<string | null>(null);
+  const [initialConversationSyncComplete, setInitialConversationSyncComplete] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const chatStageRef = useRef<HTMLElement>(null);
   const conversationSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   // 每次打开应用只强制跳一次“全局最新对话”，避免运行期多端同步把用户拽走
   const didAutoJumpRef = useRef(false);
-  // 工作台是否保持“贴住最新一张成片卡片”。用户一旦自己往上翻看历史即置为 false，不再打扰。
-  const stickToLatestRef = useRef(true);
+  // 心跳同步的内容指纹：与上次完全一致时跳过整屏 setState，避免移动端持续重渲染与布局抖动。
+  const lastSyncSignatureRef = useRef<string>("");
 
   const saveAccountConversation = useCallback((conversation: SavedConversation) => {
     const operation = conversationSaveQueueRef.current.catch(() => undefined).then(async () => {
@@ -440,8 +442,16 @@ function ClientApp() {
           // 自愈网络容错
         }
 
-        setConversations(merged);
-        persistSavedConversations(merged);
+        // 双端 4 秒心跳：若内容指纹与上次完全一致，跳过整屏 setState 与本地持久化，
+        // 避免移动端每隔几秒就整体重渲染、重排（这正是手机上画面持续抖动/位移的根源之一）。
+        const syncSignature = merged
+          .map((c) => `${c.id}|${c.updatedAt}|${c.messages.length}`)
+          .join("§");
+        if (syncSignature !== lastSyncSignatureRef.current) {
+          lastSyncSignatureRef.current = syncSignature;
+          setConversations(merged);
+          persistSavedConversations(merged);
+        }
         setActiveConversationId((currentActiveId) => {
           // 每次打开应用：首次同步时强制跳到全局最新（最近更新）的对话
           if (!didAutoJumpRef.current) {
@@ -457,6 +467,7 @@ function ClientApp() {
           return merged.length > 0 && merged[0]!.messages.length > 0 ? merged[0]!.id : null;
         });
         setConversationsOwnerId(currentUserId);
+        setInitialConversationSyncComplete(true);
       } catch {
         // 网络抖动静默重试
       }
@@ -594,47 +605,49 @@ function ClientApp() {
   const activeMessages = conversations.find((c) => c.id === activeConversationId)?.messages ?? [];
   const isEmpty = activeMessages.length === 0;
 
-  // APP、手机浏览器与 PC：打开或切换对话时，把工作台停到最新一张成片卡片处。
-  // 手机上布局与封面往往比 PC 晚一步就绪，所以不能“滚一次就撒手”：
-  // 只要用户仍停在底部，内容高度一变（卡片/封面/字体晚到）就继续贴住最新卡片；
-  // 一旦用户自己往上翻看历史，立即放手，绝不再把用户拽回底部。
-  useEffect(() => {
+  // 打开或切到某个对话，以及首次云端历史同步完成时，定位到最新一条。
+  useLayoutEffect(() => {
     const stage = chatStageRef.current;
     if (!stage || isEmpty) return;
 
-    stickToLatestRef.current = true;
-
-    const isAtBottom = () => stage.scrollHeight - stage.scrollTop - stage.clientHeight <= 48;
-    const pinToLatestCard = () => {
-      if (stickToLatestRef.current) stage.scrollTop = stage.scrollHeight;
-    };
-    const handleScroll = () => {
-      stickToLatestRef.current = isAtBottom();
+    const performScroll = () => {
+      stage.scrollTop = stage.scrollHeight;
     };
 
-    stage.addEventListener("scroll", handleScroll, { passive: true });
+    // 1. 立即执行一次（PC端足够，保证不闪烁）
+    performScroll();
 
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      const stream = stage.querySelector(".workbench-stream");
-      observer = new ResizeObserver(() => requestAnimationFrame(pinToLatestCard));
-      observer.observe(stage);
-      if (stream) observer.observe(stream);
+    // 2. 针对移动端，在下一帧再补一次，防止 dynamic viewport 或 safe-area 引起的计算偏差
+    const platform = detectClientPlatform();
+    if (platform === "ios" || platform === "android") {
+      const rafId = requestAnimationFrame(performScroll);
+      // 额外兜底一次，应对某些移动端浏览器在图片加载或键盘收起后的渲染延迟
+      const timer = setTimeout(performScroll, 64);
+      return () => {
+        cancelAnimationFrame(rafId);
+        clearTimeout(timer);
+      };
     }
+  }, [activeConversationId, initialConversationSyncComplete, isEmpty, activeMessages.length]);
 
-    pinToLatestCard();
-    const rafId = requestAnimationFrame(pinToLatestCard);
-    const settleTimer = window.setTimeout(pinToLatestCard, 120);
-    const lateTimer = window.setTimeout(pinToLatestCard, 400);
+  // 监听窗口尺寸变化（如移动端键盘弹出、横竖屏切换），确保在必要时保持贴底。
+  useEffect(() => {
+    const platform = detectClientPlatform();
+    if (platform === "desktop") return;
 
-    return () => {
-      stage.removeEventListener("scroll", handleScroll);
-      observer?.disconnect();
-      cancelAnimationFrame(rafId);
-      window.clearTimeout(settleTimer);
-      window.clearTimeout(lateTimer);
+    const handleResize = () => {
+      const stage = chatStageRef.current;
+      if (!stage || isEmpty) return;
+      // 如果用户当前就在底部附近（允许 100px 误差），则在尺寸变化后继续保持贴底
+      const isAtBottom = stage.scrollHeight - stage.scrollTop - stage.clientHeight < 100;
+      if (isAtBottom) {
+        stage.scrollTop = stage.scrollHeight;
+      }
     };
-  }, [activeConversationId, isEmpty]);
+
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [isEmpty]);
 
   return (
     <main

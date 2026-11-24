@@ -11,8 +11,9 @@
 - **不调 TTS**（配音文件由上游给，每镜时长按 TTS 实测值累加）
 - **不选版式**（版式与字体配对由调用方传入；同一单全片只用一套）
 
-确定性：所有随机（文字动效 / 运镜 / 转场 / 结尾款）都吃同一个 `seed`，
-同一单重出结果一致。
+确定性：所有随机（文字动效 / 运镜 / 未指定的转场 / 结尾款）都吃同一个 `seed`，
+同一单重出结果一致。导演可通过 `style.transition` 指定 `cut` 或 `slide_down`；
+指定转场不会改变版式、字体、运镜或结尾卡的 seed 结果。
 
 ## 四层结构
 
@@ -35,6 +36,7 @@ await renderImageFilm({
   ],
   layoutId: 'layout_t1',
   pairingId: 'modern-editorial',
+  style: { transition: 'slide_down' },
   seed: 20261023,
   outputPath: '/path/film.mp4',
   workDir: '/path/work',
@@ -44,6 +46,8 @@ await renderImageFilm({
 ```
 
 `durationSec` 必须由上游给（TTS 实测），引擎不估算；缺失直接报错。
+`style.transition` 仅接受 `cut` / `slide_down`；不支持的值会报错。
+图片成片适配层把导演的 `side_typo` 映射至版式已有的 `label` / `en` 英文槽位。
 `cta.scene` 决定从哪个场景的 5 款里抽结尾（`sell` / `local` / `personal`），
 也可以用 `endingId` 直指某一款。
 

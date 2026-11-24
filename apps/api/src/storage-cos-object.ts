@@ -1,9 +1,9 @@
 import COS from "cos-nodejs-sdk-v5";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { lstat, mkdir, rename, rm, stat, statfs } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm, stat, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { extname, isAbsolute, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ObjectStorage } from "./storage-local.js";
@@ -17,7 +17,7 @@ export interface TencentCosObjectStorageConfig {
   region: string;
   cdnDomain?: string | undefined;
   cdnAuthKey?: string | undefined;
-  cacheRoot?: string | undefined;
+  tempRoot?: string | undefined;
   maxObjectBytes: number;
   minFreeBytes?: number | undefined;
   client?: CosClient | undefined;
@@ -39,41 +39,30 @@ export function createTencentCosObjectStorage(config: TencentCosObjectStorageCon
     throw new Error("COS object storage requires a positive object size limit");
   }
 
-  const cacheRoot = resolve(config.cacheRoot ?? join(tmpdir(), "jansee-v4-cos-cache"));
-  if (!isAbsolute(cacheRoot)) throw new Error("COS cache root must be an absolute path");
+  const configuredTempRoot = config.tempRoot ?? join(tmpdir(), "jansee-v4-cos-temp");
+  if (!isAbsolute(configuredTempRoot)) throw new Error("COS temp root must be an absolute path");
+  const tempRoot = resolve(configuredTempRoot);
   const minFreeBytes = Math.max(0, config.minFreeBytes ?? 512 * 1024 * 1024);
   const client: CosClient = config.client ?? new COS({
     SecretId: config.secretId,
     SecretKey: config.secretKey,
     Protocol: "https:",
   });
+  const ownedTempPaths = new Map<string, string | null>();
 
-  async function ensureCacheRoot(): Promise<void> {
-    await mkdir(cacheRoot, { recursive: true, mode: 0o700 });
-    const info = await lstat(cacheRoot);
-    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("COS cache root must be a real directory");
-  }
-
-  function cachePath(key: string): string {
-    assertKey(key);
-    return join(cacheRoot, createHash("sha256").update(key).digest("hex"));
-  }
-
-  async function removeCache(key: string): Promise<void> {
-    await rm(cachePath(key), { force: true }).catch(() => undefined);
+  async function ensureTempRoot(): Promise<void> {
+    await mkdir(tempRoot, { recursive: true, mode: 0o700 });
+    const info = await lstat(tempRoot);
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("COS temp root must be a real directory");
   }
 
   return {
     async putFile(key, sourcePath) {
       assertKey(key);
-      await ensureCacheRoot();
       const source = await stat(sourcePath);
       if (!source.isFile() || source.size <= 0 || source.size > config.maxObjectBytes) {
         throw new Error("Source file is invalid or exceeds the COS object size limit");
       }
-      const disk = await statfs(cacheRoot);
-      const available = Number(disk.bavail) * Number(disk.bsize);
-      if (available - source.size < minFreeBytes) throw new Error("Insufficient cache disk space for COS upload");
 
       let detectedContentType = "application/octet-stream";
       if (key.endsWith(".mp4") || key.includes("/outputs/")) {
@@ -99,55 +88,77 @@ export function createTencentCosObjectStorage(config: TencentCosObjectStorageCon
       if (sizeBytes !== source.size || sizeBytes > config.maxObjectBytes) {
         throw new Error("COS object size verification failed");
       }
-      // 同一地址即时预览/下载专项优化：
-      // 上传 COS 成功后，将本地已生成的源文件保留到本地缓存池 cachePath(key)，
-      // 避免刚制作完成的成片因本地无缓存而被迫走公网 302 CDN 绕弯或重新向 COS 发起回源下载。
-      const target = cachePath(key);
-      try {
-        if (resolve(sourcePath) !== resolve(target)) {
-          const { copyFile } = await import("node:fs/promises");
-          await copyFile(sourcePath, target);
-        }
-      } catch {
-        await removeCache(key);
-      }
       return { sizeBytes };
     },
 
-    async getFilePath(key) {
+    async getFilePath(key, options) {
       assertKey(key);
-      await ensureCacheRoot();
-      const target = cachePath(key);
-      try {
-        const info = await lstat(target);
-        if (info.isFile() && !info.isSymbolicLink()) return target;
-        throw new Error("COS cache entry is not a regular file");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      await ensureTempRoot();
+      if (options?.tempDir && !isAbsolute(options.tempDir)) throw new Error("COS temp directory must be absolute");
+      const requestedTempDir = options?.tempDir ? resolve(options.tempDir) : null;
+      let tempDir = requestedTempDir;
+      let ownedTempDir: string | null = null;
+      if (!tempDir) {
+        ownedTempDir = await mkdtemp(join(tempRoot, "jansee-cos-file-"));
+        tempDir = ownedTempDir;
+      } else {
+        await mkdir(tempDir, { recursive: true, mode: 0o700 });
+        const info = await lstat(tempDir);
+        if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("COS work directory must be a real directory");
       }
 
-      const temp = join(cacheRoot, "." + createHash("sha256").update(key).digest("hex") + "." + randomUUID() + ".part");
+      const suffix = extname(key).replace(/[^a-zA-Z0-9.]/g, "");
+      const target = join(tempDir, `${createHash("sha256").update(key).digest("hex")}-${randomUUID()}${suffix}`);
+      const temp = `${target}.${randomUUID()}.part`;
       try {
-        const stream = client.getObjectStream({ Bucket: config.bucket, Region: config.region, Key: key });
-        await pipeline(stream as Readable, createWriteStream(temp, { flags: "wx", mode: 0o600 }));
         const head = await client.headObject({ Bucket: config.bucket, Region: config.region, Key: key });
         const expected = Number(head.headers?.["content-length"] ?? head.headers?.["Content-Length"] ?? 0);
+        if (!Number.isSafeInteger(expected) || expected <= 0 || expected > config.maxObjectBytes) {
+          throw new Error("COS object is invalid or exceeds the object size limit");
+        }
+        const disk = await statfs(tempDir);
+        const available = Number(disk.bavail) * Number(disk.bsize);
+        if (available - expected < minFreeBytes) throw new Error("Insufficient temporary disk space for COS download");
+        const stream = client.getObjectStream({ Bucket: config.bucket, Region: config.region, Key: key });
+        await pipeline(stream as Readable, createWriteStream(temp, { flags: "wx", mode: 0o600 }));
         const actual = await stat(temp);
-        if (!actual.isFile() || actual.size <= 0 || actual.size !== expected || actual.size > config.maxObjectBytes) {
+        if (!actual.isFile() || actual.size !== expected || actual.size > config.maxObjectBytes) {
           throw new Error("Downloaded COS object failed size verification");
         }
         await rename(temp, target);
+        if (ownedTempDir) ownedTempPaths.set(resolve(target), ownedTempDir);
         return target;
       } catch (error) {
         await rm(temp, { force: true }).catch(() => undefined);
+        if (ownedTempDir) await rm(ownedTempDir, { recursive: true, force: true }).catch(() => undefined);
         throw error;
       }
+    },
+
+    async hasObject(key) {
+      assertKey(key);
+      try {
+        await client.headObject({ Bucket: config.bucket, Region: config.region, Key: key });
+        return true;
+      } catch (error) {
+        const details = error as { code?: string; statusCode?: number };
+        if (details.statusCode === 404 || details.code === "NoSuchKey" || details.code === "NotFound") return false;
+        throw error;
+      }
+    },
+
+    async releaseFilePath(filePath) {
+      const resolved = resolve(filePath);
+      if (!ownedTempPaths.has(resolved)) return;
+      const ownedTempDir = ownedTempPaths.get(resolved) ?? null;
+      ownedTempPaths.delete(resolved);
+      await rm(resolved, { force: true });
+      if (ownedTempDir) await rm(ownedTempDir, { recursive: true, force: true });
     },
 
     async deleteObject(key) {
       assertKey(key);
       await client.deleteObject({ Bucket: config.bucket, Region: config.region, Key: key });
-      await removeCache(key);
     },
 
     async deleteExpired(prefix, olderThan, now = new Date()) {
@@ -166,7 +177,6 @@ export function createTencentCosObjectStorage(config: TencentCosObjectStorageCon
         for (const item of page.Contents ?? []) {
           if (new Date(item.LastModified).getTime() <= olderThan.getTime()) {
             await client.deleteObject({ Bucket: config.bucket, Region: config.region, Key: item.Key });
-            await removeCache(item.Key);
             removed += 1;
           }
         }

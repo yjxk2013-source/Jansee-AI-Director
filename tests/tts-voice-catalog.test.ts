@@ -72,14 +72,22 @@ test("an unavailable Mandarin voice is removed and replaced by a healthy voice o
   assert.equal(mapVoiceFor("tencent", "403010"), 501000, "旧任务遇到已下架主音色时应自动切换到同一性别替补");
 });
 
-test("dynamic candidates are healthy, language-specific, gender-filtered, deduplicated and capped at eight", () => {
+test("dynamic candidates return the complete healthy language pool and honor explicit limits", () => {
   applyTencentVoiceHealthSnapshot(healthySnapshot);
   const mandarin = getAvailableTencentVoiceCandidates({ language: "zh" });
-  assert.equal(mandarin.length, 8);
+  const expectedMandarin = [...new Set(TENCENT_VOICE_CANDIDATES
+    .filter((item) => ["zh", "zh-en"].includes(item.language) && isTencentVoiceAvailable(item.voiceType))
+    .map((item) => item.voiceType))];
+  assert.ok(mandarin.length > 8);
+  assert.equal(mandarin.length, expectedMandarin.length);
   assert.equal(new Set(mandarin.map((item) => item.voiceType)).size, mandarin.length);
   assert.ok(mandarin.every((item) => ["zh", "zh-en"].includes(item.language) && isTencentVoiceAvailable(item.voiceType)));
-  assert.equal(mandarin.filter((item) => item.gender === "male").length, 4);
-  assert.equal(mandarin.filter((item) => item.gender === "female").length, 4);
+  assert.deepEqual(new Set(mandarin.map((item) => item.voiceType)), new Set(expectedMandarin));
+  assert.equal(mandarin.filter((item) => item.gender === "male").length, expectedMandarin.filter((voiceType) =>
+    TENCENT_VOICE_CANDIDATES.some((item) => item.voiceType === voiceType && item.gender === "male" && ["zh", "zh-en"].includes(item.language))).length);
+  assert.equal(mandarin.filter((item) => item.gender === "female").length, expectedMandarin.filter((voiceType) =>
+    TENCENT_VOICE_CANDIDATES.some((item) => item.voiceType === voiceType && item.gender === "female" && ["zh", "zh-en"].includes(item.language))).length);
+  assert.equal(getAvailableTencentVoiceCandidates({ language: "zh", limit: 8 }).length, 8);
   const maleEnglish = getAvailableTencentVoiceCandidates({ language: "en", gender: "male" });
   assert.ok(maleEnglish.length > 0 && maleEnglish.length <= 8);
   assert.ok(maleEnglish.every((item) => item.gender === "male" && ["en", "zh-en"].includes(item.language)));

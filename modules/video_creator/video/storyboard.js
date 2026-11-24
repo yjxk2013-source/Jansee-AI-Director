@@ -7,7 +7,7 @@
 //          弹窗核对字幕 → 烧录校正后字幕；原声不动；自动 BGM。无台词分镜只铺 BGM。
 //
 // 技术要点：
-//   - 拼接：相邻分镜 xfade 叠化转场（宪法 XFADE.duration，禁止硬切）+ acrossfade 音频交叉淡化对齐
+//   - 拼接：执行导演 style（cut / slide_down）；需要重叠的转场使用 acrossfade 保持音画同步
 //   - 结尾：视频淡出至黑屏（宪法 FADE.endOut，color=black）
 //   - 图片：转视频轨，每张 ~12s
 //   - 字幕：drawtext 烧录（白字黑边，与全站一致）；tts 按字符占比均摊时间轴，asr 用 ASR 时间戳
@@ -268,9 +268,10 @@ async function composeShotWithSubs(cwd, baseVideo, baseDur, audioKind, audioFile
  *   speed       tts 模式全片语速倍率（主播层 anchor DNA 节奏，0.85~1.25）；缺省 1.0；asr 模式忽略
  *   bgmPath     BGM 绝对路径（已解析）；空 = 不混 BGM
  *   subtitles   仅 asr 模式：逐镜校正后字幕分段 [{start,end,text}][]
+ *   transitionStyle 'cut' | 'slide_down'（旧调用默认 dissolve）
  * @returns {Promise<{output, durationSec}>}
  */
-export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgmPath, subtitles, onProgress, speed = 1, introFile, aspectRatio = '9:16', keepOriginalAudio = false }) {
+export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgmPath, subtitles, onProgress, speed = 1, introFile, aspectRatio = '9:16', keepOriginalAudio = false, transitionStyle = 'dissolve' }) {
   const setp = (p, stage) => {
     if (typeof onProgress === 'function') onProgress(Math.max(0, Math.min(100, p)), stage);
   };
@@ -278,6 +279,9 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
   const ttsSpeed = Number(speed) > 0 ? Number(speed) : 1;
   if (!Array.isArray(shots) || !shots.length) throw new Error('请至少添加一个分镜');
   if (shots.length > 20) throw new Error('分镜数量不能超过 20');
+  if (!['cut', 'slide_down', 'dissolve'].includes(transitionStyle)) {
+    throw new Error(`不支持的分镜转场：${transitionStyle}`);
+  }
 
   setp(5, '准备分镜素材');
   const canvas = resolveCanvas(aspectRatio);
@@ -358,10 +362,8 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
     setp(45 + Math.round(((i + 1) / bases.length) * 35), '拼接分镜与混音');
   }
 
-  // —— 宪法第 1 条第 4 点：相邻分镜必须叠化转场（xfade dissolve，禁止硬切）——
-  // —— 宪法第 1 条第 5 点：结尾淡出至黑屏（FADE.endOut，color=black）——
-  // 所有效果参数来自 constitutionEffects.js（XFADE / FADE），引擎只执行不另设。
-  setp(85, '叠化拼接成片');
+  // 镜间转场按导演全局 style 执行；片尾仍遵循 FADE.endOut。
+  setp(85, '拼接分镜成片');
   const xfadeD = XFADE.duration;
   const outPath = path.join(taskDir, 'final.mp4');
   const filters = [];
@@ -371,7 +373,7 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
   });
   const N = shotFiles.length;
 
-  // 视频：逐镜统一格式 → 相邻分镜 xfade 叠化链（offset 按已累计时长累加，重叠 xfadeD 秒）
+  // 视频：逐镜统一格式 → 根据 style 使用硬切拼接或 xfade 转场
   shotFiles.forEach((_, i) => {
     filters.push(`[${i}:v]format=yuv420p,fps=${COMMON_FPS},setpts=PTS-STARTPTS[v${i}]`);
   });
@@ -383,16 +385,19 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
       prevVLabel = 'v0';
       prevDur = dur;
     } else {
-      const offset = Math.max(0.001, prevDur - xfadeD);
       const outLabel = `x${i}`;
-      filters.push(
-        `[${prevVLabel}][v${i}]xfade=transition=dissolve:duration=${xfadeD.toFixed(2)}:offset=${offset.toFixed(3)}[${outLabel}]`,
-      );
+      if (transitionStyle === 'cut') {
+        filters.push(`[${prevVLabel}][v${i}]concat=n=2:v=1:a=0[${outLabel}]`);
+      } else {
+        const offset = Math.max(0.001, prevDur - xfadeD);
+        const transition = transitionStyle === 'slide_down' ? 'slidedown' : 'dissolve';
+        filters.push(`[${prevVLabel}][v${i}]xfade=transition=${transition}:duration=${xfadeD.toFixed(2)}:offset=${offset.toFixed(3)}[${outLabel}]`);
+      }
       prevVLabel = outLabel;
-      prevDur = prevDur + dur - xfadeD;
+      prevDur = prevDur + dur - (transitionStyle === 'cut' ? 0 : xfadeD);
     }
   }
-  const composedLen = prevDur; // 叠化后视频总长
+  const composedLen = prevDur;
   // 结尾淡出至黑屏
   const fadeSt = Math.max(0.001, composedLen - FADE.endOut);
   filters.push(`[${prevVLabel}]fade=t=out:st=${fadeSt.toFixed(2)}:d=${FADE.endOut.toFixed(2)}:color=black[vfade]`);
@@ -419,14 +424,18 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
   });
   filters.push(...badgeSegs);
 
-  // 音频：acrossfade 两两交叉淡化，交叉时长与 xfade 一致（输出总长同样缩短 xfadeD*(N-1)）→ 音画同步
+  // 音频：硬切时 concat；叠画转场时 acrossfade 与视频使用相同时长，保持音画同步
   let prevALabel = null;
   for (let i = 0; i < N; i++) {
     if (i === 0) {
       prevALabel = '0:a';
     } else {
       const outLabel = `a${i}`;
-      filters.push(`[${prevALabel}][${i}:a]acrossfade=d=${xfadeD.toFixed(2)}:c1=tri:c2=tri[${outLabel}]`);
+      if (transitionStyle === 'cut') {
+        filters.push(`[${prevALabel}][${i}:a]concat=n=2:v=0:a=1[${outLabel}]`);
+      } else {
+        filters.push(`[${prevALabel}][${i}:a]acrossfade=d=${xfadeD.toFixed(2)}:c1=tri:c2=tri[${outLabel}]`);
+      }
       prevALabel = outLabel;
     }
   }

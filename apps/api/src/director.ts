@@ -2,7 +2,6 @@ import { z } from "zod";
 import { randomInt } from "node:crypto";
 import type { CreationMode } from "@jansee/contracts";
 import { TENCENT_VOICE_CANDIDATES, detectUserVoiceIntent, getAvailableTencentVoiceCandidates, isTencentVoiceAvailable, mapVoiceFor } from "@jansee/tts-kit";
-import { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES } from "./variant-rules.js";
 import { buildDirectorSystemPrompt, buildDirectorUserPrompt, resolveDirectorRoute, type DirectorRouteResolution } from "./prompt-assembly.js";
 import { validatePublicUrlSafety } from "./security-shield.js";
 
@@ -58,9 +57,21 @@ export interface DirectorPlanResolvedInput {
     size: number;
     durationSec?: number;
   }>;
-  /** 批量赛马兜底：worker 补跑时服务端排定的变体类型，锁定本次规划风格（批内逐版不同）。 */
-  /** 批量赛马：本次规划要求一次 LLM 调用产出的方案数（>1 时走 versions 数组契约，批内差异化由 LLM 统筹）。 */
+  /** 批量赛马总版数，仅由 createPlans 编排使用。 */
   batchVersions?: number;
+  raceContext?: DirectorRaceContext;
+}
+
+export interface DirectorRacePlanSummary {
+  title: string;
+  concept: string;
+  openingLine?: string;
+}
+
+export interface DirectorRaceContext {
+  versionIndex: number;
+  totalVersions: number;
+  previousPlans: DirectorRacePlanSummary[];
 }
 
 /**
@@ -72,25 +83,21 @@ export interface DirectorPlanResolvedInput {
 export const DIRECTOR_MOTION_IDS = ["sweep_lr", "sweep_rl", "rise_up", "diagonal"] as const;
 
 export const DirectorPlanSchema = z.object({
-  operation: z.enum(["standard", "video-slice", "keep-original"]).default("standard"),
+  operation: z.enum(["standard", "video-slice", "keep-original", "speech-cut"]).default("standard"),
   sliceSeconds: z.number().int().min(5).max(120).default(20),
+  keepOriginalAudio: z.boolean().default(false),
   title: z.string().trim().min(2).max(60),
   concept: z.string().trim().min(10).max(500),
-  // 时长不再由 LLM 决定：提示词不输出，执行层也完全不读。
-  // 保留 optional 只是为了兼容旧缓存 / 模型惯性多吐一个字段，不让整份方案被 strict 拒绝。
-  durationSeconds: z.number().int().min(1).max(300).optional(),
   narration: z.string().trim().min(2).max(1200).optional(),
   note: z.string().trim().min(2).max(24).optional(),
   scenes: z.array(z.object({
-    order: z.number().int().positive(),
-    description: z.string().trim().min(2).max(180),
-    // 同上：每镜秒数仅兼容旧字段，渲染时长一律按该句 TTS 实测结果计算。
-    durationSeconds: z.number().int().min(1).max(120).optional(),
+    // 英文小标尺：T1 顶部小标 / T2、T4 英文槽
+    side_typo: z.string().trim().min(1).max(40).default("JANSEE"),
     // 运镜编排：LLM 必须从 DIRECTOR_MOTION_IDS 中选一个；strict 会拒绝自造运镜词。
     // 缺失时给合法默认（不让单个字段遗漏毁掉整份方案）；清单外的值仍会被拒绝。
     motion: z.enum(DIRECTOR_MOTION_IDS).default("sweep_lr"),
   }).strict()).min(1).max(12),
-  style: z.string().trim().min(2).max(100),
+  style: z.enum(["cut", "slide_down"]),
   soundtrack: z.string().trim().min(2).max(100),
   voice_id: z.string().trim().regex(/^\d{4,9}$/, "voice_id 必须由导演明确选择腾讯云真实 VoiceType 数字 ID"),
   speech_speed: z.number().min(0.85).max(1.25),
@@ -102,15 +109,26 @@ export const DirectorPlanSchema = z.object({
     pinned_comment: z.string().max(300).optional(),
     post_time: z.string().max(100).optional(),
   }).optional(),
-  // 片尾(compliance card)由系统固定生成，不作为 LLM 可选项：schema 不接收 ending。
   packaging: z.object({
     intro: z.boolean().default(true),
+    transition: z.boolean().default(true),
     subtitles: z.boolean().default(true),
     bgm: z.boolean().default(true),
-  }).default({ intro: true, subtitles: true, bgm: true }),
-  variant_type: z.string().trim().max(50).optional(),
+    ending: z.boolean().default(true),
+    cover: z.boolean().default(true),
+    promotion: z.boolean().default(true),
+  }).default({ intro: true, transition: true, subtitles: true, bgm: true, ending: true, cover: true, promotion: true }),
 }).strict();
 export type DirectorPlan = z.infer<typeof DirectorPlanSchema>;
+
+export function summarizeDirectorPlan(plan: DirectorPlan): DirectorRacePlanSummary {
+  const openingLine = plan.narration?.split(/[。！!？?]/)[0]?.trim().slice(0, 100);
+  return {
+    title: plan.title.slice(0, 60),
+    concept: plan.concept.slice(0, 120),
+    ...(openingLine ? { openingLine } : {}),
+  };
+}
 
 export interface DirectorModelAttempt {
   model: string;
@@ -133,8 +151,6 @@ export interface DirectorProviderTelemetry {
   costUsageAvailable: boolean;
   scene: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
   sceneSource: "user-selected" | "keyword-inferred";
-  lockedVariant: string | null;
-  variantMatched: boolean | null;
   failureReason?: string;
   voiceId?: string;
   voiceType?: number;
@@ -144,7 +160,7 @@ export interface DirectorProviderTelemetry {
 
 export interface DirectorPlanner {
   createPlan(input: DirectorPlanResolvedInput): Promise<DirectorPlan>;
-  /** 批量赛马：一次 LLM 调用产出 batchVersions 个差异化方案；batchVersions<=1 等价 createPlan。 */
+  /** 批量赛马：逐版独立调用；后续版本接收此前方案的精简摘要。 */
   createPlans(input: DirectorPlanResolvedInput): Promise<DirectorPlan[]>;
 }
 
@@ -216,56 +232,11 @@ function explicitlyDisabled(prompt: string, terms: string): boolean {
   return new RegExp(`(?:${stop})${bridge}(?:${terms})|(?:${terms})${bridge}(?:${stop})`, "i").test(prompt);
 }
 
-/** 校验导演方案的变体合法性，并遵守批量赛马锁定项（主播池已下线，不再校验 anchor）。 */
-function resolveDirectorHits(input: DirectorPlanResolvedInput, plan: DirectorPlan, route: DirectorRouteResolution): { variantMatched: boolean | null } {
-  if (route.isPersonal) return { variantMatched: null };
-  const variantMatched = route.decidedVariant ? plan.variant_type === route.decidedVariant : null;
-  return { variantMatched };
-}
-
-function findCanonicalVariant(rawVariant: unknown, allowedVariants: readonly string[]): string | null {
-  if (typeof rawVariant !== "string") return null;
-  const clean = rawVariant.trim();
-  if (!clean) return null;
-  if (allowedVariants.includes(clean)) return clean;
-  const letterMatch = clean.match(/^([A-Za-z])[\s\-._、:：]?/);
-  if (letterMatch) {
-    const letter = letterMatch[1]!.toUpperCase();
-    const candidate = allowedVariants.find((v) => v.startsWith(`${letter}-`));
-    if (candidate) return candidate;
-  }
-  const stripped = clean.replace(/^[A-Za-z][\s\-._、:：]?/, "").trim();
-  if (stripped) {
-    const candidate = allowedVariants.find((v) => {
-      const vDesc = v.replace(/^[A-Za-z]-/, "");
-      return vDesc.includes(stripped) || stripped.includes(vDesc) || stripped.replace(/型$/, "") === vDesc.replace(/型$/, "");
-    });
-    if (candidate) return candidate;
-  }
-  return null;
-}
-
-function normalizePlanForRoute(parsed: Record<string, unknown>, route: DirectorRouteResolution): void {
-  if (route.isPersonal) { delete parsed.anchor; delete parsed.variant_type; return; }
-  // 风格与变体完全交给 LLM；仅移除历史兼容字段，避免旧规则限制创作。
-  delete parsed.variant_type;
-  // 主播池已下线：剥离 LLM 原始输出里可能残留的 anchor 字段，不进入校验。
-  delete parsed.anchor;
-}
-
-export function isDirectorPlanCompatible(input: DirectorPlanResolvedInput, plan: DirectorPlan): boolean {
-  const route = resolveDirectorRoute(input);
-  const hits = resolveDirectorHits(input, plan, route);
-  return true;
-}
-
-function routeTelemetry(route: DirectorRouteResolution, hits: { variantMatched: boolean | null }): Pick<DirectorProviderTelemetry, "scene" | "sceneSource" | "lockedVariant" | "variantMatched"> {
+function routeTelemetry(route: DirectorRouteResolution): Pick<DirectorProviderTelemetry, "scene" | "sceneSource"> {
   const telemetryScene = (route.creationScene === "quick-cut" ? "personal-creation" : route.creationScene) as DirectorProviderTelemetry["scene"];
   return {
     scene: telemetryScene,
     sceneSource: route.sceneSource,
-    lockedVariant: route.decidedVariant,
-    variantMatched: hits.variantMatched,
   };
 }
 
@@ -275,11 +246,10 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       const mode = input.mode;
       const text = input.prompt;
       const route = resolveDirectorRoute(input);
-      const variantType = route.isPersonal ? undefined : decideVariantLocal(text, route.creationScene === "physical-store" ? "local" : "sell");
       const voiceIntent = detectUserVoiceIntent(text) || {};
       const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
       const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
-      const voiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, limit: 8, preferredTemperament });
+      const voiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, preferredTemperament });
       let voiceId: string;
       if (!voiceCandidates.length) throw new Error(`TTS_VOICE_UNAVAILABLE: 当前没有通过健康探测且符合${voiceLanguage === "yue" ? "粤语" : voiceLanguage === "en" ? "英语" : "普通话"}语言/性别要求的腾讯音色`);
       // 规则兜底同样只能从本次健康候选集中选，不能使用目录默认值或未经探测的 ID。
@@ -294,20 +264,21 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
 
       const assetCount = Math.max(2, Math.min(input.assets.length || 3, 6));
       const scenes = Array.from({ length: assetCount }, (_, i) => ({
-        order: i + 1,
-        // 只有素材元数据和上传顺序可用；不把文件名推断成画面事实。
-        description: `按上传顺序呈现第 ${i + 1} 份素材；画面内容未进行视觉识别。`,
+        // 英文小标尺兜底：JANSEE
+        side_typo: "JANSEE",
         // 规则兜底也给出合法运镜（4 种轮转），保持引擎可放权采纳。
         motion: DIRECTOR_MOTION_IDS[i % DIRECTOR_MOTION_IDS.length]!,
       }));
 
       const sliceSeconds = parseSliceSeconds(text);
+      const operation = resolveDeterministicOperation(mode, text) ?? "standard";
 
       return {
-        operation: "standard",
+        operation,
         sliceSeconds,
+        keepOriginalAudio: operation === "keep-original",
         title: `${input.prompt.slice(0, 15)} 商业成片方案`,
-        concept: route.isPersonal ? "基于简兮宪法导演规则，围绕创作者个人表达与素材节奏组织成片。" : "基于简兮成熟 AI 导演引擎，结合变体叙事、两段式人声避让与叠画转场组织成片。",
+        concept: route.isPersonal ? "基于简兮宪法导演规则，围绕创作者个人表达与素材节奏组织成片。" : "基于简兮成熟 AI 导演引擎，结合两段式人声避让与转场节奏组织成片。",
         // 规则兜底不把用户的制作目标原样朗读，也不补充未经核实的产品事实。
         narration: "让每一处细节都被认真呈现，让内容表达更清晰、更有吸引力。",
         note: bgmEmotion === "tech_future" ? "科技质感 · 逐帧呈现"
@@ -317,15 +288,19 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
                 : bgmEmotion === "relaxed" ? "轻松日常 · 慢慢逛"
                   : "治愈画面 · 慢慢看",
         scenes,
-        style: `简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）`,
+        style: "slide_down",
         soundtrack: `情绪曲目 [${bgmEmotion}] 匹配${route.isPersonal ? "个人表达" : "内容"}风格`,
         voice_id: voiceId,
         speech_speed: 1.0,
         bgm_emotion: bgmEmotion,
         packaging: {
           intro: !explicitlyDisabled(text, "开场|片头"),
+          transition: !explicitlyDisabled(text, "转场|过渡"),
           subtitles: !explicitlyDisabled(text, "字幕"),
           bgm: !explicitlyDisabled(text, "背景音乐|BGM|配乐|音乐"),
+          ending: !explicitlyDisabled(text, "结尾|片尾"),
+          cover: !explicitlyDisabled(text, "封面|海报"),
+          promotion: !explicitlyDisabled(text, "宣发套件|宣发文案|发布方案|发布文案"),
         },
         publish: {
           caption: `${text.slice(0, 30)}，让好内容自然发声。 #商用短视频 #优质创作`,
@@ -333,7 +308,6 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
           pinned_comment: "欢迎在评论区留言交流。",
           post_time: "晚间 18:00-21:00 黄金时段",
         },
-        ...(variantType ? { variant_type: variantType } : {}),
       };
     },
     async createPlans(input: DirectorPlanResolvedInput): Promise<DirectorPlan[]> {
@@ -545,7 +519,7 @@ export function createOpenAICompatiblePlanner(config: {
       plans.push(attachTelemetry(plan, {
         providerMode: "heuristic", requestedModel: config.model, selectedModel: null,
         modelsAttempted: [], modelAttempts: [], fallbackUsed: true, promptTokens: 0, completionTokens: 0, totalTokens: 0, usageAvailable: false, costUsageAvailable: false,
-        ...routeTelemetry(route, resolveDirectorHits(input, plan, route)),
+        ...routeTelemetry(route),
         failureReason: "模型密钥未配置或处于模拟模式",
       }));
     }
@@ -695,11 +669,9 @@ export function createOpenAICompatiblePlanner(config: {
             parsed.packaging = { intro: true, subtitles: true, bgm: true };
           }
           ensureValidCoverTitle(parsed, input.prompt);
-          normalizePlanForRoute(parsed, route);
           const validatedPlan = DirectorPlanSchema.parse(parsed);
-          // 赛马每条都必须出片（2026-11-20 用户定案）：变体偏离不再整版失败。
-          // 方案是完整真实的 LLM 创作，保留其实际选择的变体（标签与内容一致），
-          // 遥测自然记录 variantMatched=false 供追溯。执行层无条件执行（2026-11-20 用户定案）：
+          // 赛马每条都必须出片（2026-11-20 用户定案）。
+          // 方案是完整真实的 LLM 创作，执行层无条件执行（2026-11-20 用户定案）：
           // 创作归 LLM，物理可行性静默归一化——LLM 选了不健康/不在候选集的音色时，
           // 静默替换为健康候选，替换事实记录在遥测 voiceSubstituted 供追溯。
           const requestedVoiceType = Number(validatedPlan.voice_id);
@@ -732,7 +704,7 @@ export function createOpenAICompatiblePlanner(config: {
           totalTokens: Number.isFinite(totalTokens) ? totalTokens : 0,
           usageAvailable: Boolean(usage && (usage.prompt_tokens !== undefined || usage.completion_tokens !== undefined || usage.total_tokens !== undefined)),
           costUsageAvailable: Boolean(usage && usage.prompt_tokens !== undefined && usage.completion_tokens !== undefined),
-          ...routeTelemetry(route, resolveDirectorHits(input, validatedPlans[0]!.plan, route)),
+          ...routeTelemetry(route),
           voiceCandidateIds: allowedVoiceCandidates.map((candidate: { voiceType: number }) => candidate.voiceType),
         };
         // 每版携带共享遥测 + 各自的音色事实（批量赛马时 N 版音色由 LLM 统筹、互不相同）。
@@ -780,20 +752,22 @@ export function createOpenAICompatiblePlanner(config: {
     createPlan: (input) => createSinglePlan({ ...input, batchVersions: 1 }),
     async createPlans(input) {
       const count = Math.max(1, Math.floor(input.batchVersions ?? 1));
-      if (count <= 1) return [await createSinglePlan({ ...input, batchVersions: 1 })];
-      const shortcut = await planViaShortcuts(input);
-      if (shortcut.length) return shortcut;
-      try {
-        // 批量赛马主路径：一次 LLM 调用统筹 N 版差异化（台词/音色/BGM 由 LLM 统一拉开）。
-        return await callModels(input, count);
-      } catch (batchError) {
-        // 整包失败降级：逐版独立单版调用（老链路），交付保证优先于一次调用优化。
-        const plans: DirectorPlan[] = [];
-        for (let index = 0; index < count; index += 1) {
-          plans.push(await createSinglePlan({ ...input, batchVersions: 1 }));
-        }
-        return plans;
+      const plans: DirectorPlan[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const raceContext = count > 1
+          ? {
+            versionIndex: index + 1,
+            totalVersions: count,
+            previousPlans: plans.map(summarizeDirectorPlan),
+          }
+          : undefined;
+        plans.push(await createSinglePlan({
+          ...input,
+          batchVersions: 1,
+          ...(raceContext ? { raceContext } : {}),
+        }));
       }
+      return plans;
     },
   };
 }

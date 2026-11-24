@@ -107,6 +107,43 @@ test('动效/运镜/转场各抽 2–3 种，且来自白名单', () => {
   assert.ok(plan.pools.transKinds.length <= 3);
 });
 
+test('导演指定的合法转场完整应用到所有镜间连接', () => {
+  const shots = [shot(2), shot(2), shot(2)];
+  const images = [img(900, 1200), img(900, 1200), img(900, 1200)];
+  const defaults = planImageFilm({ shots, images, seed: 42 });
+  const plan = planImageFilm({
+    shots,
+    images,
+    style: { transition: 'slide_down' },
+    seed: 42,
+  });
+  assert.deepEqual(plan.pools.transKinds, ['slide_down']);
+  assert.deepEqual(plan.timeline.map((item) => item.transition), ['slide_down', 'slide_down', 'cut']);
+  assert.equal(plan.layout.id, defaults.layout.id);
+  assert.equal(plan.pairing, defaults.pairing);
+  assert.equal(plan.ending.id, defaults.ending.id);
+  assert.deepEqual(plan.timeline.map((item) => item.motion), defaults.timeline.map((item) => item.motion));
+  assert.deepEqual(plan.timeline.map((item) => item.textAnim), defaults.timeline.map((item) => item.textAnim));
+  assert.throws(
+    () => planImageFilm({
+      shots: [shot(2)],
+      images: [img(900, 1200)],
+      style: { transition: 'fade' },
+      seed: 42,
+    }),
+    /不支持的转场类型/,
+  );
+});
+
+test('没有素材判断时不自动指定高潮镜', () => {
+  const plan = planImageFilm({
+    shots: [shot(2), shot(2)],
+    images: [img(900, 1200), img(900, 1200)],
+    seed: 42,
+  });
+  assert.deepEqual(plan.timeline.map((item) => item.climax), [false, false]);
+});
+
 test('同 seed 同结果：用户改个错字重出一次，风格不许整片换掉', () => {
   const build = () => planImageFilm({
     shots: Array.from({ length: 4 }, () => shot(2.5)),

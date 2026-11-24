@@ -188,7 +188,7 @@ export function getAvailableCantoneseVoice() {
 /**
  * 为本次导演请求生成严格的腾讯 TTS 候选集。
  * language: zh | en | yue；只返回明确健康、明确支持该语言的唯一数字 VoiceType。
- * 普通话默认最多 8 个；英语/粤语候选不足时返回全部，不跨语言凑数。
+ * 默认返回全部符合条件的健康候选；调用方可用 limit 控制数量，不跨语言凑数。
  */
 export function getAvailableTencentVoiceCandidates({ language = 'zh', gender = null, limit = null, preferredTemperament = null } = {}) {
   const lang = String(language || 'zh').toLowerCase();

@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decideVariantLocal } from "../apps/api/src/variant-rules.ts";
 import { buildDuckFilter, normalizeBgmEmotion } from "@jansee/audio-kit";
 import { BGM, XFADE } from "@jansee/domain";
 import { createHeuristicDirectorPlanner } from "../apps/api/src/director.js";
@@ -8,17 +7,6 @@ import { TENCENT_VOICE_CANDIDATES, applyTencentVoiceHealthSnapshot } from "@jans
 
 const healthyVoiceSnapshot = TENCENT_VOICE_CANDIDATES.map((candidate) => ({ voiceType: candidate.voiceType, status: "healthy" }));
 applyTencentVoiceHealthSnapshot(healthyVoiceSnapshot);
-
-test("mature engine decides sales variants from text cues", () => {
-  const tutorial = decideVariantLocal("教你三步怎么画出自然眼线教程", "sell");
-  assert.equal(tutorial, "K-教程演示型");
-
-  const painPoint = decideVariantLocal("厨房顽固油污清洗困扰去除烦恼", "sell");
-  assert.equal(painPoint, "A-痛点直击型");
-
-  const emotional = decideVariantLocal("春茶明前头采回甘，送长辈高端伴手礼盒", "sell");
-  assert.equal(emotional, "H-情感共鸣型");
-});
 
 test("mature engine generates two-stage ducking volume filter following constitution parameters", () => {
   assert.equal(BGM.baseVol, 0.22);
@@ -55,20 +43,27 @@ test("heuristic director planner produces complete plan with voice_id and bgm_em
   assert.ok(plan.scenes.length >= 2);
   assert.ok(plan.voice_id);
   assert.ok(plan.bgm_emotion);
-  assert.ok(plan.variant_type);
-  // 片尾由系统强制生成，不再作为 packaging 可选项；运镜每镜必须有合法 ID。
-  assert.deepEqual(plan.packaging, { intro: true, subtitles: true, bgm: true });
+  // 默认完整交付；运镜每镜必须有合法 ID。
+  assert.deepEqual(plan.packaging, {
+    intro: true,
+    transition: true,
+    subtitles: true,
+    bgm: true,
+    ending: true,
+    cover: true,
+    promotion: true,
+  });
   const allowedMotions = ["sweep_lr", "sweep_rl", "rise_up", "diagonal"];
   assert.equal(plan.scenes.every((scene) => allowedMotions.includes(String((scene as { motion?: unknown }).motion))), true);
   assert.equal(plan.narration?.includes("新品极速除油污清洁喷雾"), false);
-  assert.equal(plan.scenes.some((scene) => scene.description.includes("油污对比.jpg")), false);
+  assert.equal(plan.scenes.every((scene) => (scene as any).side_typo === "JANSEE"), true);
 });
 
 test("heuristic director respects explicit user opt-outs from default packaging", async () => {
   const planner = createHeuristicDirectorPlanner();
   const plan = await planner.createPlan({
     mode: "image-film",
-    prompt: "做一支简洁产品短片，不要开场，不加背景音乐，结尾保留，不需要字幕",
+    prompt: "做一支简洁产品短片，不要开场，不要转场，不加背景音乐，结尾保留，不需要字幕",
     aspectRatio: "9:16",
     assets: [
       { name: "a.jpg", kind: "image", size: 1024 },
@@ -76,7 +71,15 @@ test("heuristic director respects explicit user opt-outs from default packaging"
     ],
   });
 
-  assert.deepEqual(plan.packaging, { intro: false, subtitles: false, bgm: false });
+  assert.deepEqual(plan.packaging, {
+    intro: false,
+    transition: false,
+    subtitles: false,
+    bgm: false,
+    ending: true,
+    cover: true,
+    promotion: true,
+  });
 });
 
 

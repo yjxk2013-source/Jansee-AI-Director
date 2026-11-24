@@ -12,13 +12,28 @@ export interface LocalStorageConfig {
 
 export interface ObjectStorage {
   putFile(key: string, sourcePath: string): Promise<{ sizeBytes: number }>;
-  getFilePath(key: string): Promise<string>;
+  getFilePath(key: string, options?: { tempDir?: string | undefined }): Promise<string>;
+  releaseFilePath?(filePath: string): Promise<void>;
+  hasObject?(key: string): Promise<boolean>;
   deleteObject(key: string): Promise<void>;
   deleteExpired(prefix: string, olderThan: Date, now?: Date): Promise<number>;
   createSignedUrl(key: string, options?: { downloadFilename?: string | undefined; ttlSeconds?: number | undefined }): Promise<string> | string;
 }
 
 export type LocalObjectStorage = ObjectStorage;
+
+export async function withStorageFilePath<T>(
+  storage: ObjectStorage,
+  key: string,
+  operation: (filePath: string) => Promise<T> | T,
+): Promise<T> {
+  const filePath = await storage.getFilePath(key);
+  try {
+    return await operation(filePath);
+  } finally {
+    await storage.releaseFilePath?.(filePath);
+  }
+}
 
 function validateKey(key: string): string[] {
   const parts = key.split("/");
@@ -98,6 +113,19 @@ export function createLocalObjectStorage(config: LocalStorageConfig): LocalObjec
       const info = await lstat(target);
       if (!info.isFile() || info.isSymbolicLink()) throw new Error("Stored object is not a regular file");
       return target;
+    },
+
+    async hasObject(key) {
+      await ensureRoot();
+      const target = objectPath(key);
+      await assertNoSymlinkParents(target);
+      try {
+        const info = await lstat(target);
+        return info.isFile() && !info.isSymbolicLink();
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw error;
+      }
     },
 
     async deleteObject(key) {

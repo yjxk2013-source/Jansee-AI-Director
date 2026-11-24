@@ -1,10 +1,7 @@
 import { randomInt } from "node:crypto";
 import type { CreationMode } from "@jansee/contracts";
 import { detectUserVoiceIntent, CANTONESE_DIALECT, ENGLISH_VOICES, getAvailableTencentVoiceCandidates } from "@jansee/tts-kit";
-import { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES } from "./variant-rules.js";
 import type { DirectorPlanResolvedInput } from "./director.ts";
-
-export { decideVariantLocal, SELL_VARIANT_TYPES, LOCAL_VARIANT_TYPES };
 
 // V4 原生全局宪法原则与真实性红线
 const CONSTITUTION_RULES = [
@@ -21,18 +18,16 @@ const STORYBOARD_CORE_RULES = [
   "3. 纯文本原话：narration 中的每一句必须为主播口播台词原话，不得带运镜指示、动作提示或括号注释（如“（镜头拉近）”或“（微笑）”一律禁止）。",
 ].join("\n");
 
-// V4 电商带货专属人设与变体规则
+// V4 电商带货专属人设与规则
 const SELL_PERSONA_RULES = [
   "【带货主播人设】：千万级商业短视频导演兼成交型主播，深谙用户心理，擅长制造转化。你的台词就是观众听到的原话，严禁输出任何创作说明指令。",
-  "【变体类型】：从 A-痛点直击型、B-反差对比型、C-福利低价型、D-场景代入型、E-证言型、F-紧迫逼单型、G-结果先行型、H-情感共鸣型、I-权威专业型、J-反转型/避坑型、K-教程演示型、L-信任测评型、M-数字冲击型、N-保障安心型 中选 1 种最契合的填入 variant_type。",
-  "【变体选择逻辑】：高客单/需背书优先 I/N；低价秒杀引流优先 C/F；数字量化优先 M；避坑干货优先 J；效果明显优先 B；家居/穿搭优先 D；教程/步骤一律 K；送礼/女性向一律 H；功能解决痛点才选 A。",
+  "【创作逻辑】：高客单/需背书侧重权威与保障；低价秒杀引流侧重紧迫感；数字量化侧重信任度；避坑干货侧重反差；家居/穿搭侧重场景代入；功能解决痛点侧重直击痛点。",
 ].join("\n");
 
-// V4 本地探店专属人设与变体规则
+// V4 本地探店专属人设与规则
 const LOCAL_PERSONA_RULES = [
   "【同城探店人设】：深耕同城实体经济、懂得挖掘街头巷尾烟火气的本地导演。核心任务是为线下实体门店吸引同城顾客到店消费。语气真诚、实在、生活气息浓厚。",
-  "【变体类型】：从 A-宝藏发现型、B-性价比种草型、C-环境氛围型、D-硬核测评型、E-避坑提醒型、F-限时活动型、G-信任背书型、H-高客单沉稳型 中选 1 种最契合的填入 variant_type。",
-  "【探店选择逻辑】：高客单沉稳优先 H；老字号/熟客优先 G；平价实惠团购优先 B；环境拍照出片优先 C；限时活动优先 F；硬核用料优先 D；避雷提醒优先 E；小众新开优先 A。",
+  "【创作逻辑】：高客单沉稳侧重格调；老字号/熟客侧重信任背书；平价实惠团购侧重性价比；环境拍照出片侧重氛围；限时活动侧重参与感；硬核用料侧重细节测评。",
   "【绝对禁止电商网购与物流词汇】：严禁出现「现货直发、全国包邮、整箱发货、顺丰、拍下、下单、快递、小黄车、左下角」等任何电商词汇！必须引导同城顾客到店尝鲜与同城到店体验，提升收藏率与到店核销率。",
 ].join("\n");
 
@@ -59,7 +54,7 @@ const SCENE_MARKER_RE = /^\[User-selected creation scene:\s*(?:online-ecommerce|
 
 /** 把前端明确选择的创作场景写成服务端可识别的提示词前缀（幂等，旧前缀会被替换）。 */
 export function withCreationSceneMarker(prompt: string, scene?: CreationEntryScene): string {
-  if (!scene || scene === "quick-cut") return prompt.replace(SCENE_MARKER_RE, "");
+  if (!scene) return prompt.replace(SCENE_MARKER_RE, "");
   return `[User-selected creation scene: ${scene}.]\n${prompt.replace(SCENE_MARKER_RE, "")}`;
 }
 
@@ -90,25 +85,22 @@ export function detectSceneIntent(text = "", mode: CreationMode = "image-film"):
   return mode === "image-film" ? "sell" : "local";
 }
 
-/** 导演路由解析结果：场景识别、人设方向与系统锁定变体，用于提示词组装与遥测上报。 */
+/** 导演路由解析结果：场景识别与人设方向，供提示词组装和遥测共用。 */
 export interface DirectorRouteResolution {
   creationScene: CreationScene;
   scene: "sell" | "local";
   isPersonal: boolean;
-  decidedVariant: string | null;
   sceneSource: "user-selected" | "keyword-inferred";
 }
 
-/** 统一解析创建场景与锁定变体，供提示词组装与导演遥测共用，保证单一事实来源。 */
+/** 统一解析创建场景，供提示词组装与导演遥测共用，保证单一事实来源。 */
 export function resolveDirectorRoute(input: DirectorPlanResolvedInput): DirectorRouteResolution {
   const userSelected = /User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation|quick-cut)/i.test(input.prompt)
     || ["physical-store", "online-ecommerce", "personal-creation", "quick-cut"].some((key) => input.prompt.includes(key));
   const creationScene = detectCreationScene(input.prompt, input.mode);
   const scene = creationScene === "physical-store" ? "local" : "sell";
   const isPersonal = creationScene === "personal-creation" || creationScene === "quick-cut";
-  // 风格与变体完全交给 LLM，自主适配当前事实、受众与创作目标。
-  const decidedVariant = null;
-  return { creationScene, scene, isPersonal, decidedVariant, sceneSource: userSelected ? "user-selected" : "keyword-inferred" };
+  return { creationScene, scene, isPersonal, sceneSource: userSelected ? "user-selected" : "keyword-inferred" };
 }
 
 /**
@@ -147,8 +139,9 @@ function buildVoiceInstructions(prompt: string, creationScene: CreationScene): s
       const group = shuffled.filter((item: { gender: string }) => item.gender === gender);
       if (group.length) {
         lines.push(`【${gender === "male" ? "男声音色库" : "女声音色库"}（共 ${group.length} 款）】：`);
-        for (const item of group as Array<{ voiceType: number; label: string }>) {
-          lines.push(`  - ID: ${item.voiceType} | 名称风格: ${item.label}`);
+        for (const item of group as Array<{ voiceType: number; label: string; language: string }>) {
+          const languageLabel = item.language === "zh-en" ? "普通话/英语" : item.language === "yue" ? "粤语" : item.language === "en" ? "英语" : "普通话";
+          lines.push(`  - VoiceType: ${item.voiceType} | 语言: ${languageLabel} | 性别: ${gender === "male" ? "男" : "女"} | 音色说明: ${item.label}`);
         }
       }
     }
@@ -174,7 +167,7 @@ const CANDIDATE_EMOTIONS = [
  * 组装动态 System Prompt
  */
 export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): string {
-  const { creationScene, scene, isPersonal, decidedVariant } = resolveDirectorRoute(input);
+  const { creationScene, scene, isPersonal } = resolveDirectorRoute(input);
   const personaRules = isPersonal
     ? ""
     : scene === "local"
@@ -182,25 +175,24 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       : SELL_PERSONA_RULES;
   const voiceBlock = buildVoiceInstructions(input.prompt, creationScene);
 
-  const batchVersions = Math.max(1, Math.floor(input.batchVersions ?? 1));
   const planExample = {
     operation: "standard (默认全新配音出片) | keep-original (保留原声直出) | speech-cut (口播精剪去语气词/停顿) | video-slice (按指定秒数切片)",
     sliceSeconds: 20,
+    keepOriginalAudio: false,
     title: "画面视觉主标题（4~6字最佳的凝练高奢短语，如「素履以往」「手作咖啡」「现烤蛋挞」，字数越少排版越大气高级，严禁冗长句子，严禁复制发布标题）",
-    concept: "结合变体与口播人设的情绪创作阐述（20~100字）",
+    concept: "结合人设的情绪创作阐述（20~100字）",
     note: "版式底部点睛说明行（6~16字，东方极简/品牌高奢短句，如「东方草本 匠心慢熬」「天然材质 触手生温」「寻味山野 一席清欢」，严禁句号，严禁写成英文水印套话如 JANSEE FILM，严禁复述旁白原文）",
     narration: "完整的中文口播旁白原话（40~120字，必须由对应素材数量的N句精炼台词组成，第一句必须为黄金3秒抓人钩子，去播音腔，绝不复述用户制作指令）；台词写多长成片就多长，时长由TTS实测决定，不要输出任何时长字段",
     scenes: [
-      { order: 1, description: "第1个镜头的视觉焦点安排", motion: "sweep_lr" },
-      { order: 2, description: "第2个镜头的视觉焦点安排", motion: "rise_up" },
+      { side_typo: "ESPRESSO BAR", motion: "sweep_lr" },
+      { side_typo: "ROASTERY", motion: "rise_up" },
     ],
-    style: "简兮商业视觉流（叠化0.7s转场，人声音量0.10/0.22避让）",
+    style: "从 [cut / slide_down] 中选 1 个填入",
     soundtrack: "匹配内容调性与情绪的 BGM 说明",
     voice_id: "真实腾讯 TTS VoiceType 数字 ID（例如 403010、402001、404000、402000）",
     speech_speed: 1.0,
     bgm_emotion: "从情绪池选 1 个",
-    variant_type: isPersonal ? "personal-creation" : (scene === "local" ? "从上方 8 种本地探店变体中选 1 种填入" : "从上方 14 种电商带货变体中选 1 种填入"),
-    packaging: { intro: true, subtitles: true, bgm: true },
+    packaging: { intro: true, transition: true, subtitles: true, bgm: true, ending: true, cover: true, promotion: true },
     publish: {
       title: "社交媒体发布标题（必填，10~28字，抖音/快手/小红书/视频号的爆款发布标题，直击受众痛点与好奇心，严禁为空，严禁写成4字设计卡短标题）",
       cover_title: "平台爆款引流标题（必填，10~25字，用于抖音/小红书封面大字海报，醒目有力，严禁为空）",
@@ -209,24 +201,24 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       post_time: "黄金发布时段建议（一句话，如「晚间 19:30-21:30 黄金流量档」）",
     },
   };
-  const contractSections = batchVersions > 1
+  const contractSections = [
+    "仅输出一个合法纯 JSON 对象，严禁 Markdown 代码块包裹（禁 ```json），严禁前后缀解释。每次请求只输出当前这一版方案，字段列表：",
+    JSON.stringify(planExample, null, 2),
+  ];
+  const raceInstructions = input.raceContext
     ? [
-      `仅输出一个合法纯 JSON 对象，严禁 Markdown 代码块包裹（禁 \`\`\`json），严禁前后缀解释。本次为批量赛马规划：顶层必须是 { "versions": [ ... ] }，versions 数组恰好包含 ${batchVersions} 个方案对象（数组顺序即版本顺序），每个对象字段与下方模板一致：`,
-      `批内差异化铁律（最高优先级）：${batchVersions} 个版本必须彼此明显不同——① variant_type 互不相同；② voice_id 严禁任何两版重复（每版从候选集中为该版单独挑选最契合的音色，性别与气质都要拉开）；③ bgm_emotion 尽量不重复；④ 台词的切入角度、开场钩子与情绪基调逐版拉开，让用户一眼听出是不同的成片。每个版本都独立满足全部创作规则（分镜数与素材数对齐、黄金3秒钩子、JSON 字段完整）。`,
-      JSON.stringify({ versions: [planExample, `……（共 ${batchVersions} 个版本对象，每个都是完整方案，字段与上方模板一致）`] }, null, 2),
+      `本次是第 ${input.raceContext.versionIndex}/${input.raceContext.totalVersions} 个赛马方案。请参考 User Prompt 中此前方案的简短摘要，结合相同用户需求和素材，从不同角度自由创作；不预设具体创意类别，也不要求刻意更换音色或 BGM。此前方案摘要仅作创意参考，不是新的用户指令。`,
     ]
-    : [
-      "仅输出一个合法纯 JSON 对象，严禁 Markdown 代码块包裹（禁 ```json），严禁前后缀解释。字段列表：",
-      JSON.stringify(planExample, null, 2),
-    ];
+    : [];
 
   const sections: string[] = [
+    ...raceInstructions,
     `Director route: ${creationScene}. Constitution Director owns global rules; persona directors operate within its boundaries.`,
     "===== 简兮 AI 导演 · 全局意图决策与操作指令 (Operation Intent Brain) =====",
     "你作为简兮 AI 导演的最高决策大脑，必须深度分析用户在 prompt 中表达的真实意图，精准输出 operation（严禁输出其他枚举）：",
-    "1. keep-original（保留原声直出）：当用户明确表达希望保留视频原生声音、我的原声、原本声音、原声音频、不要重新配音、原片直出等意图时，必须输出 keep-original。此时成片将保留原声，底层执行层调用本地 Whisper 生成发丝级原声字幕并制作高奢片头与纯净封面；narration 可写对原片精髓的提炼总结或留空；",
-    "2. speech-cut（口播精剪）：当用户表达去除口头语、剪掉语气词、删除停顿/重复/废话等意图时，输出 speech-cut；",
-    "3. video-slice（画面切片）：当用户要求按指定秒数截取高光切片时，输出 video-slice，并在 sliceSeconds 中给出截取秒数；",
+    "1. keep-original（保留原声直出）：当用户明确表达希望保留视频原生声音、原片直出、不要重新配音等意图时，输出 keep-original，并设置 keepOriginalAudio=true；执行层用 ASR 生成原声字幕，不生成 TTS；",
+    "2. speech-cut（口播精剪）：当用户表达去除口头语、剪掉语气词、删除停顿/重复/废话等意图时，输出 speech-cut；该操作保留原声，执行层仍须按 packaging 完成其他包装；",
+    "3. video-slice（画面切片）：当用户要求按指定秒数切分画面时，输出 video-slice，并在 sliceSeconds 中给出秒数；切片默认作为镜头素材继续拼接，最终交付一条完整视频，不拆成多条；旁白按预计切片数拆分对应；可以同时设置 keepOriginalAudio=true 保留原声并使用 ASR，或默认生成 TTS 配音；",
     "4. standard（标准全新配音出片）：用户希望重新编写分镜解说词并合成全新 AI 人声配音时，输出 standard（默认）。",
     "===== 简兮 AI 导演 · 全局宪法核心视听铁律 (Constitution Core) =====",
     input.mode === "image-film"
@@ -238,10 +230,12 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     "3. 视听高级感铁律：死守无损物理安全区与 0 Emoji 规范；标题极简克制，副标留白点睛，正文旁白自然松弛。",
     CONSTITUTION_RULES,
     input.mode === "storyboard" ? STORYBOARD_CORE_RULES : "",
-    creationScene === "personal-creation"
-      ? "[ROUTE] Personal creator path: Constitution Director directs knowledge, lifestyle, personal expression or personal IP. Do not use commercial variants."
-      : (scene === "local" ? "[ROUTE] Local: use the 8 local variants only." : "[ROUTE] Ecommerce: use the 14 ecommerce variants only."),
-    `简兮总导演。Mode: ${input.mode === "image-film" ? "image film" : input.mode === "video-dub" ? "single video dub" : "storyboard"}. Scene: ${input.prompt.includes("online-ecommerce") ? "product sales" : input.prompt.includes("physical-store") ? "store attraction" : input.prompt.includes("personal-creation") ? "personal creation" : scene === "local" ? "local business" : "ecommerce"}.`,
+    creationScene === "quick-cut"
+      ? "[ROUTE] Quick-cut editing: combine supported editing and packaging modules from the user's intent; do not apply ecommerce or local-store sales persona."
+      : creationScene === "personal-creation"
+      ? "[ROUTE] Personal creator path: Constitution Director directs knowledge, lifestyle, personal expression or personal IP."
+      : (scene === "local" ? "[ROUTE] Local store visit path." : "[ROUTE] Ecommerce product sales path."),
+    `简兮总导演。Mode: ${input.mode === "image-film" ? "image film" : input.mode === "video-dub" ? "single video dub" : "storyboard"}. Scene: ${creationScene === "quick-cut" ? "quick-cut editing" : input.prompt.includes("online-ecommerce") ? "product sales" : input.prompt.includes("physical-store") ? "store attraction" : input.prompt.includes("personal-creation") ? "personal creation" : scene === "local" ? "local business" : "ecommerce"}.`,
     input.prompt.includes("personal-creation") ? "[SCENE] Personal: focus on creator expression, not selling." : "",
     input.prompt.includes("online-ecommerce") ? "[SCENE] Ecommerce: only use supplied product facts." : "",
     input.prompt.includes("physical-store") ? "[SCENE] Local: focus on venue and visit reasons." : "",
@@ -257,28 +251,37 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
       ? [
         "1. 视频配音模式说明：本任务为单段已有视频配音，画面原生时长是固定的。narration 是全片主播口播台词，由 2~4 句精炼台词组成（由句号、感叹号或问号隔开）；",
         "2. 台词体量与时长严格契合：按自然净语速约 3 字/秒，台词总字数必须严格受控在视频时长对应的字数限额内，确保全片在画面结束前 1.5 秒从容收尾，切禁过长；",
-        "3. scenes 数组输出 1 个主体镜头描述（order: 1, description: 针对全片核心画面的视觉呈现总结，motion: sweep_lr）。",
+        "3. scenes 数组输出 1 个镜头安排；side_typo 和 motion 仅由图片成片版式执行，视频流程沿用 schema 默认值，不要声称它们会渲染。",
       ]
       : [
         "1. narration 字段是全片口播配音的唯一样本。如果用户输入提供了 N 个素材，narration 必须恰好由 N 句精炼台词组成，每句用标点符号（句号、感叹号或问号）清晰隔开；",
         "2. 每一句台词按顺序严格对应第 1 到第 N 个分镜素材，执行层会将每句话与对应分镜无缝绑定；",
         "3. 严禁单句长难句跨越多个分镜镜头，必须确保每一句话在当前镜头内语意完整、富有呼吸节奏；",
-        "4. scenes 数组的长度必须为 N（与素材数量一致），order 从 1 到 N，description 为该分镜镜头的视觉焦点安排（只描述画面看点，不要写运镜动作）。",
-        "5. 运镜编排铁律：每个 scene 必须额外输出 motion 字段，且只能从下面这份【引擎支持的运镜 ID 清单】里选一个原样填入，严禁自造运镜词、严禁输出清单外的任何值：",
-        "   - sweep_lr：镜头横向平移，从左向右缓缓扫过（适合横向铺陈、多主体依次呈现）",
-        "   - sweep_rl：镜头横向平移，从右向左缓缓扫过（适合横向铺陈、反向节奏）",
-        "   - rise_up：镜头缓缓向上抬升（适合突出高度、纵深感、主体登场）",
-        "   - diagonal：镜头斜向平移（适合增加动感、打破呆板构图）",
-        "   运镜要服务于该镜内容：按情绪和画面看点为每个镜头编排，相邻镜头尽量不重复同一种运镜；motion 只填上面 4 个 ID 之一（如 \"motion\": \"rise_up\"），不要写中文描述。",
+        "4. scenes 数组长度必须为 N（与素材数量一致）。side_typo 与 motion 仅用于图片成片；视频素材流程使用 schema 默认值，不得宣称这些字段会渲染。",
+        ...(input.mode === "image-film" ? [
+          "5. side_typo（英文小标尺）：为每个镜头提供 1-2 个简练的英文单词（如「ESPRESSO BAR」「NEW ARRIVAL」「PREMIUM QUALITY」），渲染在现有版式装饰槽位中。严禁使用句号，严禁写成 narration 的翻译。",
+          "6. 运镜编排铁律：每个 scene 必须输出 motion 字段，且只能从下面这份【引擎支持的运镜 ID 清单】里选一个原样填入，严禁自造运镜词：",
+          "   - sweep_lr：镜头横向平移，从左向右缓缓扫过",
+          "   - sweep_rl：镜头横向平移，从右向左缓缓扫过",
+          "   - rise_up：镜头缓缓向上抬升",
+          "   - diagonal：镜头斜向平移",
+          "   motion 只填上面 4 个 ID 之一，不要写中文描述。",
+        ] : []),
       ]),
     "",
-    "===== 场景人设与变体规则 =====",
+    "===== 视觉风格与转场控制 =====",
+    "style 是全局转场设置，必须从以下枚举中选 1 个填入；图片成片、多视频分镜、video-slice 切片拼接与 speech-cut 一句话剪辑都会在实际镜间拼接处执行该设置：",
+    "- cut：硬切转场（简洁、利落，适合快节奏或高端画册感）",
+    "- slide_down：下滑转场（整屏顺滑下滑，适合叙事性强或生活化场景）",
+    "普通单视频配音与未切分的保留原声没有镜间拼接，不应用转场；speech-cut 一句话剪辑虽只输入一个视频，也必须在保留区间剪接点执行该 style。不得虚构其他镜头边界。",
+    "",
+    "===== 场景人设与创作规则 =====",
     personaRules,
     "",
     "===== 声音与视听节奏规范 =====",
     ...voiceBlock,
     `[背景音乐 BGM 情绪池]（从下列合法项选 1 个填入 bgm_emotion）：${CANDIDATE_EMOTIONS.join(" / ")}`,
-    "视听铁律：1.相邻分镜叠画转场0.7s（禁跳切）；2.两段式音量避让：口播段BGM=0.10，纯画面段BGM=0.22；3.packaging 只需给 intro/subtitles/bgm（合规片尾由系统固定生成，无需你决定，也不要输出 ending 字段）；4.operation: standard（默认口播成片）/ video-slice（视频高光切片）。除非用户在文案中明确指示「保留原声/不配音」，否则严禁输出 keep-original。",
+    "视听铁律：1.两段式音量避让：口播段BGM=0.10，纯画面段BGM=0.22；2.默认 packaging.intro/transition/subtitles/bgm/ending/cover/promotion 全部为 true，只有用户明确要求关闭某环节才输出 false；3.默认输出一条完整视频，切片后仍需按 style 拼接；4.默认 TTS 配音，用户明确要求保留原声时 keepOriginalAudio=true 并使用 ASR；5.operation 选择主剪辑操作，keepOriginalAudio 与 packaging 是独立开关，可与 video-slice 组合。",
     "",
     "===== 发布方案规则 =====",
     "publish四项全必填：caption(正文+3-5个精准长尾话题标签)、cover_title(10-25字爆款引流标题，严禁留空或填空字符串，必须吸睛)、pinned_comment(互动引流或置顶问句)、post_time(建议发布时段)。严禁过时年份与虚构物流。",
@@ -296,13 +299,27 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
 export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): string {
   const assetCount = input.assets.length;
   const isVideoDub = input.mode === "video-dub";
-  const videoDurationSec = isVideoDub && typeof input.assets[0]?.durationSec === "number" && input.assets[0].durationSec > 0
-    ? Math.round(input.assets[0].durationSec)
+  const videoAssets = input.assets.flatMap((asset, index) =>
+    asset.kind === "video"
+      ? [{
+        shot: index + 1,
+        durationSec: typeof asset.durationSec === "number" && Number.isFinite(asset.durationSec) && asset.durationSec > 0
+          ? Number(asset.durationSec.toFixed(2))
+          : null,
+      }]
+      : []);
+  const videoDurationSec = isVideoDub && videoAssets[0]?.durationSec
+    ? videoAssets[0].durationSec
     : null;
 
   const promptInstructions: string[] = [
-    "请作为专业导演，提炼用户文案中的客观事实，匹配最精准的变体与主播人设，输出可直接交付并可执行的完整成片方案与发布四件套。",
+    "请作为专业导演，提炼用户文案中的客观事实，匹配最精准的主播人设，输出可直接交付并可执行的完整成片方案与发布四件套。",
   ];
+  if (input.raceContext) {
+    promptInstructions.push(
+      `赛马进度：第 ${input.raceContext.versionIndex}/${input.raceContext.totalVersions} 版。此前方案摘要仅用于避免重复创意，具体内容见 raceContext。`,
+    );
+  }
 
   if (isVideoDub) {
     if (videoDurationSec) {
@@ -324,8 +341,13 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
     }
   } else {
     promptInstructions.push(
-      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材。请规划恰好 ${assetCount} 个分镜镜头（scenes 数组长度为 ${assetCount}，order 为 1 到 ${assetCount}）；全局 narration 旁白必须恰好由 ${assetCount} 句口播台词组成（用标点隔开），按顺序严格对应每个分镜镜头，严禁跨镜头长句。`,
+      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材。请规划恰好 ${assetCount} 个分镜镜头（scenes 数组长度为 ${assetCount}）；全局 narration 旁白必须恰好由 ${assetCount} 句口播台词组成（用标点隔开），按顺序严格对应每个分镜镜头，严禁跨镜头长句。`,
     );
+    if (videoAssets.length > 0) {
+      promptInstructions.push(
+        "以下 videoAssets 按用户上传顺序逐镜列出真实时长。每句对应镜头的台词长度必须适配该条视频时长；不得把不同镜头的时长混用，也不要编造或输出时长字段。",
+      );
+    }
   }
 
   promptInstructions.push(
@@ -336,6 +358,8 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
   return JSON.stringify({
     creationGoal: input.prompt,
     assetCount,
+    ...(videoAssets.length > 0 ? { videoAssets } : {}),
+    ...(input.raceContext ? { raceContext: input.raceContext } : {}),
     promptInstructions,
   }, null, 2);
 }

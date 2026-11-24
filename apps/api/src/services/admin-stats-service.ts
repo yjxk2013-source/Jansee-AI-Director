@@ -90,7 +90,7 @@ export async function fetchAdminOverviewStats(pool: Pool, emptyStats: AdminOverv
         FILTER (WHERE status = 'completed' AND finished_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')), 0) AS today_cost_estimate_yuan,
       count(*) FILTER (WHERE status = 'completed' AND finished_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')
         AND director_plan->'_telemetry'->>'costSource' = 'director_model_pricing')::int AS today_cost_records,
-      (count(*) FILTER (WHERE director_plan ? 'variant_type')::numeric / NULLIF(count(*), 0) * 100) AS variant_hit_rate,
+      0 AS variant_hit_rate,
       count(*) FILTER (WHERE director_plan->'_telemetry'->>'providerMode' IN ('primary','fallback','heuristic'))::int AS director_calls,
       count(*) FILTER (WHERE director_plan->'_telemetry'->>'providerMode' = 'primary')::int AS primary_model_successes,
       count(*) FILTER (WHERE director_plan->'_telemetry'->>'providerMode' = 'fallback')::int AS fallback_model_successes,
@@ -298,7 +298,6 @@ export async function fetchDirectorJobsData(pool: Pool, status: string | null, l
     const effectiveScene = rawCreationScene || rawTelemetryScene || "";
     const effectiveSceneSource = rawCreationScene ? "user-selected" : (typeof telemetry.sceneSource === "string" ? telemetry.sceneSource : "");
 
-    const variantType = typeof plan.variant_type === "string" ? plan.variant_type : "";
     const e2eEndAt = row.finished_at
       ?? (["queued", "inspecting", "planning", "rendering", "quality-check"].includes(row.status) ? new Date() : row.updated_at);
     const e2eStartAt = row.started_at ?? row.queued_at;
@@ -314,11 +313,11 @@ export async function fetchDirectorJobsData(pool: Pool, status: string | null, l
       ffmpegDurationMs: numeric(telemetry.ffmpegDurationMs),
       rendererDurationMs: numeric(telemetry.rendererDurationMs),
       ttsDurationMs: numeric(telemetry.ttsDurationMs),
-      variantDirectorHit: Boolean(variantType),
-      variantType: variantType || "未记录",
-      variantTemplate: typeof plan.variant_template === "string" ? plan.variant_template : "未记录",
-      lockedVariant: typeof telemetry.lockedVariant === "string" ? telemetry.lockedVariant : "",
-      variantMatched: typeof telemetry.variantMatched === "boolean" ? telemetry.variantMatched : null,
+      variantDirectorHit: false,
+      variantType: "已停用",
+      variantTemplate: "已停用",
+      lockedVariant: "",
+      variantMatched: null,
       voiceId: typeof plan.voice_id === "string" ? plan.voice_id : "未记录",
       scene: effectiveScene,
       sceneSource: effectiveSceneSource,

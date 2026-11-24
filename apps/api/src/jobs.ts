@@ -125,10 +125,20 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
 
     // 素材归属/类型一致性校验已移除：素材为用户自行上传、成片只交付提交者，无需在提交环节做归属检查。
 
-    // 多版成片（批量赛马）：免费入口没有变体体系，强制降为单版（防客户端用 versions 放大免费额度）。
+    // 多版成片（批量赛马）：免费入口暂不开放多版本生成，防客户端用 versions 放大免费额度。
     const versions = isFreeEntry
       ? 1
       : Math.max(1, Math.min(BATCH_VERSION_LIMIT, parsed.data.versions ?? 1));
+    const clientPlans = Array.isArray(parsed.data.directorPlans) ? parsed.data.directorPlans : [];
+    if (versions > 1 && clientPlans.length !== versions) {
+      return reply.code(400).send({
+        error: {
+          code: "BATCH_DIRECTOR_PLAN_COUNT_MISMATCH",
+          message: `批量赛马需要 ${versions} 份独立导演方案`,
+          requestId: request.id,
+        },
+      });
+    }
     // 把场景前缀写回任务提示词，worker/renderer 复用同一事实来源；quick-cut 由 requestPayload 标记。
     const storedPrompt = withCreationSceneMarker(parsed.data.prompt, creationScene);
 
@@ -170,9 +180,7 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
     }
 
     // 批量赛马：一次请求连续创建 N 个独立任务（各自幂等键、各自冻结 200 积分、独立生命周期）。
-    // 新链路：规划接口一次 LLM 调用产出 N 版差异化方案，每版任务直接携带各自方案，worker 不再补跑。
-    // 方案缺失的版本由 Worker 使用与单片一致的导演提示词独立补跑。
-    const clientPlans = Array.isArray(parsed.data.directorPlans) ? parsed.data.directorPlans : [];
+    // 每版任务必须携带对应的独立方案，worker 不再补跑或复用其他版本的方案。
     const batchBaseInput: Omit<CreateJobRequest, "directorPlan" | "directorPlans"> & { creationScene: CreationEntryScene } = {
       creationScene,
       mode: parsed.data.mode,
@@ -185,15 +193,14 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
     const created: Array<{ job: GenerationJobRecord; billed: boolean }> = [];
     try {
       for (let index = 0; index < versions; index += 1) {
-        // 批量赛马多版本共用已规划方案（若有各自方案则使用各自方案，无则复用主方案，严禁空方案入库触发后台重跑）
-        const planForVersion = clientPlans[index] ?? parsed.data.directorPlan;
+        const planForVersion = clientPlans[index]!;
         const input: CreateJobInput = {
           ...batchBaseInput,
           idempotencyKey: index === 0
             ? parsed.data.idempotencyKey
             : deriveBatchIdempotencyKey(parsed.data.idempotencyKey, index + 1),
           batchIndex: index + 1,
-          ...(planForVersion ? { directorPlan: planForVersion } : {}),
+          directorPlan: planForVersion,
         };
         const job = await options.jobStore.createJob(user.id, input);
         created.push({ job, billed: false });

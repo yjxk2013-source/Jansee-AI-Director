@@ -13,6 +13,10 @@ import { useEffect, useState } from "react";
 const MEDIA_CACHE_NAME = "jansee-media-cache-v1";
 const memoryUrlCache = new Map<string, string>();
 const inflightRequests = new Map<string, Promise<string | null>>();
+// 本次会话内已发起过预加载的 URL。心跳同步会反复把「全部作品封面」交给预加载，
+// 没有去重时每隔几秒就会对几十张封面重复发起请求与解码，导致移动端持续占带宽、
+// 频繁重排，画面看起来一直在抖动/位移。这里保证同一 URL 每个会话只预载一次。
+const preloadRequested = new Set<string>();
 
 /**
  * 检查当前环境是否支持 CacheStorage
@@ -106,8 +110,11 @@ export function getSyncMediaCache(rawUrl?: string | null): string | null {
  */
 export function preloadMediaUrls(urls: (string | null | undefined)[]): void {
   if (typeof window === "undefined") return;
-  const validUrls = Array.from(new Set(urls.filter((u): u is string => typeof u === "string" && u.trim().length > 0)));
+  const validUrls = Array.from(new Set(urls.filter((u): u is string => typeof u === "string" && u.trim().length > 0)))
+    // 只预载「本次会话尚未预载过、且内存里也还没有」的封面，避免心跳反复重复下载、重复解码。
+    .filter((u) => !preloadRequested.has(u) && !memoryUrlCache.has(u));
   if (validUrls.length === 0) return;
+  validUrls.forEach((u) => preloadRequested.add(u));
 
   const runner = async () => {
     // 每次并发最多 3 个，避免占用视频推流或接口带宽

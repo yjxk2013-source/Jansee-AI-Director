@@ -10,6 +10,11 @@
   --line: #e9e9ed;
   --accent: #6d65d9;
   --accent-soft: #f3f2ff;
+  /* Frosted-glass surface, shared by the composer and the navigation bar.
+     Values mirror the composer's effective frosted look (.composer-dock .composer). */
+  --jansee-glass-bg: rgba(255, 255, 255, 0.45);
+  --jansee-glass-blur: blur(8px);
+  --jansee-header-height: 66px;
 }
 
 * {
@@ -488,9 +493,9 @@ textarea:focus-visible {
   padding: 7px 10px;
   border: 1px solid rgba(229, 228, 237, 0.85);
   border-radius: 28px;
-  background: rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--jansee-glass-bg);
+  backdrop-filter: var(--jansee-glass-blur);
+  -webkit-backdrop-filter: var(--jansee-glass-blur);
   box-shadow: 0 8px 30px rgba(57, 52, 93, 0.08), 0 1px 3px rgba(57, 52, 93, 0.04);
   transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
 }
@@ -10065,10 +10070,19 @@ body,
   overflow: hidden;
 }
 
+/* Navigation bar as a true frosted overlay: reuses the composer glass tokens so
+   content scrolls beneath it; scroll areas reserve the header height. */
 .app-header {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 5;
+  height: var(--jansee-header-height);
   flex: 0 0 auto;
+  background: var(--jansee-glass-bg);
+  backdrop-filter: var(--jansee-glass-blur);
+  -webkit-backdrop-filter: var(--jansee-glass-blur);
 }
 
 .chat-stage {
@@ -10076,17 +10090,29 @@ body,
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  overflow-anchor: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
+  padding-top: var(--jansee-header-height);
+  scroll-padding-top: var(--jansee-header-height);
   padding-bottom: calc(130px + env(safe-area-inset-bottom));
 }
 
 .chat-stage-active {
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: auto;
+  padding-top: var(--jansee-header-height);
+  scroll-padding-top: var(--jansee-header-height);
   padding-bottom: calc(130px + env(safe-area-inset-bottom));
   scroll-padding-bottom: calc(130px + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 760px) {
+  :root {
+    --jansee-header-height: 56px;
+  }
 }
 
 .composer-dock {
@@ -10119,9 +10145,9 @@ body,
 }
 
 .composer-dock .composer {
-  background: rgba(255, 255, 255, 0.45);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: var(--jansee-glass-bg);
+  backdrop-filter: var(--jansee-glass-blur);
+  -webkit-backdrop-filter: var(--jansee-glass-blur);
   border: 1px solid rgba(255, 255, 255, 0.75);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05);
 }

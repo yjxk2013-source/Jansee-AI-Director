@@ -133,6 +133,7 @@ await checkAsync('3.1 真实短视频叠化拼接合成并通过解码校验', a
       { mediaType: 'video', file: v1, text: '' },
       { mediaType: 'video', file: v2, text: '' },
     ],
+    transitionStyle: 'slide_down',
     autoMode: 'asr',
     voiceId: '',
     bgmPath: '',
@@ -156,6 +157,26 @@ await checkAsync('3.1 真实短视频叠化拼接合成并通过解码校验', a
   // 验证进度回调
   assert.ok(progressRecords.length >= 3, 'onProgress 回调正常触发');
   assert.equal(progressRecords[progressRecords.length - 1].p, 100);
+
+  const cutTaskDir = path.join(tmpDir, 'task_compose_cut_test');
+  fs.mkdirSync(cutTaskDir, { recursive: true });
+  const cutRes = await composeStoryboard({
+    taskDir: cutTaskDir,
+    shots: [
+      { mediaType: 'video', file: v1, text: '' },
+      { mediaType: 'video', file: v2, text: '' },
+    ],
+    transitionStyle: 'cut',
+    autoMode: 'asr',
+    voiceId: '',
+    bgmPath: '',
+    subtitles: [
+      { words: [], deleted: [], finalText: '' },
+      { words: [], deleted: [], finalText: '' },
+    ],
+  });
+  const cutDuration = videoDurationSec(cutRes.output);
+  assert.ok(Math.abs(cutDuration - 5.0) < 0.25, `硬切应保留完整两镜时长，实测: ${cutDuration}`);
 });
 
 try {

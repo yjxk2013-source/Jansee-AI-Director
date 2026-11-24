@@ -8,7 +8,7 @@ import helmet from "@fastify/helmet";
 import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import QRCode from "qrcode";
-import { DirectorPlanRequestSchema, type DirectorPlanner } from "./director.js";
+import { DirectorPlanRequestSchema, summarizeDirectorPlan, type DirectorPlan, type DirectorPlanResolvedInput, type DirectorPlanner } from "./director.js";
 import { parseBatchVersions } from "./batch-versions.js";
 import { withCreationSceneMarker } from "./prompt-assembly.js";
 import { detectSensitiveTerms } from "./content-safety.js";
@@ -19,7 +19,7 @@ import { registerOutputRoutes, type OutputStore } from "./outputs.js";
 import { registerAdminRoutes } from "./admin.js";
 import { registerSpeechCutRoutes, type SpeechCutRoutesOptions } from "./speech-cut.js";
 import type { SpeechCutStore } from "./speech-cut-store.js";
-import type { LocalObjectStorage } from "./storage-local.js";
+import { withStorageFilePath, type LocalObjectStorage } from "./storage-local.js";
 import type { BillingStore } from "./billing.js";
 import type { OpcpayService } from "./opcpay.js";
 import { registerGrowthRoutes } from "./growth.js";
@@ -36,6 +36,8 @@ export interface AppConfig {
   allowedOrigins: string[];
   logLevel: string;
   production: boolean;
+  requireCdnDelivery?: boolean | undefined;
+  cdnDomain?: string | undefined;
   trustProxy?: boolean | string | string[];
   directorPlanner?: DirectorPlanner;
   directorConfigured?: boolean;
@@ -135,7 +137,14 @@ export function buildApp(config: AppConfig): FastifyInstance {
   app.addHook("onClose", async () => { await config.database?.close(); });
   if (config.authStore) registerAuthRoutes(app, { store: config.authStore, allowedOrigins: config.allowedOrigins, production: config.production });
   if (config.authStore && config.assetStore && config.mediaStorage) {
-    registerAssetRoutes(app, { authStore: config.authStore, assetStore: config.assetStore, storage: config.mediaStorage, allowedOrigins: config.allowedOrigins });
+    registerAssetRoutes(app, {
+      authStore: config.authStore,
+      assetStore: config.assetStore,
+      storage: config.mediaStorage,
+      allowedOrigins: config.allowedOrigins,
+      requireCdnDelivery: config.requireCdnDelivery,
+      cdnDomain: config.cdnDomain,
+    });
   }
   if (config.authStore && config.assetStore && config.jobStore && config.mediaStorage && config.speechCutStore && config.speechCutAnalyzer && config.speechCutSuggestionDetector) {
     registerSpeechCutRoutes(app, {
@@ -462,6 +471,8 @@ export function buildApp(config: AppConfig): FastifyInstance {
       outputStore: config.outputStore,
       storage: config.mediaStorage,
       allowedOrigins: config.allowedOrigins,
+      requireCdnDelivery: config.requireCdnDelivery,
+      cdnDomain: config.cdnDomain,
     });
   }
   app.get("/api/v1/capabilities", async () => ({ capabilities: CAPABILITIES }));
@@ -482,7 +493,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
       request.log.warn({ userId: user?.id ?? null, scene: "director.plan", hitCount: promptHits.length }, "blocked content by local preflight");
       return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "内容可能涉及平台禁止内容或高风险宣传用语，请调整描述后重试", requestId: request.id } });
     }
-    let resolvedAssets = parsed.data.assets ?? [];
+    let resolvedAssets: DirectorPlanResolvedInput["assets"] = parsed.data.assets ?? [];
     if (parsed.data.assetIds && parsed.data.assetIds.length > 0) {
       if (!config.assetStore?.findUserAssets || !user) {
         return reply.code(400).send({ error: { code: "ASSET_STORE_UNAVAILABLE", message: "资产服务不可用", requestId: request.id } });
@@ -507,8 +518,9 @@ export function buildApp(config: AppConfig): FastifyInstance {
         let durationSec: number | undefined;
         if (item.mediaType === "video" && config.mediaStorage) {
           try {
-            const filePath = await config.mediaStorage.getFilePath(item.storageKey);
-            const probed = probeDurationSec(filePath);
+            const probed = await withStorageFilePath(config.mediaStorage, item.storageKey, (filePath) =>
+              probeDurationSec(filePath)
+            );
             if (Number.isFinite(probed) && probed > 0) durationSec = probed;
           } catch {
             // 时长探测失败不阻断规划，回退到无时长规划
@@ -521,29 +533,50 @@ export function buildApp(config: AppConfig): FastifyInstance {
     if (resolvedAssets.length === 0) {
       return reply.code(400).send({ error: { code: "INVALID_DIRECTOR_REQUEST", message: "未提供有效的素材信息", requestId: request.id } });
     }
+    if (config.production && resolvedAssets.some((asset) =>
+      asset.kind === "video" && !(typeof asset.durationSec === "number" && Number.isFinite(asset.durationSec) && asset.durationSec > 0)
+    )) {
+      request.log.warn({ mode: parsed.data.mode }, "director planning rejected because a video duration is unavailable");
+      return reply.code(422).send({
+        error: {
+          code: "VIDEO_DURATION_UNAVAILABLE",
+          message: "无法读取全部视频素材时长，暂时无法生成准确的导演方案，请重新上传素材后重试",
+          requestId: request.id,
+        },
+      });
+    }
 
     const assetNameHits = detectSensitiveTerms(resolvedAssets.map((asset) => asset.name));
     if (assetNameHits.length > 0) {
       request.log.warn({ userId: user?.id ?? null, scene: "director.assets", hitCount: assetNameHits.length }, "blocked asset name by local preflight");
       return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "素材文件名包含平台禁止内容或高风险宣传用语，请调整文件名后重试", requestId: request.id } });
     } try {
-      // 多版成片（批量赛马）：版数先由用户文字/语音转写文本解析；规划接口只生成首版。
-      // 后续版本由各自 Worker 使用单版提示词独立补跑，避免一次 LLM 输出 N 份 JSON 造成整批失败。
       const batch = parseBatchVersions(planningPrompt, parsed.data.mode);
-      const generatedPlan = await config.directorPlanner.createPlan({
-        mode: parsed.data.mode,
-        prompt: planningPrompt,
-        aspectRatio: parsed.data.aspectRatio,
-        assets: resolvedAssets,
-      });
-      const generatedPlans = [generatedPlan];
-      // 内容安检逐版执行：任何一版命中即整体拦截，不放行带风险内容的部分版本。
-      for (const generatedPlan of generatedPlans) {
+      const generatedPlans: DirectorPlan[] = [];
+      for (let index = 0; index < batch.total; index += 1) {
+        const raceContext = batch.total > 1
+          ? {
+            versionIndex: index + 1,
+            totalVersions: batch.total,
+            previousPlans: generatedPlans.map(summarizeDirectorPlan),
+          }
+          : undefined;
+        const generatedPlan = await config.directorPlanner.createPlan({
+          mode: parsed.data.mode,
+          prompt: planningPrompt,
+          aspectRatio: parsed.data.aspectRatio,
+          assets: resolvedAssets,
+          ...(raceContext ? { raceContext } : {}),
+        });
         const generatedHits = detectSensitiveTerms(generatedPlan);
         if (generatedHits.length > 0) {
           request.log.warn({ userId: user?.id ?? null, scene: "director.output", hitCount: generatedHits.length }, "blocked generated content by local preflight");
           return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "生成内容包含平台禁止内容或高风险宣传用语，已阻止继续制作，请调整要求后重试", requestId: request.id } });
         }
+        generatedPlans.push(generatedPlan);
+      }
+      if (generatedPlans.length !== batch.total) {
+        throw new Error(`DIRECTOR_BATCH_INCOMPLETE: 生成 ${generatedPlans.length}/${batch.total} 个方案`);
       }
       // 保留服务端导演遥测（_providerTelemetry 随每版方案下传，任务创建后由 Worker 剥离并校验）。
       // plan 字段返回首版，兼容旧客户端；plans 为批量赛马的全量版本。

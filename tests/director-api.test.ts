@@ -7,6 +7,7 @@ import { createHeuristicDirectorPlanner, createOpenAICompatiblePlanner, Director
 import { buildDirectorSystemPrompt, buildDirectorUserPrompt, detectCreationScene, detectSceneIntent, resolveDirectorRoute, withCreationSceneMarker } from "../apps/api/src/prompt-assembly.ts";
 import type { AuthStore } from "../apps/api/src/auth.ts";
 import type { AssetStore } from "../apps/api/src/assets.ts";
+import type { LocalObjectStorage } from "../apps/api/src/storage-local.ts";
 
 const healthyVoiceSnapshot = [...new Map(TENCENT_VOICE_CANDIDATES.map((voice) => [voice.voiceType, { voiceType: voice.voiceType, status: "healthy" }])).values()];
 applyTencentVoiceHealthSnapshot(healthyVoiceSnapshot);
@@ -15,15 +16,14 @@ const validPlan: DirectorPlan = {
   title: "产品质感短片",
   concept: "以产品细节和真实使用场景建立可信赖的品牌印象。",
   scenes: [
-    { order: 1, description: "用产品整体画面建立第一印象" },
-    { order: 2, description: "通过细节画面呈现材质与功能" },
-    { order: 3, description: "以使用场景和品牌信息收尾" },
+    { side_typo: "PREMIUM", motion: "sweep_lr" },
+    { side_typo: "DETAIL", motion: "sweep_rl" },
+    { side_typo: "QUALITY", motion: "rise_up" },
   ],
-  style: "自然光、克制的商业电影感",
+  style: "slide_down",
   soundtrack: "轻节奏、现代感纯音乐",
   voice_id: "403010",
   speech_speed: 1.0,
-  variant_type: "H-情感共鸣型",
 };
 
 const requestBody = {
@@ -94,7 +94,7 @@ test("director endpoint preserves provider telemetry with the validated plan for
     providerMode: "fallback", requestedModel: "primary-model", selectedModel: "fallback-model",
     modelsAttempted: ["primary-model", "fallback-model"], fallbackUsed: true,
     promptTokens: 10, completionTokens: 20, totalTokens: 30, usageAvailable: true, costUsageAvailable: true,
-    scene: "online-ecommerce", sceneSource: "user-selected", variantMatched: null,
+    scene: "online-ecommerce", sceneSource: "user-selected",
     voiceId: "403010", voiceType: 403010, voiceCandidateIds: [403010, 403009],
   };
   const app = buildApp({
@@ -105,7 +105,58 @@ test("director endpoint preserves provider telemetry with the validated plan for
   const response = await app.inject({ method: "POST", url: "/api/v1/director/plan", payload: requestBody });
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().plan.title, validPlan.title);
+  assert.equal(response.json().plan.style, validPlan.style);
+  assert.deepEqual(response.json().plan.scenes.map((scene: { side_typo: string }) => scene.side_typo), ["PREMIUM", "DETAIL", "QUALITY"]);
   assert.deepEqual(response.json().plan._providerTelemetry, telemetry);
+});
+
+test("director endpoint creates race versions sequentially with prior-plan summaries", async (t) => {
+  const inputs: Array<Parameters<NonNullable<Parameters<typeof buildApp>[0]["directorPlanner"]>["createPlan"]>[0]> = [];
+  const app = buildApp({
+    allowedOrigins: [], logLevel: "silent", production: false,
+    directorPlanner: {
+      async createPlan(input) {
+        inputs.push(input);
+        const index = inputs.length;
+        return {
+          ...validPlan,
+          title: `赛马方案${index}`,
+          concept: `第${index}版采用不同创意表达角度的方案内容。`,
+          narration: `第${index}版开场句。后续口播内容。`,
+        };
+      },
+    },
+  });
+  t.after(async () => app.close());
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/v1/director/plan",
+    payload: {
+      ...requestBody,
+      prompt: "赛马三版，为新品制作创意短片",
+    },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(inputs.length, 3);
+  assert.equal(response.json().batch.total, 3);
+  assert.deepEqual(response.json().plans.map((plan: { title: string }) => plan.title), ["赛马方案1", "赛马方案2", "赛马方案3"]);
+  assert.deepEqual(inputs[0]?.raceContext, {
+    versionIndex: 1,
+    totalVersions: 3,
+    previousPlans: [],
+  });
+  assert.deepEqual(inputs[1]?.raceContext, {
+    versionIndex: 2,
+    totalVersions: 3,
+    previousPlans: [{
+      title: "赛马方案1",
+      concept: "第1版采用不同创意表达角度的方案内容。",
+      openingLine: "第1版开场句",
+    }],
+  });
+  assert.deepEqual(inputs[2]?.raceContext?.previousPlans.map((plan) => plan.title), ["赛马方案1", "赛马方案2"]);
 });
 
 test("OpenAI-compatible planner keeps the API key server-side and parses structured output", async () => {
@@ -317,6 +368,82 @@ test("director endpoint resolves owned assets by assetIds and rejects foreign as
   assert.equal(capturedInput?.assets[1]?.name, "clip2.mp4");
 });
 
+test("production director refuses video plans when any source duration cannot be probed", async (t) => {
+  const token = "c".repeat(43);
+  const user = { id: "duration-user", email: "duration@example.com", displayName: "Duration User", createdAt: new Date() };
+  const authStore: AuthStore = {
+    async createUser() { throw new Error("not implemented"); },
+    async findUserByEmail() { return null; },
+    async createSession() {},
+    async findSession(hash) {
+      return hash === createHash("sha256").update(token).digest("hex")
+        ? { user, expiresAt: new Date(Date.now() + 60_000) }
+        : null;
+    },
+    async revokeSession() {},
+  };
+  const assetIds = [
+    "33333333-3333-4333-8333-333333333333",
+    "44444444-4444-4444-8444-444444444444",
+  ];
+  const assetStore: AssetStore = {
+    async createAssets() {},
+    async findUserAssets(userId, requestedIds) {
+      if (userId !== user.id) return [];
+      return assetIds
+        .filter((id) => requestedIds.includes(id))
+        .map((id, index) => ({
+          id,
+          originalName: `clip-${index + 1}.mp4`,
+          mediaType: "video" as const,
+          mimeType: "video/mp4",
+          sizeBytes: 1024,
+          sha256: `${index}`.repeat(64),
+          storageKey: `video-${index + 1}`,
+        }));
+    },
+  };
+  const mediaStorage: LocalObjectStorage = {
+    async putFile() { throw new Error("not used"); },
+    async getFilePath() { return "missing-video.mp4"; },
+    async deleteObject() {},
+    async deleteExpired() { return 0; },
+    createSignedUrl() { return "https://jansee.example/video"; },
+  };
+  let plannerCalls = 0;
+  const app = buildApp({
+    allowedOrigins: ["https://jansee.example"],
+    logLevel: "silent",
+    production: true,
+    authStore,
+    assetStore,
+    mediaStorage,
+    directorPlanner: {
+      async createPlan() {
+        plannerCalls += 1;
+        return validPlan;
+      },
+    },
+  });
+  t.after(async () => app.close());
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/v1/director/plan",
+    headers: { cookie: `jansee_session=${token}` },
+    payload: {
+      mode: "storyboard",
+      prompt: "为两条视频创作分镜",
+      aspectRatio: "9:16",
+      assetIds,
+    },
+  });
+
+  assert.equal(response.statusCode, 422);
+  assert.equal(response.json().error.code, "VIDEO_DURATION_UNAVAILABLE");
+  assert.equal(plannerCalls, 0);
+});
+
 
 test("OpenAI-compatible director fails over across configured models after provider errors", async () => {
   const attempted: string[] = [];
@@ -460,9 +587,8 @@ test("prompt assembly generates rich 2025-2026 hooks, emotions and persona for s
   assert.match(systemPrompt, /反常识\/认知颠覆型/);
   assert.match(systemPrompt, /去播音腔与去 AI 感/);
   assert.match(systemPrompt, /松弛感与情绪价值/);
-  // 必须包含电商带货变体规则
-  assert.match(systemPrompt, /变体类型/);
-  assert.match(systemPrompt, /变体选择逻辑/);
+  // 必须包含电商带货规则
+  assert.match(systemPrompt, /创作逻辑/);
   // 必须包含发布四件套规范
   assert.match(systemPrompt, /发布方案规则/);
   assert.match(systemPrompt, /caption/);
@@ -491,6 +617,32 @@ test("director user prompt never exposes asset filenames or media metadata", () 
   assert.doesNotMatch(prompt, /盖碗茶|hotpot|\.jpg/);
   assert.doesNotMatch(prompt, /mediaFacts|sizeBytes|assetType|"kind"|"mode"|"aspectRatio"/);
   assert.equal((JSON.parse(prompt) as { assetCount: number }).assetCount, 3);
+});
+
+test("storyboard director prompt receives each video duration in upload order without filenames", () => {
+  const prompt = buildDirectorUserPrompt({
+    mode: "storyboard",
+    prompt: "为素材创作分镜旁白",
+    aspectRatio: "9:16",
+    assets: [
+      { name: "private-name-a.mp4", kind: "video", size: 1024, durationSec: 8.236 },
+      { name: "private-name-b.mp4", kind: "video", size: 2048, durationSec: 13.5 },
+      { name: "private-name-c.mp4", kind: "video", size: 3072, durationSec: 4.12 },
+    ],
+  });
+  const parsed = JSON.parse(prompt) as {
+    assetCount: number;
+    videoAssets: Array<{ shot: number; durationSec: number | null }>;
+  };
+
+  assert.equal(parsed.assetCount, 3);
+  assert.deepEqual(parsed.videoAssets, [
+    { shot: 1, durationSec: 8.24 },
+    { shot: 2, durationSec: 13.5 },
+    { shot: 3, durationSec: 4.12 },
+  ]);
+  assert.match(prompt, /每句对应镜头的台词长度必须适配该条视频时长/);
+  assert.doesNotMatch(prompt, /private-name|\.mp4/);
 });
 
 test("prompt assembly distinguishes local store scene with anti-ecommerce redlines and save-for-later orientation", () => {
@@ -538,6 +690,48 @@ test("OpenAI-compatible planner passes assembled prompts into provider completio
   assert.doesNotMatch(userMsg, /product\.jpg|mediaFacts|"kind"|"size"|"mode"|"aspectRatio"/);
 });
 
+test("race planner makes one provider request per version and includes earlier summaries", async () => {
+  const requests: Array<{ messages?: Array<{ role: string; content: string }> }> = [];
+  let call = 0;
+  const planner = createOpenAICompatiblePlanner({
+    baseUrl: "https://provider.example/v1",
+    apiKey: "server-secret",
+    model: "test-model",
+    fetchImpl: async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)) as { messages?: Array<{ role: string; content: string }> });
+      call += 1;
+      return sseResponse({
+        content: JSON.stringify({
+          ...validPlan,
+          title: `独立方案${call}`,
+          concept: `第${call}版采用自由创意角度创作的方案内容。`,
+          narration: `第${call}版开场句。后续内容。`,
+        }),
+      });
+    },
+  });
+
+  const plans = await planner.createPlans({
+    ...requestBody,
+    assets: requestBody.assets,
+    batchVersions: 3,
+  } as Parameters<typeof planner.createPlans>[0]);
+
+  assert.equal(plans.length, 3);
+  assert.equal(requests.length, 3);
+  const secondSystemPrompt = requests[1]!.messages![0]!.content;
+  const secondUserPrompt = JSON.parse(requests[1]!.messages![1]!.content) as {
+    raceContext: { versionIndex: number; totalVersions: number; previousPlans: Array<{ title: string }> };
+  };
+  assert.match(secondSystemPrompt, /第 2\/3 个赛马方案/);
+  assert.match(secondSystemPrompt, /从不同角度自由创作/);
+  assert.doesNotMatch(secondSystemPrompt, /voice_id 严禁任何两版重复|bgm_emotion 尽量不重复/);
+  assert.equal(secondUserPrompt.raceContext.versionIndex, 2);
+  assert.equal(secondUserPrompt.raceContext.totalVersions, 3);
+  assert.deepEqual(secondUserPrompt.raceContext.previousPlans.map((plan) => plan.title), ["独立方案1"]);
+  assert.deepEqual(plans.map((plan) => plan.title), ["独立方案1", "独立方案2", "独立方案3"]);
+});
+
 
 
 
@@ -550,17 +744,33 @@ test("explicit composer scene marker is idempotent and overrides a stale marker"
     withCreationSceneMarker("[User-selected creation scene: online-ecommerce.]\n拍一支口播", "personal-creation"),
     "[User-selected creation scene: personal-creation.]\n拍一支口播",
   );
-  assert.equal(withCreationSceneMarker("按 5 秒切片", "quick-cut"), "按 5 秒切片");
+  assert.equal(
+    withCreationSceneMarker("按 5 秒切片", "quick-cut"),
+    "[User-selected creation scene: quick-cut.]\n按 5 秒切片",
+  );
 });
 
-test("personal creation fallback is isolated and ordinary commercial routes leave variant choice to the persona director", async () => {
+test("quick-cut route is neutral and explicitly composes supported edit modules", () => {
+  const prompt = buildDirectorSystemPrompt({
+    mode: "video-dub",
+    prompt: withCreationSceneMarker("保留原声，按 5 秒切片，不要 BGM", "quick-cut"),
+    aspectRatio: "9:16",
+    assets: [{ name: "clip.mp4", kind: "video", size: 1024, durationSec: 20 }],
+  });
+  assert.match(prompt, /Quick-cut editing/);
+  assert.match(prompt, /保留原声|keepOriginalAudio/);
+  assert.match(prompt, /一条完整视频/);
+  assert.doesNotMatch(prompt, /Ecommerce product sales path|Local store visit path/);
+});
+
+test("personal creation fallback is isolated from commercial persona rules", async () => {
   const base = { mode: "image-film" as const, aspectRatio: "9:16" as const, assets: [{ name: "asset.jpg", kind: "image" as const, size: 1024 }] };
   const sellPrompt = "[User-selected creation scene: online-ecommerce.]\nCreate a product video";
   const personalPrompt = "[User-selected creation scene: personal-creation.]\nCreate a personal knowledge video";
   const route = resolveDirectorRoute({ ...base, prompt: sellPrompt });
-  assert.equal(route.decidedVariant, null);
+  assert.equal("decidedVariant" in route, false);
   const plan = await createHeuristicDirectorPlanner().createPlan({ ...base, prompt: personalPrompt });
-  assert.equal(plan.variant_type, undefined);
+  assert.equal(plan.concept.includes("个人表达"), true);
 });
 
 test("explicit creation scene selects isolated director routes under the Constitution Director", () => {
@@ -574,12 +784,15 @@ test("explicit creation scene selects isolated director routes under the Constit
   const online = buildDirectorSystemPrompt({ ...base, prompt: onlinePrompt });
   const local = buildDirectorSystemPrompt({ ...base, prompt: localPrompt });
   const personal = buildDirectorSystemPrompt({ ...base, prompt: personalPrompt });
-  assert.match(online, /14 ecommerce variants/);
-  assert.doesNotMatch(local, /ecommerce variants/);
-  assert.match(local, /8 local variants/);
-  assert.doesNotMatch(online, /宝藏发现型/);
+  assert.match(online, /Ecommerce product sales path/);
+  assert.doesNotMatch(local, /Ecommerce product sales path/);
+  assert.match(local, /Local store visit path/);
+  assert.match(online, /创作逻辑/);
   assert.match(personal, /Personal creator path/);
-  assert.doesNotMatch(personal, /变体类型|带货人设|探店人设/);
+  assert.doesNotMatch(personal, /创作逻辑|带货人设|探店人设/);
+  assert.match(online, /style 是全局转场设置/);
+  assert.match(online, /cut：硬切转场/);
+  assert.match(online, /slide_down：下滑转场/);
   assert.match(online, /Constitution Director owns global rules/);
   assert.doesNotMatch(online, /layout_id/);
 });

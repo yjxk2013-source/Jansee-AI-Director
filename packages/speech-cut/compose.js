@@ -1,7 +1,7 @@
 // 简兮口播模块 · compose.js —— 切点规划 + 时间轴重映射 + 音画同步剪切合成
 // 核心要求（任务书定版）：
 //   1) 只删除用户确认过的词；切点保守定位，无法可靠定位时优先保留内容（宁留残音不吞字）；
-//   2) 删除多个区间先合并重叠，再从原视频音画同步剪切拼接（单次 filter_complex，一遍重编码）；
+//   2) 删除多个区间先合并重叠，再按导演 cut / slide_down 从原视频音画同步剪切拼接（一遍重编码）；
 //   3) 字幕时间轴必须按剪辑映射重算，不得使用原始时间戳；
 //   4) 保留原始人声（不 TTS），BGM 低音量垫底并闪避人声，曲库缺失降级不失败。
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { assetsDir } from '@jansee/shared/assetsPath.mjs';
 import { selectBgmByEmotion } from '@jansee/audio-kit/bgm.js';
+import { XFADE } from '@jansee/ffmpeg-kit/constitutionEffects.js';
 import { hasAudioStream, probeDurationSec, probeVideoSize } from '@jansee/ffmpeg-kit/probe.mjs';
 import { acquireComposeSlot } from '@jansee/ffmpeg-kit/composeGate.mjs';
 import { buildDrawtextFilters, buildAiBadgeOverlay } from '@jansee/subtitle-kit/subtitle.js';
@@ -133,14 +134,15 @@ export function planCutRanges({ words = [], deletedStarts = new Set(), durationS
  * 原时间轴 → 剪辑后时间轴 的映射函数（依据保留区间）
  * 保留词/字幕 cue 一定落在保留区间内；落在删除区内的请求值映射到该删除块的收尾边界（兜底钳位）
  */
-export function buildShiftFn(keepRanges) {
+export function buildShiftFn(keepRanges, overlapDurations = []) {
   const segs = keepRanges.map(([s, e]) => ({ s, e }));
   return function shift(originalTime) {
     let keptBefore = 0;
-    for (const seg of segs) {
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
       if (originalTime < seg.s - 1e-9) return keptBefore; // 落在前一个删除区内（兜底）
       if (originalTime <= seg.e + 1e-9) return originalTime - seg.s + keptBefore;
-      keptBefore += seg.e - seg.s;
+      keptBefore += seg.e - seg.s - (overlapDurations[i] || 0);
     }
     return keptBefore; // 越过末尾（兜底钳位）
   };
@@ -261,11 +263,15 @@ export async function cutSegmentByRanges({ videoFile, keepRanges = [], taskDir, 
  *   words         服务端 ASR 全量词
  *   deletedStarts 用户确认删除的词 start 集合（可为空集）
  *   durationSec   原视频真实时长（服务端探测值）
+ *   style         'cut' | 'slide_down'（下滑转场同步交叉淡化音轨）
  *   onProgress    (stage:string) => void
  * @returns {Promise<{finalPath, durationSec, plannedSec, cutSec, cuesCount}>}
  */
-export async function composeSpeechcut({ videoFile, taskDir, words = [], deletedStarts = new Set(), durationSec = 0, pauseCuts = [], introFile = null, subtitlesEnabled = true, bgmEnabled = true, onProgress }) {
+export async function composeSpeechcut({ videoFile, taskDir, words = [], deletedStarts = new Set(), durationSec = 0, pauseCuts = [], introFile = null, subtitlesEnabled = true, bgmEnabled = true, style = 'cut', onProgress }) {
   const setp = (s) => { if (typeof onProgress === 'function') onProgress(s); };
+  if (!['cut', 'slide_down'].includes(style)) {
+    throw Object.assign(new Error(`不支持的一句话剪辑转场：${style}`), { code: 'UNSUPPORTED_TRANSITION' });
+  }
 
   // 0) 时长复核：以服务端探测为准（与传入值偏差大时以探测值纠正）
   const probed = probeDurationSec(videoFile);
@@ -283,7 +289,23 @@ export async function composeSpeechcut({ videoFile, taskDir, words = [], deleted
 
   // 2) 字幕重映射：保留词字幕段先按原轴生成（buildSubtitleCues 剔除删除词），再统一映射到剪辑后时间轴
   setp('正在整理剪辑内容');
-  const shift = buildShiftFn(plan.keepRanges);
+  // slide_down 在相邻保留区间同步交叉淡化音画；字幕时间轴扣除相同的重叠时长。
+  const requestedTransitions = plan.keepRanges.slice(0, -1).map((range, index) => {
+    const currentLen = range[1] - range[0];
+    const nextRange = plan.keepRanges[index + 1];
+    const nextLen = nextRange[1] - nextRange[0];
+    return Math.min(XFADE.duration, currentLen / 2, nextLen / 2);
+  });
+  const requestedOverlap = requestedTransitions.reduce((total, duration) => total + duration, 0);
+  const overlapBudget = style === 'slide_down' ? Math.max(0, plan.keepTotal - MIN_KEEP_SEC) : 0;
+  const overlapScale = requestedOverlap > 0 ? Math.min(1, overlapBudget / requestedOverlap) : 1;
+  const transitionDurations = requestedTransitions.map((duration) => {
+    const scaled = style === 'slide_down' ? duration * overlapScale : 0;
+    return scaled >= 0.05 ? scaled : 0;
+  });
+  const transitionTotal = transitionDurations.reduce((total, duration) => total + duration, 0);
+  const plannedSec = Number((plan.keepTotal - transitionTotal).toFixed(3));
+  const shift = buildShiftFn(plan.keepRanges, transitionDurations);
   const cues = buildSubtitleCues(words, [...deletedStarts].map((s) => ({ start: Number(s) })), '')
     .map((c) => {
       const s0 = shift(c.audioStart);
@@ -307,7 +329,6 @@ export async function composeSpeechcut({ videoFile, taskDir, words = [], deleted
   }
 
   // 4) 单次 filter_complex：逐保留段 trim（v/a 同步）→ 双机位景别推拉跳切平滑 → 段首尾 15ms 微淡化防爆音 → concat → 烧字幕 → 混 BGM
-  const plannedSec = Number(plan.keepTotal.toFixed(3));
   const realVSize = probeVideoSize(videoFile) || { width: 1080, height: 1920 };
   const baseW = realVSize.width;
   const baseH = realVSize.height;
@@ -329,16 +350,47 @@ export async function composeSpeechcut({ videoFile, taskDir, words = [], deleted
     const vScaleFilter = isCloseUp
       ? `scale=${scaleW}:${scaleH},crop=${baseW}:${baseH},setsar=1`
       : `scale=${baseW}:${baseH},setsar=1`;
-    filters.push(`[0:v]trim=start=${sF}:end=${eF},setpts=PTS-STARTPTS,${vScaleFilter}[v${i}]`);
+    filters.push(`[0:v]trim=start=${sF}:end=${eF},setpts=PTS-STARTPTS,${vScaleFilter},fps=30,settb=AVTB,format=yuv420p[v${i}]`);
     filters.push(
       `[0:a]atrim=start=${sF}:end=${eF},asetpts=PTS-STARTPTS,` +
+      `aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,` +
       `afade=t=in:st=0:d=${fadeD.toFixed(4)},afade=t=out:st=${(len - fadeD).toFixed(4)}:d=${fadeD.toFixed(4)}[a${i}]`,
     );
     vParts.push(`[v${i}]`);
     aParts.push(`[a${i}]`);
   });
-  filters.push(`${vParts.join('')}concat=n=${plan.keepRanges.length}:v=1:a=0[vcat]`);
-  filters.push(`${aParts.join('')}concat=n=${plan.keepRanges.length}:v=0:a=1[acat]`);
+  if (style === 'cut') {
+    filters.push(`${vParts.join('')}concat=n=${plan.keepRanges.length}:v=1:a=0[vcat]`);
+    filters.push(`${aParts.join('')}concat=n=${plan.keepRanges.length}:v=0:a=1[acat]`);
+  } else if (plan.keepRanges.length === 1) {
+    filters.push('[v0]null[vcat]');
+    filters.push('[a0]anull[acat]');
+  } else {
+    let prevVLabel = 'v0';
+    let prevALabel = 'a0';
+    let prevDur = plan.keepRanges[0][1] - plan.keepRanges[0][0];
+    for (let i = 1; i < plan.keepRanges.length; i++) {
+      const transitionDur = transitionDurations[i - 1];
+      const currentLen = plan.keepRanges[i][1] - plan.keepRanges[i][0];
+      const vOut = i === plan.keepRanges.length - 1 ? 'vcat' : `vx${i}`;
+      const aOut = i === plan.keepRanges.length - 1 ? 'acat' : `ax${i}`;
+      if (transitionDur > 0) {
+        const offset = Math.max(0.001, prevDur - transitionDur);
+        filters.push(
+          `[${prevVLabel}][v${i}]xfade=transition=slidedown:duration=${transitionDur.toFixed(3)}:offset=${offset.toFixed(3)}[${vOut}]`,
+        );
+        filters.push(
+          `[${prevALabel}][a${i}]acrossfade=d=${transitionDur.toFixed(3)}:c1=tri:c2=tri[${aOut}]`,
+        );
+      } else {
+        filters.push(`[${prevVLabel}][v${i}]concat=n=2:v=1:a=0[${vOut}]`);
+        filters.push(`[${prevALabel}][a${i}]concat=n=2:v=0:a=1[${aOut}]`);
+      }
+      prevVLabel = vOut;
+      prevALabel = aOut;
+      prevDur += currentLen - transitionDur;
+    }
+  }
 
   // 1. 输入流与索引规划（按需挂载 bgm 与 introFile）
   const taskId = path.basename(taskDir);

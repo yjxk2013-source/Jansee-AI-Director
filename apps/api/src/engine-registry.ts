@@ -26,7 +26,7 @@ export const ENGINE_CATALOG = {
     id: "storyboard",
     modes: ["storyboard"] as const,
     source: "@jansee/video-creator/video/storyboard.js",
-    responsibilities: ["multi-asset sequencing", "crossfade", "original-audio path", "TTS/ASR subtitle path", "BGM"],
+    responsibilities: ["multi-asset sequencing", "director-controlled transitions", "original-audio path", "TTS/ASR subtitle path", "BGM"],
   },
 } as const;
 

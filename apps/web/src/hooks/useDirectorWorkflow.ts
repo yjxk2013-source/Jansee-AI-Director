@@ -279,10 +279,11 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
         type PlanPayload = {
           operation?: string;
           sliceSeconds?: number;
+          keepOriginalAudio?: boolean;
           title: string;
           concept: string;
-          scenes: Array<{ order: number; description: string }>;
-          style: string;
+          scenes: Array<{ side_typo: string; motion: string }>;
+          style: "cut" | "slide_down";
           soundtrack: string;
           anchor?: string;
           voice_id?: string;
@@ -346,8 +347,16 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
             id: makeId(),
             role: "director",
             text: "收到导演意图规划：本片将执行口播精剪。我会先识别原始人声、口头语和明显停顿，再把剪辑建议交给你确认。",
-            plan: ["语音识别与停顿分析", "逐条展示可删除建议", "你确认后才开始精剪，原始人声保持不变"],
+            plan: [
+              "语音识别与停顿分析",
+              "逐条展示可删除建议",
+              "转场效果：" + (plan.style === "cut" ? "硬切" : "下滑（剪接处音画同步交叉淡化）"),
+              "你确认后才开始精剪，原始人声保持不变",
+            ],
             speechCutSessionId: speechPayload.session.id,
+            speechCutStyle: plan.style,
+            speechCutPlan: plan as Record<string, unknown>,
+            speechCutPrompt: submittingPrompt,
             speechCutStatus: "analyzing",
           };
           const nextMessages = [...baseMessagesWithAssets, directorMessage];
@@ -406,19 +415,22 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
         submittingFiles.forEach((file) => uploadPromisesRef.current.delete(fileKey(file)));
         refreshWallet();
 
-        const isKeepOriginal = plan.operation === "keep-original";
+        const isKeepOriginal = plan.operation === "keep-original" || plan.keepOriginalAudio === true;
         const directorRoleLine = isKeepOriginal
           ? "原声模式：保留原片人声与环境音，本地 Whisper 提取台词"
           : (plan.voice_id ? "导演选定音色：" + plan.voice_id : null);
         const planSite = (plan as Record<string, unknown>).site;
         const planList = [
-          ...plan.scenes.map((scene) => "镜头 " + scene.order + ((scene as Record<string, unknown>).side_typo ? " · " + (scene as Record<string, unknown>).side_typo : "") + "：" + scene.description),
+          ...(submittingMode === "image-film"
+            ? plan.scenes.map((scene, index) => `镜头 ${index + 1} · ${scene.side_typo} · 运镜 ${scene.motion}`)
+            : []),
           ...(typeof planSite === "string" && planSite.trim() ? ["高奢英文署名：" + planSite.trim()] : []),
-          "整体风格：" + plan.style,
           "配乐方向：" + plan.soundtrack,
           ...(directorRoleLine ? [directorRoleLine] : []),
           "BGM 情绪：" + (plan.bgm_emotion || "温和垫底") + "（两段式音量 0.10/0.22 避让人声）",
-          "转场效果：0.7 秒柔和叠画（宪法级过渡）",
+          ...(submittingMode === "image-film" || submittingMode === "storyboard"
+            ? ["转场效果：" + (plan.style === "cut" ? "硬切" : "下滑")]
+            : []),
           isKeepOriginal ? "成片时长：保留原视频时长无损直出" : "成片时长：按配音实测自动对齐",
         ];
 
@@ -483,15 +495,15 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
           }));
         }
       } else {
-        const mockScenes = submittingFiles.map((file, index) => ({
-          order: index + 1,
-          description: `展示素材 ${index + 1}：${file.name}，突出主体、质感与价格信息。`,
+        const mockScenes = submittingFiles.map((_, index) => ({
+          side_typo: "JANSEE",
+          motion: ["sweep_lr", "sweep_rl", "rise_up", "diagonal"][index % 4]!,
         }));
         const mockPlan = {
           title: "本地 Mock 导演预览",
           concept: `围绕“${submittingPrompt}”组织 ${submittingFiles.length} 个镜头，先完成卖点建立，再收束到行动引导。`,
           scenes: mockScenes,
-          style: "明亮、克制、突出商品质感",
+          style: "slide_down" as const,
           soundtrack: "轻快、低存在感，避免压过人声",
         };
         const previewMessage: ChatMessage = {
@@ -507,9 +519,9 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
             previewUrl: URL.createObjectURL(file),
           })),
           plan: [
-            ...mockPlan.scenes.map((scene) => `镜头 ${scene.order}：${scene.description}`),
-            `整体风格：${mockPlan.style}`,
+            ...mockPlan.scenes.map((scene, index) => `镜头 ${index + 1} · ${scene.side_typo} · 运镜 ${scene.motion}`),
             `配乐方向：${mockPlan.soundtrack}`,
+            "转场效果：下滑",
             `成片时长：按配音实测自动对齐`,
           ],
           jobStatus: "preview",
@@ -596,7 +608,14 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
     }));
   }, [activeConversationId, setConversations]);
 
-  const confirmSpeechCut = useCallback(async (messageId: string, sessionId: string, suggestionIds: string[]) => {
+  const confirmSpeechCut = useCallback(async (
+    messageId: string,
+    sessionId: string,
+    suggestionIds: string[],
+    style: "cut" | "slide_down",
+    directorPlan?: Record<string, unknown>,
+    prompt?: string,
+  ) => {
     setConversations((current) => current.map((c) => ({
       ...c,
       messages: c.messages.map((message) => message.id === messageId ? { ...message, speechCutSubmitting: true, speechCutError: "" } : message),
@@ -606,7 +625,7 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
         method: "POST",
         credentials: "include",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ suggestionIds }),
+        body: JSON.stringify({ suggestionIds, style, directorPlan, prompt }),
       });
       const payload = await response.json() as { jobId?: string; status?: string; error?: { message?: string } };
       if (!response.ok || !payload.jobId) throw new Error(payload.error?.message || "提交语音精剪任务失败，请稍后重试。");

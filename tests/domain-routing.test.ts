@@ -10,14 +10,14 @@ test("JANSEE V4 production domains stay canonical and admin origin stays explici
   const home = read("apps/web/index.html");
   const robots = read("apps/web/public/robots.txt");
   const sitemap = read("apps/web/public/sitemap.xml");
-  const app = read("apps/web/src/App.tsx");
+  const adminApp = read("apps/web/src/components/admin/StandaloneAdminApp.tsx");
 
   assert.match(env, /^WEB_ORIGINS=https:\/\/jansee\.cn,https:\/\/admin\.jansee\.cn$/m);
   assert.match(home, /<link rel="canonical" href="https:\/\/jansee\.cn\/"\s*\/>/);
   assert.match(home, /property="og:url" content="https:\/\/jansee\.cn\//);
   assert.match(robots, /Sitemap: https:\/\/jansee\.cn\/sitemap\.xml/);
   assert.match(sitemap, /<loc>https:\/\/jansee\.cn\//);
-  assert.match(app, /hostname\.toLowerCase\(\) === "admin\.jansee\.cn"/);
+  assert.match(adminApp, /host === "admin\.jansee\.cn"/);
 });
 
 test("host Nginx redirects www to the canonical domain and safely proxies both production hosts", () => {
