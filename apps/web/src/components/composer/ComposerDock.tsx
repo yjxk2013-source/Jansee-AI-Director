@@ -78,48 +78,6 @@ export function ComposerDock({
 }: ComposerDockProps) {
   const draggedFileIndexRef = useRef<number | null>(null);
   const dragCommittedRef = useRef(false);
-  const touchStartYRef = useRef<number | null>(null);
-  const isHoldingVoiceRef = useRef<boolean>(false);
-
-  // 微信同款按住说话：触摸开始
-  const handleVoiceTouchStart = (event: TouchEvent<HTMLButtonElement>) => {
-    touchStartYRef.current = event.touches[0]?.clientY ?? null;
-    isHoldingVoiceRef.current = true;
-    setIsCancelling(false);
-    void startVoiceInput();
-  };
-
-  // 微信同款手指上滑：检测上滑超过 45px 提示取消
-  const handleVoiceTouchMove = (event: TouchEvent<HTMLButtonElement>) => {
-    if (!isHoldingVoiceRef.current || touchStartYRef.current === null) return;
-    const touch = event.touches[0];
-    if (touch) {
-      const currentY = touch.clientY;
-      const diffY = touchStartYRef.current - currentY;
-      if (diffY > 45) {
-        setIsCancelling(true);
-      } else {
-        setIsCancelling(false);
-      }
-    }
-  };
-
-  // 微信同款松手：根据是否处于取消区决定发送还是取消
-  const handleVoiceTouchEnd = (event: TouchEvent<HTMLButtonElement>) => {
-    if (isHoldingVoiceRef.current) {
-      isHoldingVoiceRef.current = false;
-      touchStartYRef.current = null;
-      stopVoiceInput(isCancelling);
-    }
-  };
-
-  const handleVoiceTouchCancel = () => {
-    if (isHoldingVoiceRef.current) {
-      isHoldingVoiceRef.current = false;
-      touchStartYRef.current = null;
-      stopVoiceInput(true);
-    }
-  };
 
   const clearAttachmentDragVisuals = () => {
     document.querySelectorAll(".pending-attachment.is-drop-target").forEach((element) => element.classList.remove("is-drop-target"));
@@ -135,39 +93,6 @@ export function ComposerDock({
         guideGuestToRegister={guideGuestToRegister}
         onSceneChange={onSceneChange}
       />
-      {isListening && (
-        <aside
-          className={`voice-record-floating-bubble ${isCancelling ? "is-cancelling" : ""}`}
-          role="status"
-          aria-live="assertive"
-        >
-          <div className="voice-record-floating-inner">
-            {isCancelling ? (
-              <>
-                <div className="voice-cancel-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ width: 20, height: 20 }}>
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
-                </div>
-                <span className="voice-record-title">松开手指，取消发送</span>
-              </>
-            ) : (
-              <>
-                <div className="voice-wave-bars" aria-hidden="true">
-                  <span className="voice-bar voice-bar-1" />
-                  <span className="voice-bar voice-bar-2" />
-                  <span className="voice-bar voice-bar-3" />
-                  <span className="voice-bar voice-bar-4" />
-                  <span className="voice-bar voice-bar-5" />
-                </div>
-                <span className="voice-record-title">正在倾听... 松开即识别</span>
-                <span className="voice-record-tip">手指上滑，取消发送</span>
-              </>
-            )}
-          </div>
-        </aside>
-      )}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); void submitMessage(e); }}>
         <input
           ref={imageInputRef}
