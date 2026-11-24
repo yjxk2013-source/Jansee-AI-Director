@@ -43,7 +43,7 @@ export function probeTencentVoiceType(voiceType: number, language?: string): Pro
 export function detectUserVoiceIntent(text?: string): TencentVoiceIntent;
 export function getAvailableEnglishVoice(gender: TencentVoiceGender): number | null;
 export function getAvailableCantoneseVoice(): number | null;
-export function getAvailableTencentVoiceCandidates(options?: { language?: "zh" | "en" | "yue"; gender?: TencentVoiceGender | null; limit?: number; preferredTemperament?: string | null }): TencentVoiceCandidate[];
+export function getAvailableTencentVoiceCandidates(options?: { language?: "zh" | "en" | "yue"; gender?: TencentVoiceGender | null; limit?: number | null; preferredTemperament?: string | null }): TencentVoiceCandidate[];
 export function isTencentVoiceAvailable(voiceType: number): boolean;
 export function getAvailableTemperamentOptions(): TencentTemperamentOption[];
 export function mapVoiceFor(providerName: string, voiceId: string): number;

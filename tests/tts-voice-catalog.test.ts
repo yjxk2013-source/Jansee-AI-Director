@@ -89,7 +89,7 @@ test("dynamic candidates return the complete healthy language pool and honor exp
     TENCENT_VOICE_CANDIDATES.some((item) => item.voiceType === voiceType && item.gender === "female" && ["zh", "zh-en"].includes(item.language))).length);
   assert.equal(getAvailableTencentVoiceCandidates({ language: "zh", limit: 8 }).length, 8);
   const maleEnglish = getAvailableTencentVoiceCandidates({ language: "en", gender: "male" });
-  assert.ok(maleEnglish.length > 0 && maleEnglish.length <= 8);
+  assert.ok(maleEnglish.length > 0);
   assert.ok(maleEnglish.every((item) => item.gender === "male" && ["en", "zh-en"].includes(item.language)));
   const cantonese = getAvailableTencentVoiceCandidates({ language: "yue" });
   assert.deepEqual(cantonese.map((item) => item.voiceType).sort((a, b) => a - b), [101019, 404000]);

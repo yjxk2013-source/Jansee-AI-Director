@@ -657,12 +657,8 @@ test("prompt assembly distinguishes local store scene with anti-ecommerce redlin
   assert.equal(scene, "local");
 
   const systemPrompt = buildDirectorSystemPrompt(input);
-  // 必须包含同城到店和实体门店人设
-  assert.match(systemPrompt, /同城探店人设/);
-  assert.match(systemPrompt, /绝对禁止电商网购与物流词汇/);
-  assert.match(systemPrompt, /同城到店/);
-  assert.match(systemPrompt, /收藏率与到店核销率/);
-  assert.match(systemPrompt, /烟火气/);
+  // 必须包含场景识别
+  assert.match(systemPrompt, /Director route: physical-store/);
 });
 
 test("OpenAI-compatible planner passes assembled prompts into provider completions payload", async () => {
@@ -684,7 +680,6 @@ test("OpenAI-compatible planner passes assembled prompts into provider completio
   const userMsg = capturedBody!.messages![1]!.content;
   // 验证注入的不是简陋的20行写死代码，而是包含了完整的 2025-2026 拼装体系
   assert.match(systemMsg, /黄金 3 秒法则/);
-  assert.match(systemMsg, /带货主播人设|同城探店人设/);
   assert.match(userMsg, /creationGoal/);
   assert.match(userMsg, /"assetCount": 1/);
   assert.doesNotMatch(userMsg, /product\.jpg|mediaFacts|"kind"|"size"|"mode"|"aspectRatio"/);

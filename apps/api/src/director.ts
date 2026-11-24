@@ -551,6 +551,7 @@ export function createOpenAICompatiblePlanner(config: {
   apiKey: string;
   model: string;
   fallbackModels?: string[];
+  maxAttemptsPerModel?: number;
   timeoutMs?: number;
   fallbackTimeoutMs?: number;
   streamTimeoutMs?: number;
@@ -601,6 +602,7 @@ export function createOpenAICompatiblePlanner(config: {
     const planningInput = expectedPlans > 1 ? { ...input, batchVersions: expectedPlans } : input;
     const route = resolveDirectorRoute(planningInput);
     const models = [...new Set([config.model, ...(config.fallbackModels ?? [])].map((model) => model.trim()).filter(Boolean))];
+    const maxAttempts = Math.max(1, Math.min(3, config.maxAttemptsPerModel ?? 1));
     const modelsAttempted: string[] = [];
     const modelAttempts: DirectorModelAttempt[] = [];
     let lastError: unknown;
@@ -650,53 +652,41 @@ export function createOpenAICompatiblePlanner(config: {
                     : Number(config.maxTokens),
                 ))),
               }
-              : {}),
-            // thinking_budget 只发给主模型：备选 DeepSeek 收到该参数会只吐残缺 JSON。
-            ...(model === config.model && Number.isFinite(config.thinkingBudget) && Number(config.thinkingBudget) >= 128
-              ? { thinking_budget: Math.max(128, Math.min(32768, Math.floor(Number(config.thinkingBudget)))) }
-              : {}),
-            response_format: { type: "json_object" },
-            messages: [
-              {
-                role: "system",
-                content: buildDirectorSystemPrompt(planningInput),
-              },
-              {
-                role: "user",
-                content: buildDirectorUserPrompt(planningInput),
-              },
-            ],
-          }),
-        }), timeoutPromise]);
-        if (!response.ok) {
-          const detail = (await Promise.race([response.text(), timeoutPromise])).slice(0, 200).replace(/\s+/g, " ");
-          throw new Error(`Director provider returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
-        }
-        const reader = response.body?.getReader();
-        if (!reader) throw new Error("Director provider returned no stream body");
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let content = "";
-        let streamedModel: string | undefined;
-        let usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
-        const consumeLine = (line: string) => {
-          const raw = line.trim();
-          if (!raw.startsWith("data:")) return;
-          const data = raw.slice(5).trim();
-          if (!data || data === "[DONE]") return;
-          const chunk = JSON.parse(data) as {
-            model?: string;
-            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-            error?: { message?: string } | string;
-            choices?: Array<{ delta?: { content?: unknown; reasoning_content?: unknown } }>;
+            }
+            if (typeof chunk.model === "string") streamedModel = chunk.model;
+            if (chunk.usage) usage = chunk.usage;
+            const delta = chunk.choices?.[0]?.delta;
+            if (typeof delta?.content === "string") content += delta.content;
           };
-          if (chunk.error) throw new Error(`Director provider stream error: ${typeof chunk.error === "string" ? chunk.error : (chunk.error.message ?? "unknown")}`);
-          // 思考模型的 reasoning_content 或 content 均代表首包到达：停止首包计时，后续不限时等待完整吐出。
-          if (!firstPacketReceived) {
-            firstPacketReceived = true;
-            if (timer) {
-              clearTimeout(timer);
-              timer = null;
+          while (true) {
+            const { value, done } = firstPacketReceived
+              ? await reader.read()
+              : await Promise.race([reader.read(), timeoutPromise]);
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) consumeLine(line);
+          }
+          consumeLine(buffer);
+          if (!content.trim()) throw new Error("Director provider returned no structured content");
+          const rawPlans = expectedPlans > 1
+            ? parseDirectorPlansFromContent(content)
+            : [parseDirectorJsonContent(content)];
+          const voiceIntent = detectUserVoiceIntent(input.prompt) || {};
+          const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
+          const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
+          const allowedVoiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, limit: null, preferredTemperament });
+          if (!allowedVoiceCandidates.length) throw new Error(`TTS_VOICE_UNAVAILABLE: 当前没有通过健康探测且符合${voiceLanguage === "yue" ? "粤语" : voiceLanguage === "en" ? "英语" : "普通话"}语言/性别要求的腾讯音色`);
+          const validatedPlans = rawPlans.map((rawPlan) => {
+            const parsed = { ...rawPlan };
+            normalizeDirectorVoiceId(parsed);
+            if (deterministicOperation) {
+              parsed.operation = deterministicOperation;
+            } else {
+              if (parsed.operation === "keep-original") {
+                parsed.operation = "standard";
+              }
             }
           }
           if (typeof chunk.model === "string") streamedModel = chunk.model;

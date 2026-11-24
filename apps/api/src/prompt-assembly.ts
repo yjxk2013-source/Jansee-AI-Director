@@ -125,10 +125,10 @@ function buildVoiceInstructions(prompt: string, creationScene: CreationScene): s
   } else if (language === "en") {
     lines.push(`[英语语言硬约束]：用户明确指定英文/外语配音；${ENGLISH_VOICES?.stylePrompt || "必须使用地道英语"}。候选集只包含腾讯明确支持英语的音色。`);
   } else {
-    lines.push("[普通话语言约束]：本次使用腾讯明确支持普通话的健康音色候选。");
+    lines.push("[普通话语言约束]：本次使用腾讯明确支持普通话的健康音色候选全集。");
   }
   if (userIntent.explicitTemperament) {
-    lines.push(`[音色倾向]：用户表达了「${userIntent.explicitTemperament}」倾向；优先参考候选顺序，但仍由你结合场景、人设和内容决定最终音色。`);
+    lines.push(`[音色倾向]：用户表达了「${userIntent.explicitTemperament}」倾向；优先参考候选顺序，但仍由你结合场景与内容决定最终音色。`);
   }
 
   lines.push("[真实腾讯 TTS 完整音色池清单]：以下均为腾讯官方真实 VoiceType，且健康状态明确为 healthy。必须严格从下方清单中挑选最契合本次文案人设与情绪的 voice_id，必须原样输出数字 ID（严禁别名、旧 ID 或自造 ID）：");
@@ -189,7 +189,7 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     ],
     style: "从 [cut / slide_down] 中选 1 个填入",
     soundtrack: "匹配内容调性与情绪的 BGM 说明",
-    voice_id: "真实腾讯 TTS VoiceType 数字 ID（例如 403010、402001、404000、402000）",
+    voice_id: "从演员库选定的真实腾讯 VoiceType 数字 ID（例如 403010、402001、404000、402000 等）",
     speech_speed: 1.0,
     bgm_emotion: "从情绪池选 1 个",
     packaging: { intro: true, transition: true, subtitles: true, bgm: true, ending: true, cover: true, promotion: true },
