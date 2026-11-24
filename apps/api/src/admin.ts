@@ -302,6 +302,35 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOp
     }
   });
 
+  // 管理员手工调整用户积分：正数加、负数减，全部写入账本留痕。
+  app.post("/api/v1/admin/users/:userId/credits", async (request, reply) => {
+    const operator = await verifyAdminAuth(request, reply);
+    if (!operator) return;
+    if (!requireAdminOrigin(request, reply)) return;
+    if (!options.pool) return reply.code(503).send({ error: { code: "USER_ANALYTICS_UNAVAILABLE", message: "用户数据库未连接" } });
+    if (!options.billingStore?.adjustCredits) return reply.code(503).send({ error: { code: "CREDIT_ADJUSTMENT_UNAVAILABLE", message: "积分账本暂不可用" } });
+    const { userId } = request.params as { userId: string };
+    if (!validUuid(userId)) return reply.code(400).send({ error: { code: "INVALID_USER_ID", message: "用户编号无效" } });
+    const body = (request.body as { credits?: unknown; reason?: unknown } | undefined) ?? {};
+    const credits = Number(body.credits);
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (!Number.isSafeInteger(credits) || credits === 0 || Math.abs(credits) > 1_000_000) {
+      return reply.code(400).send({ error: { code: "INVALID_CREDIT_ADJUSTMENT", message: "调整数量必须是不为 0 的整数，单次上限 1,000,000" } });
+    }
+    if (!reason || reason.length > 300) return reply.code(400).send({ error: { code: "INVALID_ADJUSTMENT_REASON", message: "请填写 1–300 字的调整备注" } });
+    const user = await options.pool.query("SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL", [userId]);
+    if (!user.rows[0]) return reply.code(404).send({ error: { code: "USER_NOT_FOUND", message: "用户不存在" } });
+    try {
+      const wallet = await options.billingStore.adjustCredits(userId, credits, `管理员调整：${reason}`, operator.id);
+      return reply.send({
+        success: true, userId, credits,
+        availableCredits: wallet.availableCredits, frozenCredits: wallet.frozenCredits,
+      });
+    } catch (error) {
+      return reply.code(400).send({ error: { code: "CREDIT_ADJUSTMENT_FAILED", message: error instanceof Error ? error.message : "积分调整失败" } });
+    }
+  });
+
   app.get("/api/v1/admin/overview", async (request, reply) => {
     const user = await verifyAdminAuth(request, reply);
     if (!user) return;

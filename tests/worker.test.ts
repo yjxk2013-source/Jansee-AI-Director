@@ -765,6 +765,17 @@ test("worker composes fixed-duration slices into one complete video deliverable"
       directorPlan,
     });
 
+    // 模拟 LLM 经过意图分析后，向执行层输出的结构化切片与分发决策
+    const customPlanner: DirectorPlanner = {
+      async createPlan(input) {
+        const base = await createHeuristicDirectorPlanner().createPlan(input);
+        return { ...base, operation: "video-slice", sliceSeconds: 5 };
+      },
+      async createPlans(input) {
+        return [await this.createPlan(input)];
+      },
+    };
+
     const success = await processJob(job, {
       storage: h.storage,
       renderer: h.renderer,
