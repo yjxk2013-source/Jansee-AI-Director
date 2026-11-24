@@ -17,6 +17,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import ffmpegStatic from 'ffmpeg-static';
 import { buildAiMetaTags } from '@jansee/subtitle-kit/aiBadge.js';
 import { renderImageFilm, prepareImageFilm } from '@jansee/visual-engine-v4/imageFilm';
@@ -42,15 +43,25 @@ const PRESET_OVERRIDE = process.env.IMAGE_FILM_PRESET || 'veryfast';
 /* 同一任务重出同一风格：seed 由 taskId 派生（FNV-1a）——实现在 @jansee/ending-kit，
    视频配音链路用同一颗种子抽同一款结尾卡，两边不许各写一套。 */
 
+let cachedSilencePath = null;
+
 /* 静音占位：音轨输入索引 = 镜索引，一一对应，缺一镜会让后面全部错位。
-   生成一段极短静音顶住索引，时间上被 atrim 裁掉，不影响成片。 */
+   生成一段极短静音顶住索引，时间上被 atrim 裁掉，不影响成片。
+   优化：首次生成后在内存/磁盘复用模板，避免重复调用子进程 */
 function synthesizeSilence(outPath) {
+  if (cachedSilencePath && existsSync(cachedSilencePath)) {
+    try {
+      copyFileSync(cachedSilencePath, outPath);
+      return;
+    } catch {}
+  }
   const r = spawnSync(ffmpegStatic, [
     '-y', '-hide_banner', '-loglevel', 'error',
     '-f', 'lavfi', '-i', `anullsrc=r=24000:cl=mono`,
     '-t', String(SILENT_SEC), '-q:a', '9', outPath,
   ], { timeout: 15000 });
   if (r.status !== 0) throw new Error(`静音占位生成失败：${String(r.stderr || '').slice(0, 200)}`);
+  cachedSilencePath = outPath;
 }
 
 /** 全片语速钳制：导演层已兜底，包边界再钳一次（0.85~1.25，防 atempo 失真）；缺省 1 零回归 */

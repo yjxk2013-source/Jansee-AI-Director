@@ -814,3 +814,48 @@ test("extractJsonFromLlmOutput resiliently extracts structured JSON across reaso
   const truncated = extractJsonFromLlmOutput('{"title": "修补闭合"');
   assert.equal(truncated.title, "修补闭合");
 });
+
+test("natural language video cutting and concat parse deterministically without LLM tokens", () => {
+  // 1. 测试时间段提取："把这段视频的3-12秒 18-32秒帮我切出来"
+  const text1 = "把这段视频的3-12秒 18-32秒帮我切出来";
+  const ranges1 = parseCustomTimeRanges(text1);
+  assert.deepEqual(ranges1, [
+    { start: 3, end: 12 },
+    { start: 18, end: 32 },
+  ]);
+
+  // 2. 混合格式测试："帮我剪第5秒到第20秒、以及 01:10-01:45"
+  const text2 = "帮我剪第5秒到第20秒、以及 01:10-01:45";
+  const ranges2 = parseCustomTimeRanges(text2);
+  assert.deepEqual(ranges2, [
+    { start: 70, end: 105 },
+    { start: 5, end: 20 },
+  ]);
+
+  // 3. 测试纯合并意图："把这几段视频帮我合并成一段长视频"
+  const text3 = "把这几段视频帮我合并成一段长视频";
+  assert.equal(isDirectConcatRequest(text3), true);
+  assert.equal(resolveDeterministicOperation("storyboard", text3), "keep-original");
+
+  // 4. 自然语言切片无需 LLM，直接返回确定性操作
+  assert.equal(resolveDeterministicOperation("video-dub", text1), "video-slice");
+
+  // 5. 切割后合并成一段长视频意图
+  const text4 = "把3-12秒和18-32秒切出来并合并成一段视频";
+  assert.equal(shouldConcatTimeRanges(text4), true);
+  assert.equal(resolveDeterministicOperation("video-dub", text4), "video-slice");
+
+  // 6. 口播与 ASR 自然语言原声意图（消语气词、去停顿、原声直出）
+  const text5 = "帮我把口播里的嗯啊语气词和停顿全删掉，保留我的原声";
+  assert.equal(resolveDeterministicOperation("video-dub", text5), "keep-original");
+
+  const text6 = "不用AI配音，原汁原味原音直出，自动生成字幕";
+  assert.equal(resolveDeterministicOperation("video-dub", text6), "keep-original");
+
+  // 7. 首页显式勾选「一句话剪辑」(quick-cut) 强制 0-LLM 直出
+  const quickCutPrompt = "[User-selected creation scene: quick-cut.]\n把这段视频做下处理";
+  assert.equal(resolveDeterministicOperation("video-dub", quickCutPrompt), "keep-original");
+
+  const quickCutSlicePrompt = "[User-selected creation scene: quick-cut.]\n截取前30秒";
+  assert.equal(resolveDeterministicOperation("video-dub", quickCutSlicePrompt), "video-slice");
+});

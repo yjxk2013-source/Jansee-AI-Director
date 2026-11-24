@@ -176,7 +176,11 @@ const KEEP_ORIGINAL_TERMS = [
 ];
 
 function isKeepOriginalRequest(prompt: string): boolean {
-  return KEEP_ORIGINAL_TERMS.some((term) => prompt.includes(term));
+  if (explicitlyDisabled(prompt, "保留原声|原声直出|用我的声音|不用配音")) return false;
+  return KEEP_ORIGINAL_TERMS.some((term) => prompt.includes(term)) ||
+    /(?:保留|用|只要).{0,4}(?:原声|自己的声音|原音|原片声音)/.test(prompt) ||
+    /(?:不用|不需要|不要|别用).{0,4}(?:配音|AI配音|机器配音|TTS)/.test(prompt) ||
+    /(?:删|去|消除|剔除|剪掉).{0,4}(?:语气词|卡顿|停顿|空白|废话|口误|嗯啊)/.test(prompt);
 }
 
 function parseChineseNumber(value: string): number {
@@ -189,6 +193,42 @@ function parseChineseNumber(value: string): number {
     else current = digits[char] ?? 0;
   }
   return total + current;
+}
+
+export function parseCustomTimeRanges(prompt: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  // 匹配类似 "3-12秒", "3到12秒", "3~12s", "第3-12秒", "0:03-0:12", "01:20至02:30"
+  // 1. 分:秒 格式匹配
+  const timestampRegex = /(?:([0-9]{1,2}):([0-9]{2}))\s*[-~到至与和、,，\s]+\s*(?:([0-9]{1,2}):([0-9]{2}))/g;
+  let match: RegExpExecArray | null;
+  while ((match = timestampRegex.exec(prompt)) !== null) {
+    const start = parseInt(match[1]!, 10) * 60 + parseInt(match[2]!, 10);
+    const end = parseInt(match[3]!, 10) * 60 + parseInt(match[4]!, 10);
+    if (end > start) {
+      ranges.push({ start, end });
+    }
+  }
+
+  // 2. 秒数区间匹配，如 "3-12秒", "18-32秒", "3到12s", "3~12" (当提示词带有秒/切出/剪出等上下文时)
+  const secondRangeRegex = /(?:第)?\s*([0-9]{1,4})\s*(?:秒|s)?\s*[-~到至与和、,，\s]+\s*(?:第)?\s*([0-9]{1,4})\s*(?:秒|s)/gi;
+  while ((match = secondRangeRegex.exec(prompt)) !== null) {
+    const start = parseInt(match[1]!, 10);
+    const end = parseInt(match[2]!, 10);
+    if (end > start && !ranges.some((r) => r.start === start && r.end === end)) {
+      ranges.push({ start, end });
+    }
+  }
+
+  return ranges;
+}
+
+export function isDirectConcatRequest(prompt: string): boolean {
+  return /(?:合并|拼起来|拼接|连成一段|串起来|直接拼|合在一起|接起来|缝合)/.test(prompt) &&
+    !explicitlyDisabled(prompt, "合并|拼接|拼起来");
+}
+
+export function shouldConcatTimeRanges(prompt: string): boolean {
+  return /(?:合并|拼起来|连成|连在一起|串成|接成一段|合为一段|整合成)/.test(prompt);
 }
 
 function parseSliceSeconds(prompt: string): number {
@@ -210,6 +250,7 @@ function parseSliceSeconds(prompt: string): number {
  */
 export function resolveDeterministicOperation(mode: DirectorPlanResolvedInput["mode"], prompt: string): "video-slice" | "keep-original" | null {
   if (mode === "video-dub" && isKeepOriginalRequest(prompt)) return "keep-original";
+  if (mode === "storyboard" && isDirectConcatRequest(prompt)) return "keep-original";
   return null;
 }
 

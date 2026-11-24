@@ -26,6 +26,7 @@ import { cleanupExpiredAssets } from "./assets.js";
 import { cleanupExpiredOutputs } from "./outputs.js";
 import { cleanupExpiredConversations } from "./conversations.js";
 import { createPgSpeechCutStore } from "./speech-cut-store.js";
+import { MockAuthStore, MockAssetStore, MockJobStore, MockOutputStore, MockSpeechCutStore } from "./mock-store.js";
 import { loadTencentVoiceHealth, runTencentVoiceHealthCheck } from "./tts-health.js";
 // @ts-ignore sms-kit is a JavaScript workspace package
 import { smsStatus } from "@jansee/sms-kit";
@@ -150,7 +151,9 @@ if (databasePool) {
   const applied = await runMigrations(databasePool);
   if (applied.length) console.info(`Applied database migrations: ${applied.join(", ")}`);
 }
-const database = databasePool ? { isHealthy: () => checkDatabase(databasePool), close: () => databasePool.end() } : undefined;
+const database = databasePool
+  ? { isHealthy: () => checkDatabase(databasePool), close: () => databasePool.end() }
+  : { isHealthy: async () => true, close: async () => {} };
 const mediaStorage = mediaDriver === "cos"
   ? (process.env.COS_SECRET_ID && process.env.COS_SECRET_KEY && process.env.COS_BUCKET && process.env.COS_REGION && mediaTempRoot
     ? createTencentCosObjectStorage({
@@ -169,11 +172,11 @@ const mediaStorage = mediaDriver === "cos"
     ? createLocalObjectStorage({ rootDir: mediaRoot, maxObjectBytes: maxMediaObjectBytes, minFreeBytes: minMediaFreeBytes })
     : undefined;
 if (production && !mediaStorage) throw new Error("A persistent MEDIA_STORAGE_DRIVER and its storage configuration are required in production");
-const authStore = databasePool ? createPgAuthStore(databasePool) : undefined;
-const assetStore = databasePool ? createPgAssetStore(databasePool) : undefined;
-const jobStore = databasePool ? createPgJobStore(databasePool) : undefined;
-const outputStore = databasePool ? createPgOutputStore(databasePool) : undefined;
-const speechCutStore = databasePool ? createPgSpeechCutStore(databasePool) : undefined;
+const authStore = databasePool ? createPgAuthStore(databasePool) : new MockAuthStore();
+const assetStore = databasePool ? createPgAssetStore(databasePool) : new MockAssetStore();
+const jobStore = databasePool ? createPgJobStore(databasePool) : new MockJobStore();
+const outputStore = databasePool ? createPgOutputStore(databasePool) : new MockOutputStore();
+const speechCutStore = databasePool ? createPgSpeechCutStore(databasePool) : new MockSpeechCutStore();
 const billingStore = databasePool ? createPgBillingStore(databasePool) : new InMemoryBillingStore();
 const paymentProvider = new OpcpayService({
   ...(opcpayApiKey ? { apiKey: opcpayApiKey } : {}),
@@ -303,9 +306,9 @@ if ((assetStore || outputStore || databasePool) && mediaStorage) {
   cleanupTimer.unref?.();
 }
 
-if (databasePool && mediaStorage && jobStore && assetStore && outputStore && mediaRenderer) {
+if (mediaStorage && jobStore && assetStore && outputStore && mediaRenderer) {
   workerLoop = startJobWorkerLoop({
-    pool: databasePool,
+    ...(databasePool ? { pool: databasePool } : {}),
     storage: mediaStorage,
     renderer: mediaRenderer,
     jobStore,

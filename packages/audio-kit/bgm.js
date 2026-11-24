@@ -258,9 +258,13 @@ export async function pickBgmByPriorityChain(folderPriority = []) {
   return null;
 }
 
-// 列出曲库根目录下全部情绪文件夹（排除音效目录 *_sfx），供导演情绪名白名单校验与兜底顺延
+// 内存缓存目录曲目清单，消除磁盘 IO 重复读取
+const _tracksCache = new Map();
 const _SFX_DIR_RE = /_sfx$/i;
+let _foldersCache = null;
+
 async function listBgmEmotionFolders() {
+  if (_foldersCache) return _foldersCache;
   let entries = [];
   try {
     entries = await fs.readdir(BGM_ROOT, { withFileTypes: true });
@@ -268,14 +272,18 @@ async function listBgmEmotionFolders() {
     console.warn(`[bgm] 读取曲库根目录失败：${e.message}`);
     return [];
   }
-  return entries
+  _foldersCache = entries
     .filter((d) => d.isDirectory() && !_SFX_DIR_RE.test(d.name))
     .map((d) => d.name)
     .sort();
+  return _foldersCache;
 }
 
 // 读取某情绪文件夹里的 mp3 曲目（generic 为通用兜底曲库：跨情绪精选曲，直接全量取用）
 async function listTracks(folder) {
+  if (_tracksCache.has(folder)) {
+    return _tracksCache.get(folder);
+  }
   const dir = path.join(BGM_ROOT, folder);
   let names = [];
   try {
@@ -284,7 +292,9 @@ async function listTracks(folder) {
     console.warn(`[bgm] 读取 ${folder} 目录失败：${e.message}`);
     return [];
   }
-  return names.filter((f) => /\.mp3$/i.test(f)).sort();
+  const filtered = names.filter((f) => /\.mp3$/i.test(f)).sort();
+  _tracksCache.set(folder, filtered);
+  return filtered;
 }
 
 // 两段式音量滤镜（人声区间 duckVol 不抢戏，其余 baseVol 垫底）——供所有本地配乐入口复用
