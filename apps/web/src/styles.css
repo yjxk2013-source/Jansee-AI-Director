@@ -11583,6 +11583,10 @@ body,
   overflow: hidden;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
   animation: filmstrip-fadein 0.25s ease-out;
+  /* 高度锁定为成片载入标准高度，确保制作到成片交付全流程高度恒定无跳动 */
+  min-height: 540px;
+  display: flex;
+  flex-direction: column;
 }
 
 @keyframes filmstrip-fadein {
