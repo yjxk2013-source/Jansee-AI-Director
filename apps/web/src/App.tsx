@@ -618,6 +618,17 @@ function ClientApp() {
   const activeMessages = conversations.find((c) => c.id === activeConversationId)?.messages ?? [];
   const isEmpty = activeMessages.length === 0;
 
+  // 关闭浏览器默认的滚动恢复，确保移动端刷新时直接由工作台逻辑精准定位到最新卡片，不被浏览器强制还原到顶部
+  useEffect(() => {
+    if (typeof window !== "undefined" && "scrollRestoration" in window.history) {
+      try {
+        window.history.scrollRestoration = "manual";
+      } catch {
+        // 忽略非标环境异常
+      }
+    }
+  }, []);
+
   // 打开或切到某个对话，以及首次云端历史同步完成时，定位到最新一张工作台卡片。
   useLayoutEffect(() => {
     const stage = chatStageRef.current;
@@ -628,14 +639,13 @@ function ClientApp() {
 
     const performScroll = () => {
       if (userInteracted || cancelled) return;
-      // 优先聚焦最后一张最新的工作台卡片，使最新卡片完整展示在可视区域内
+      // 优先聚焦最后一张最新、最下方的工作台卡片，使最新卡片完整展示在可视区域内
       const cards = stage.querySelectorAll<HTMLElement>(".workbench-card");
       const latestCard = cards.length > 0 ? cards[cards.length - 1] : null;
       if (latestCard) {
         latestCard.scrollIntoView({ block: "end", inline: "nearest" });
-      } else {
-        stage.scrollTop = stage.scrollHeight;
       }
+      stage.scrollTop = stage.scrollHeight;
     };
 
     // 1. 立即执行一次（保证初次渲染无白帧）

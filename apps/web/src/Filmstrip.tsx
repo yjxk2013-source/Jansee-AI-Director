@@ -165,8 +165,12 @@ function useDarkroomDevelopingState(
   );
 }
 
-/** 单镜台词：未揭示时保持“构思中”占位；揭示后逐字打出。独立组件以满足 hooks 规则。 */
-function ScriptLine({ text, active }: { text: string; active: boolean }) {
+/** 单镜台词：未揭示时保持“构思中”占位；制作中揭示后逐字打出；已成片直接全显，杜绝无效定时器与重排。 */
+function ScriptLine({ text, active, settled }: { text: string; active: boolean; settled?: boolean }) {
+  if (settled) {
+    if (!text) return null;
+    return <span>“{text}”</span>;
+  }
   const { shown, typing } = useTypewriter(text, active, 26);
   if (!text) return <span className="filmstrip-script-placeholder">台词执笔构思中…</span>;
   if (!active) return <span className="filmstrip-script-placeholder">台词执笔构思中…</span>;
@@ -192,13 +196,13 @@ export function Filmstrip({
 
   const status = message.jobStatus;
   const progress = typeof message.jobProgress === "number" ? message.jobProgress : 0;
+  const settled = Boolean(message.jobWorkId) || status === "quality-check" || status === "completed";
   const revealed = useRevealCount(total, hasPlan, status, progress);
 
   const concept = typeof plan?.concept === "string" ? plan.concept.trim() : "";
-  const { shown: conceptShown, typing: conceptTyping } = useTypewriter(concept, hasPlan, 42);
+  const { shown: conceptShown, typing: conceptTyping } = useTypewriter(concept, hasPlan && !settled, 42);
 
   const bgmText = bgmLabel(plan?.bgm_emotion);
-  const settled = Boolean(message.jobWorkId) || status === "quality-check" || status === "completed";
   const darkroom = useDarkroomDevelopingState(status, progress, settled);
 
   // 首镜素材底片或封面：用于暗房物理透明度显影
@@ -244,7 +248,7 @@ export function Filmstrip({
         <div className="filmstrip-concept">
           <span className="filmstrip-concept-label">导演阐述</span>
           <span className="filmstrip-concept-text">
-            {conceptShown}{conceptTyping && <span className="typewriter-cursor" aria-hidden="true" />}
+            {settled ? concept : conceptShown}{!settled && conceptTyping && <span className="typewriter-cursor" aria-hidden="true" />}
           </span>
         </div>
       )}
@@ -282,7 +286,7 @@ export function Filmstrip({
                     </div>
                   )}
                   <div className="filmstrip-script-text">
-                    <ScriptLine text={speech} active={frameRevealed} />
+                    <ScriptLine text={speech} active={frameRevealed} settled={settled} />
                   </div>
                 </div>
               </div>

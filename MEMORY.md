@@ -1,11 +1,13 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
-> **2026-11-24 移动端定位最新工作台卡片与成片交付秒开零黑屏修复（分支 `fix/mobile-latest-card-pin-and-video-blackscreen`；已验证；提交 `35f69e3`）**：
-> 1. **移动端定位最新工作台卡片根治**：
->    - **精准聚焦最新工作台卡片**：[App.tsx](file:///f:/Jansee-v4/apps/web/src/App.tsx) 的定位逻辑不再仅靠模糊的 `stage.scrollTop = stage.scrollHeight`，改为通过 `stage.querySelectorAll('.workbench-card')` 精准定位至最后一张最新工作台卡片 `latestCard.scrollIntoView({ block: 'end', inline: 'nearest' })`，确保最新卡片的监视屏与主体完整落入可视视口；
+> **2026-11-24 移动端定位最新工作台卡片与成片交付秒开零黑屏修复（分支 `fix/mobile-latest-card-pin-and-video-blackscreen`；已验证；提交 `35f69e3` / `c84e1b7`）**：
+> 1. **移动端定位最新工作台卡片根治与零上翻**：
+>    - **关闭浏览器滚动恢复（`scrollRestoration = 'manual'`）**：[App.tsx](file:///f:/Jansee-v4/apps/web/src/App.tsx) 在挂载时强制禁用浏览器历史滚动位置恢复，杜绝手机端刷新后被浏览器擅自拉回页面顶部的痛点；
+>    - **精准聚焦最新工作台卡片双重锁定**：`stage.querySelectorAll('.workbench-card')` 先执行 `latestCard.scrollIntoView({ block: 'end', inline: 'nearest' })`，再执行 `stage.scrollTop = stage.scrollHeight`，确保视口稳稳落在最新卡片的最下方与核心监视区域；
+>    - **已成片卡片彻底关闭打字机动效**：[Filmstrip.tsx](file:///f:/Jansee-v4/apps/web/src/Filmstrip.tsx) 在成片交付后（`settled === true`）彻底关闭导演阐述与台词的打字机动效，所有历史成片直接以静态文本 100% 呈现，清除一切无效的每 26ms/42ms 打字定时器，从根本上消灭了文本逐字增加引起的卡片高度持续微变；
 >    - **覆盖开屏遮罩与异步排版沉降期**：针对移动端开屏 Splash（1.2s）、云端首次同步以及素材图片/视频封面异步加载撑开高度的时间差，设置 `[64, 200, 500, 1250, 1600]` 毫秒有界校准序列（1250ms 紧扣 Splash 淡出瞬间，1600ms 彻底收尾，之后 0 任何持续监听与额外开销）；
 >    - **用户手势绝对优先（触摸中断机制）**：挂载 `touchstart` 与 `wheel` 事件监听，用户一旦主动触摸屏幕或向上滚动翻阅历史卡片，立即将 `userInteracted` 标记为 true，后续所有自动校准瞬时静默失效，彻底杜绝与用户手动滑动打架；
->    - **根除滚动锚定（Scroll Anchoring）自激微上滑**：[styles.css](file:///f:/Jansee-v4/apps/web/src/styles.css) 在 `.chat-stage` 与 `.chat-stage-active` 将 `overflow-anchor` 设为 `none`，杜绝卡片内打字机台词推进或显影定时器更新时浏览器自动锚定引起的“持续微上滑/抖动”视觉错觉。
+>    - **根除滚动锚定（Scroll Anchoring）自激微上滑**：[styles.css](file:///f:/Jansee-v4/apps/web/src/styles.css) 在 `.chat-stage` 与 `.chat-stage-active` 将 `overflow-anchor` 设为 `none`，杜绝卡片内微变时浏览器自动锚定引起的“持续微上滑/抖动”视觉错觉。
 > 2. **成片定影交付秒开零黑屏根治**：
 >    - **首镜素材底图无缝托底**：[JobDeliveryVideoPlayer.tsx](file:///f:/Jansee-v4/apps/web/src/components/video/JobDeliveryVideoPlayer.tsx) 与 [types/client.ts](file:///f:/Jansee-v4/apps/web/src/types/client.ts) 新增 `fallbackCoverUrl` 参数，[Filmstrip.tsx](file:///f:/Jansee-v4/apps/web/src/Filmstrip.tsx) 在任务定影交付时将暗房首镜底图透传给播放器；在异步的 `/api/v1/works/:id/cover` 接口加载前，直接以首镜素材图作为无缝封面底图，消除暗房显影切成片播放器时的黑屏真空期；
 >    - **预加载恢复为 `preload="metadata"`**：将未激活状态下播放器的预加载由 `"none"` 恢复为 `"metadata"`（仅下载几十 KB 头信息，不消耗视频分片流量），浏览器提前就绪首帧画面并解析视频规格尺寸，用户点击播放时立刻起播，不再经历 3~5 秒冷建立黑屏。
