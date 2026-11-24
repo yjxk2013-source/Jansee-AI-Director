@@ -203,7 +203,7 @@ export function RechargePanel({
           <span>当前余额</span>
           <strong>{credits !== null ? credits.toLocaleString() : "—"}</strong>
           <span>积分</span>
-          <small>带货视频、门店获客每生成 1 条成片消耗 200 积分；个人创作与一句话剪辑免费</small>
+          <small>带货视频、门店获客每生成 1 条成片消耗 200 积分；个人创作免费</small>
           {membership?.active && (
             <small className="credit-membership-status">
               当前会员：{membership.tierId.toUpperCase()} · 到期{" "}

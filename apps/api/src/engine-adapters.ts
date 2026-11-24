@@ -2,7 +2,7 @@ import path from "node:path";
 import { access } from "node:fs/promises";
 import { createProductionEngineRegistry, type ProductionEngine } from "./engine-registry.js";
 // @ts-expect-error workspace package is JavaScript with runtime exports
-import { composeStoryboard, runKeepOriginalAsr } from "@jansee/video-creator";
+import { composeStoryboard } from "@jansee/video-creator";
 // @ts-expect-error video-creator exposes its reusable fixed-interval slicer
 import { prepareSlicer, videoDurationSec } from "@jansee/video-creator/video/slicer.js";
 // @ts-expect-error workspace package is JavaScript with runtime exports
@@ -193,22 +193,9 @@ const storyboardEngine: ProductionEngine = {
       };
     }
 
-    // 原声路径使用本地 Whisper；Whisper 不可用时保留原声继续出片，但绝不伪造字幕。
-    // 在 TTS 配音模式下（isTtsMode 为 true），字幕直接由旁白台词均摊生成，无需也严禁对素材调用本地 Whisper。
+    // 全量纯 AI 配音体系：字幕直接由 TTS 旁白均摊对齐生成，彻底卸载本地 Whisper 算力与模型依赖。
     const subtitlesEnabled = packagingEnabled(packaging.subtitles, context.prompt, "字幕");
-    const subtitles = (!subtitlesEnabled || isTtsMode)
-      ? shots.map(() => ({ words: [], deleted: [], finalText: "" }))
-      : await Promise.all(shots.map(async (shot, index) => {
-          try {
-            const asr = await runKeepOriginalAsr(shot.file, path.join(context.taskDir, `asr-${index + 1}`));
-            return { words: asr.words, deleted: [], finalText: asr.text };
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            console.warn("[jansee-director] local ASR unavailable; original audio will be preserved without captions for shot", index + 1, message);
-            warnings.push(`ASR_UNAVAILABLE_SHOT_${index + 1}: ${message.slice(0, 180)}`);
-            return { words: [], deleted: [], finalText: "" };
-          }
-        }));
+    const subtitles = shots.map(() => ({ words: [], deleted: [], finalText: "" }));
 
     const emotion = String(plan.bgm_emotion || "warm");
     let bgmPath = "";

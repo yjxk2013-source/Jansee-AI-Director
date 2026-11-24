@@ -112,10 +112,6 @@ const whisperCli = process.env.JX_WHISPER_CLI;
 const whisperModel = process.env.JX_WHISPER_MODEL;
 const materialsRoot = process.env.JX_MATERIALS_ROOT;
 if (production) {
-  if (!whisperCli || !existsSync(whisperCli)) throw new Error("A Linux JX_WHISPER_CLI binary must be provisioned for production speech-cut");
-  try { accessSync(whisperCli, constants.X_OK); }
-  catch { throw new Error("JX_WHISPER_CLI must be executable in the production container"); }
-  if (!whisperModel || !existsSync(whisperModel)) throw new Error("JX_WHISPER_MODEL must be provisioned for production speech-cut");
   if (!materialsRoot || !existsSync(materialsRoot)) throw new Error("JX_MATERIALS_ROOT must exist in production for commercial media assets");
 }
 const opcpayApiKey = process.env.OPCPAY_API_KEY ?? process.env.opcpay_api_key;

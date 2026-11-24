@@ -417,7 +417,7 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
 
         const isKeepOriginal = plan.operation === "keep-original" || plan.keepOriginalAudio === true;
         const directorRoleLine = isKeepOriginal
-          ? "原声模式：保留原片人声与环境音，本地 Whisper 提取台词"
+          ? "原声模式：保留原片环境音，AI 配乐重构"
           : (plan.voice_id ? "导演选定音色：" + plan.voice_id : null);
         const planSite = (plan as Record<string, unknown>).site;
         const planList = [

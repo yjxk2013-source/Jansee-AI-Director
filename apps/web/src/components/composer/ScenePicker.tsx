@@ -68,17 +68,6 @@ export function ScenePicker({
         >
           个人创作 <span className="creation-scene-free-label" title="免费" aria-label="免费">免</span>
         </button>
-        <button
-          type="button"
-          className={creationScene === "quick-cut" ? "is-selected" : ""}
-          aria-pressed={creationScene === "quick-cut"}
-          onClick={() => {
-            setCreationScene("quick-cut");
-            onSceneChange();
-          }}
-        >
-          一句话剪辑 <span className="creation-scene-free-label" title="免费" aria-label="免费">免</span>
-        </button>
       </div>
     </div>
   );
