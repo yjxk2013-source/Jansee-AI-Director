@@ -120,11 +120,11 @@ export function revealFromTime(total: number, elapsedMs: number, reducedMotion: 
 }
 
 /**
- * 暗房 35 秒平滑显影引擎：
- * - 0 ~ 5s: 轮廓微光显影 (5% -> 25%)
- * - 5 ~ 28s: 细节平顺显影 (25% -> 88%)
- * - 28 ~ 35s: 渐近饱和定影态 (88% -> 95%)
- * - > 35s: 平稳等待成片 (95%)，提示质检定影中
+ * 暗房平滑显影引擎（延长至 60 秒平滑曲线，适配复杂视频分镜渲染）：
+ * - 0 ~ 8s: 轮廓微光显影 (0% -> 25%)
+ * - 8 ~ 45s: 细节平顺显影 (25% -> 88%)
+ * - 45 ~ 60s: 渐近饱和定影态 (88% -> 95%)
+ * - > 60s: 平稳等待成片 (95%)，提示质检定影中
  * - 若 settled 或 status 为 completed: 瞬时拉满至 100% 亮屏定影
  */
 export function calculateDarkroomDeveloping(
@@ -146,21 +146,21 @@ export function calculateDarkroomDeveloping(
     };
   }
 
-  // 2. 纯 35 秒平滑演进曲线（完全屏蔽真实进度跳变，0~35秒从 0% 平滑过渡至 95%）
+  // 2. 纯 60 秒平滑演进曲线（完全屏蔽真实进度跳变，0~60秒从 0% 平滑过渡至 95%）
   let timeProgress = 0;
   if (elapsedMs <= 0) {
     timeProgress = 0;
-  } else if (elapsedMs <= 5000) {
-    // 0 ~ 5 秒：0% -> 25% 轮廓显影
-    timeProgress = (elapsedMs / 5000) * 25;
-  } else if (elapsedMs <= 28000) {
-    // 5 ~ 28 秒：25% -> 88% 色彩与细节显影
-    timeProgress = 25 + ((elapsedMs - 5000) / 23000) * 63;
-  } else if (elapsedMs <= 35000) {
-    // 28 ~ 35 秒：88% -> 95% 饱和定影收敛
-    timeProgress = 88 + ((elapsedMs - 28000) / 7000) * 7;
+  } else if (elapsedMs <= 8000) {
+    // 0 ~ 8 秒：0% -> 25% 轮廓显影
+    timeProgress = (elapsedMs / 8000) * 25;
+  } else if (elapsedMs <= 45000) {
+    // 8 ~ 45 秒：25% -> 88% 色彩与细节显影
+    timeProgress = 25 + ((elapsedMs - 8000) / 37000) * 63;
+  } else if (elapsedMs <= 60000) {
+    // 45 ~ 60 秒：88% -> 95% 饱和定影收敛
+    timeProgress = 88 + ((elapsedMs - 45000) / 15000) * 7;
   } else {
-    // 超过 35 秒：滞后时平稳保持在 95% 软着陆，等待成片到达
+    // 超过 60 秒：滞后时平稳保持在 95% 软着陆，等待成片到达
     timeProgress = 95;
   }
 
@@ -169,13 +169,13 @@ export function calculateDarkroomDeveloping(
   const opacity = Math.max(0, Math.min(1.0, effectiveProgress / 100));
 
   let label = `暗房多轨显影中 (${Math.round(effectiveProgress)}%)`;
-  if (status === "queued") {
+  if (status === "queued" && effectiveProgress <= 10) {
     label = "排队调度中…";
-  } else if (status === "inspecting") {
+  } else if (status === "inspecting" && effectiveProgress <= 25) {
     label = "素材底片校验中…";
-  } else if (status === "planning") {
+  } else if (status === "planning" && effectiveProgress <= 45) {
     label = "导演分镜执笔中…";
-  } else if (status === "quality-check" || elapsedMs >= 35000 || effectiveProgress >= 93) {
+  } else if (status === "quality-check" || elapsedMs >= 60000 || effectiveProgress >= 93) {
     label = "底片显影完成 · 画质质检定影中…";
   }
 

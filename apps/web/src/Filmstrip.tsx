@@ -202,9 +202,12 @@ export function Filmstrip({
   const darkroom = useDarkroomDevelopingState(status, progress, settled);
 
   // 首镜素材底片或封面：用于暗房物理透明度显影
-  const firstAtt = attachments[0];
+  const firstAtt = attachments.find((att) => {
+    const raw = att as Record<string, unknown>;
+    return Boolean(raw.localPreviewUrl || (typeof raw.previewUrl === "string" && raw.previewUrl.startsWith("data:image/")) || raw.assetId || raw.previewUrl || raw.url);
+  }) || attachments[0];
   const developingCoverUrl = firstAtt
-    ? filmstripPreviewUrl(firstAtt as { assetId?: string; previewUrl?: string; url?: string })
+    ? filmstripPreviewUrl(firstAtt as { assetId?: string; previewUrl?: string; url?: string; localPreviewUrl?: string })
     : (message.jobWorkId ? `/api/v1/works/${message.jobWorkId}/cover` : undefined);
 
   const scene = message.creationScene ?? fallbackScene;

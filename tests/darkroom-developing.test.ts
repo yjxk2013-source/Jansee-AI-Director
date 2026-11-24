@@ -9,35 +9,35 @@ test("暗房平滑显影: 0秒初始状态从0%完全黑暗微光开始", () => 
   assert.match(result.label, /暗房多轨显影中/);
 });
 
-test("暗房平滑显影: 前5秒轮廓显影平滑至25%", () => {
-  const result = calculateDarkroomDeveloping(5000, 0, false, "rendering");
+test("暗房平滑显影: 前8秒轮廓显影平滑至25%", () => {
+  const result = calculateDarkroomDeveloping(8000, 0, false, "rendering");
   assert.equal(result.progress, 25);
   assert.ok(result.opacity >= 0.24 && result.opacity <= 0.26);
 });
 
-test("暗房平滑显影: 28秒细节显影平滑至88%", () => {
-  const result = calculateDarkroomDeveloping(28000, 0, false, "rendering");
+test("暗房平滑显影: 45秒细节显影平滑至88%", () => {
+  const result = calculateDarkroomDeveloping(45000, 0, false, "rendering");
   assert.equal(result.progress, 88);
   assert.ok(result.opacity >= 0.87 && result.opacity <= 0.89);
 });
 
-test("暗房平滑显影: 35秒渐近至95%饱和定影态", () => {
-  const result = calculateDarkroomDeveloping(35000, 0, false, "rendering");
+test("暗房平滑显影: 60秒渐近至95%饱和定影态", () => {
+  const result = calculateDarkroomDeveloping(60000, 0, false, "rendering");
   assert.equal(result.progress, 95);
   assert.ok(result.opacity >= 0.94 && result.opacity <= 0.96);
   assert.match(result.label, /底片显影完成 · 画质质检定影中/);
 });
 
-test("暗房平滑显影: 滞后超过35秒时在95%平稳软着陆等待成片", () => {
-  const result = calculateDarkroomDeveloping(45000, 0, false, "rendering");
+test("暗房平滑显影: 滞后超过60秒时在95%平稳软着陆等待成片", () => {
+  const result = calculateDarkroomDeveloping(70000, 0, false, "rendering");
   assert.equal(result.progress, 95);
   assert.ok(result.opacity >= 0.94 && result.opacity <= 0.96);
   assert.match(result.label, /底片显影完成 · 画质质检定影中/);
 });
 
-test("暗房平滑显影: 严格屏蔽后端真实进度跳跃（5秒即使后端突跳80%，前端坚守25%平滑）", () => {
+test("暗房平滑显影: 严格屏蔽后端真实进度跳跃（8秒即使后端突跳80%，前端坚守25%平滑）", () => {
   // 后端即使进度突变，前端也绝不跳动
-  const result = calculateDarkroomDeveloping(5000, 80, false, "rendering");
+  const result = calculateDarkroomDeveloping(8000, 80, false, "rendering");
   assert.equal(result.progress, 25);
   assert.ok(result.opacity >= 0.24 && result.opacity <= 0.26);
 });
