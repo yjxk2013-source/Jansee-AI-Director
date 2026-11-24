@@ -9,6 +9,7 @@ import {
   revealFromTime,
 } from "./filmstrip-logic";
 import { JobDeliveryVideoPlayer } from "./components/video/JobDeliveryVideoPlayer";
+import { useCachedMediaUrl } from "./utils/mediaCache.js";
 import type { Attachment } from "./types/client.js";
 
 /** 与主消息流共用同一套消息形状；这里声明组件实际用到的字段。 */
@@ -65,6 +66,9 @@ function useTypewriter(text: string, active: boolean, charMs: number): { shown: 
 
 function FilmstripThumbImage({ src, alt, index }: { src: string; alt: string; index: number }) {
   const [loadFailed, setLoadFailed] = useState(false);
+  const cachedSrc = useCachedMediaUrl(src);
+  const effectiveSrc = cachedSrc || src;
+
   if (loadFailed) {
     return (
       <div className="filmstrip-thumb-placeholder filmstrip-thumb-expired" title="素材已过期或已转存">
@@ -75,10 +79,9 @@ function FilmstripThumbImage({ src, alt, index }: { src: string; alt: string; in
   }
   return (
     <img
-      src={src}
+      src={effectiveSrc}
       alt={alt}
       className="filmstrip-img"
-      loading="lazy"
       decoding="async"
       onError={() => setLoadFailed(true)}
     />

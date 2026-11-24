@@ -74,6 +74,8 @@ export function JobDeliveryVideoPlayer({
   const coverUrl = `/api/v1/works/${workId}/cover`;
   const streamUrl = `/api/v1/works/${workId}/stream`;
   const cachedCover = useCachedMediaUrl(coverUrl);
+  const cachedFallbackCover = useCachedMediaUrl(fallbackCoverUrl);
+  const [coverLoaded, setCoverLoaded] = useState(false);
   const effectiveCover = !coverFailed
     ? (cachedCover || coverUrl)
     : (capturedCover || fallbackCoverUrl || coverUrl);
@@ -114,7 +116,7 @@ export function JobDeliveryVideoPlayer({
         ref={videoRef}
         className="job-delivery-video"
         src={videoSrc}
-        poster={coverFailed && !capturedCover ? undefined : (coverFailed && capturedCover ? capturedCover : effectiveCover)}
+        poster={coverFailed && !capturedCover ? (fallbackCoverUrl || undefined) : (coverFailed && capturedCover ? capturedCover : (effectiveCover || fallbackCoverUrl))}
         controls={isPlaying && isActuallyPlaying}
         playsInline
         preload={isPlaying ? "auto" : "metadata"}
@@ -144,27 +146,55 @@ export function JobDeliveryVideoPlayer({
           }
         }}
       >
+        {/* 初帧素材底片：作为首屏秒开无缝托底，彻底消灭封面网络下载过程中的黑屏真空期 */}
+        {fallbackCoverUrl && !coverLoaded && !coverFailed && (
+          <img
+            src={cachedFallbackCover || fallbackCoverUrl}
+            alt="成片初帧预览"
+            decoding="async"
+            className="job-delivery-cover-img"
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              objectFit: "contain",
+            }}
+          />
+        )}
         {coverFailed && !capturedCover && !fallbackCoverUrl ? (
           <div className="job-delivery-cover-placeholder">
             <span>视频成片 (点击播放)</span>
           </div>
         ) : (
           <img
-            src={coverFailed && capturedCover ? capturedCover : (coverFailed && fallbackCoverUrl ? fallbackCoverUrl : effectiveCover)}
+            src={coverFailed && capturedCover ? capturedCover : (coverFailed && fallbackCoverUrl ? (cachedFallbackCover || fallbackCoverUrl) : effectiveCover)}
             alt="成片封面"
-            loading="lazy"
             decoding="async"
             className="job-delivery-cover-img"
+            onLoad={() => setCoverLoaded(true)}
             onError={() => {
               if (!capturedCover && !fallbackCoverUrl) setCoverFailed(true);
+            }}
+            style={fallbackCoverUrl && !coverLoaded && !coverFailed ? {
+              position: "relative",
+              opacity: 0,
+            } : {
+              position: "relative",
+              opacity: 1,
+              transition: "opacity 0.2s ease-out",
             }}
           />
         )}
         <div className="job-delivery-play-overlay">
           <span className="job-delivery-play-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="currentColor">
-              <path d="M8 5v14l11-7z" />
-            </svg>
+            {isPlaying && !isActuallyPlaying ? (
+              <span className="developing-spinner" style={{ width: 28, height: 28, borderWidth: 2 }} />
+            ) : (
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            )}
           </span>
         </div>
       </div>

@@ -445,7 +445,7 @@ async function createPreviewRedirect(
   try {
     const signedUrl = await options.storage.createSignedUrl(key, { ttlSeconds: 3600 });
     if (isCdnDeliveryUrl(signedUrl, options.cdnDomain)) {
-      reply.header("cache-control", "private, no-cache");
+      reply.header("cache-control", "private, max-age=3600");
       reply.redirect(signedUrl, 302);
       return true;
     }

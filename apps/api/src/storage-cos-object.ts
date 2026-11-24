@@ -43,6 +43,9 @@ export function createTencentCosObjectStorage(config: TencentCosObjectStorageCon
   if (!isAbsolute(configuredTempRoot)) throw new Error("COS temp root must be an absolute path");
   const tempRoot = resolve(configuredTempRoot);
   const minFreeBytes = Math.max(0, config.minFreeBytes ?? 512 * 1024 * 1024);
+  const existingKeysCache = new Map<string, number>();
+  const MAX_CACHE_SIZE = 5000;
+  const CACHE_TTL_MS = 15 * 60 * 1000; // 15 分钟内存热缓存，杜绝重复 headObject 网络往返
   const client: CosClient = config.client ?? new COS({
     SecretId: config.secretId,
     SecretKey: config.secretKey,
@@ -87,6 +90,11 @@ export function createTencentCosObjectStorage(config: TencentCosObjectStorageCon
       const sizeBytes = Number(head.headers?.["content-length"] ?? head.headers?.["Content-Length"] ?? 0);
       if (sizeBytes !== source.size || sizeBytes > config.maxObjectBytes) {
         throw new Error("COS object size verification failed");
+      }
+      existingKeysCache.set(key, Date.now());
+      if (existingKeysCache.size > MAX_CACHE_SIZE) {
+        const oldest = existingKeysCache.keys().next().value;
+        if (oldest) existingKeysCache.delete(oldest);
       }
       return { sizeBytes };
     },
@@ -137,12 +145,24 @@ export function createTencentCosObjectStorage(config: TencentCosObjectStorageCon
 
     async hasObject(key) {
       assertKey(key);
+      const cached = existingKeysCache.get(key);
+      if (cached && Date.now() - cached < CACHE_TTL_MS) {
+        return true;
+      }
       try {
         await client.headObject({ Bucket: config.bucket, Region: config.region, Key: key });
+        existingKeysCache.set(key, Date.now());
+        if (existingKeysCache.size > MAX_CACHE_SIZE) {
+          const oldest = existingKeysCache.keys().next().value;
+          if (oldest) existingKeysCache.delete(oldest);
+        }
         return true;
       } catch (error) {
         const details = error as { code?: string; statusCode?: number };
-        if (details.statusCode === 404 || details.code === "NoSuchKey" || details.code === "NotFound") return false;
+        if (details.statusCode === 404 || details.code === "NoSuchKey" || details.code === "NotFound") {
+          existingKeysCache.delete(key);
+          return false;
+        }
         throw error;
       }
     },
@@ -158,6 +178,7 @@ export function createTencentCosObjectStorage(config: TencentCosObjectStorageCon
 
     async deleteObject(key) {
       assertKey(key);
+      existingKeysCache.delete(key);
       await client.deleteObject({ Bucket: config.bucket, Region: config.region, Key: key });
     },
 

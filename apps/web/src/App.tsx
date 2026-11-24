@@ -29,6 +29,7 @@ import {
   setLocalCache,
 } from "./utils/offlineCache.js";
 import { preloadMediaUrls } from "./utils/mediaCache.js";
+import { saveMediaToDevice } from "./utils/mediaSave.js";
 import { StandaloneAdminApp, isAdminHostRequested } from "./components/admin/StandaloneAdminApp.js";
 import { ChatHeader } from "./components/chat/ChatHeader.js";
 import { ComposerDock } from "./components/composer/ComposerDock.js";
@@ -117,6 +118,32 @@ function ClientApp() {
   const didAutoJumpRef = useRef(false);
   // 心跳同步的内容指纹：与上次完全一致时跳过整屏 setState，避免移动端持续重渲染与布局抖动。
   const lastSyncSignatureRef = useRef<string>("");
+
+  // 启动即刻预热当前会话与历史作品的缩略图及封面，实现首屏秒开无黑屏
+  useEffect(() => {
+    const preloadUrls: string[] = [];
+    recentWorks.forEach((w) => {
+      if (w.coverUrl) preloadUrls.push(w.coverUrl);
+      w.assets?.forEach((a) => {
+        if (a.assetId) preloadUrls.push(`/api/v1/assets/${encodeURIComponent(a.assetId)}/preview`);
+      });
+    });
+    conversations.forEach((conv) => {
+      conv.messages.forEach((m) => {
+        if (m.jobWorkId) preloadUrls.push(`/api/v1/works/${m.jobWorkId}/cover`);
+        m.attachments?.forEach((att) => {
+          if (att.assetId) {
+            preloadUrls.push(`/api/v1/assets/${encodeURIComponent(att.assetId)}/preview`);
+          } else if (att.previewUrl && typeof att.previewUrl === "string" && !att.previewUrl.startsWith("data:")) {
+            preloadUrls.push(att.previewUrl);
+          }
+        });
+      });
+    });
+    if (preloadUrls.length > 0) {
+      preloadMediaUrls(preloadUrls);
+    }
+  }, []);
 
   const saveAccountConversation = useCallback((conversation: SavedConversation) => {
     const operation = conversationSaveQueueRef.current.catch(() => undefined).then(async () => {
@@ -374,7 +401,14 @@ function ClientApp() {
             if (readyWorks.length > 0) {
               setLocalCache(getWorksCacheKey(currentUserId), readyWorks);
               setRecentWorks(readyWorks);
-              preloadMediaUrls(readyWorks.map((w) => w.coverUrl));
+              const previewUrlsToPreload: string[] = [];
+              readyWorks.forEach((w) => {
+                if (w.coverUrl) previewUrlsToPreload.push(w.coverUrl);
+                w.assets?.forEach((a) => {
+                  if (a.assetId) previewUrlsToPreload.push(`/api/v1/assets/${encodeURIComponent(a.assetId)}/preview`);
+                });
+              });
+              preloadMediaUrls(previewUrlsToPreload);
               const workMap = new Map<string, WorkItem>();
               readyWorks.forEach((w) => {
                 workMap.set(w.id, w);
@@ -531,7 +565,14 @@ function ClientApp() {
           .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
         setRecentWorks(validWorks);
         setLocalCache(getWorksCacheKey(authUser.id), validWorks);
-        preloadMediaUrls(validWorks.map((w) => w.coverUrl));
+        const sidebarUrlsToPreload: string[] = [];
+        validWorks.forEach((w) => {
+          if (w.coverUrl) sidebarUrlsToPreload.push(w.coverUrl);
+          w.assets?.forEach((a) => {
+            if (a.assetId) sidebarUrlsToPreload.push(`/api/v1/assets/${encodeURIComponent(a.assetId)}/preview`);
+          });
+        });
+        preloadMediaUrls(sidebarUrlsToPreload);
       })
       .catch(() => {
         // 网络异常不清除已有的本地展示
@@ -558,36 +599,12 @@ function ClientApp() {
   }, []);
 
   const triggerDownloadFile = useCallback(async (url: string, filename: string) => {
-    showNotice("正在启动高清成片下载…");
-    try {
-      const response = await fetch(url, { credentials: "include" });
-      if (!response.ok) {
-        throw new Error(`Download failed with status ${response.status}`);
-      }
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objectUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        a.remove();
-        URL.revokeObjectURL(objectUrl);
-      }, 30_000);
-      showNotice("高清成片已开始下载，请查看浏览器下载列表。");
-    } catch {
-      // 兜底直接打开
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.rel = "noopener noreferrer";
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        a.remove();
-      }, 1000);
-    }
+    await saveMediaToDevice({
+      url,
+      filename,
+      mimeType: "video/mp4",
+      onNotice: showNotice,
+    });
   }, [showNotice]);
 
   const handleWorkDownload = useCallback((workId: string, filename: string) => {

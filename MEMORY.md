@@ -1,5 +1,23 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 APP开屏秒开零黑屏与素材缩略图极速加载根治（分支 `fix/app-startup-blackscreen-and-thumbnail-speed`；已验证；未部署）**：
+> 1. **根治 APP 打开视频黑屏等待真空期**：
+>    - **根本原因**：`JobDeliveryVideoPlayer.tsx` 之前设置了 `loading="lazy"`，且首帧底图 `fallbackCoverUrl` 仅在 `coverFailed === true` 时才启用。冷启动时官方封面网络加载期间，`<img>` 为完全透明态，底色为 `#000` 纯黑，导致用户肉眼直面数秒的黑屏；用户点击播放缓冲时也没有明确的加载状态反馈；
+>    - **根治措施**：将首镜素材图 `fallbackCoverUrl` 作为首屏即时无缝托底图（`opacity: 1` 绝对定位即时呈现），消除封面网络加载期的黑屏真空期；彻底移除首屏主播放器封面上的 `loading="lazy"`，确保首屏最高优先级渲染；点击播放而视频尚未起播时（`isPlaying && !isActuallyPlaying`）将播放图标平滑转为微光等待动效，杜绝用户点击后的无响应黑屏焦虑；
+> 2. **根治素材缩略图慢于视频封面**：
+>    - **根本原因**：
+>      - 视频封面在 `outputs.ts` 中直接通过 SQL 读取存储键并签名跳转 CDN，且前端有 `preloadMediaUrls` 写入 `CacheStorage`，播放器支持 `useCachedMediaUrl` 秒读；
+>      - 但素材缩略图在后端 `storage-cos-object.ts` 中每次调用 `hasObject` 都发起阻塞式跨地域 HTTPS `client.headObject` 网络往返；
+>      - 前端 `FilmstripThumbImage` 缺失 `useCachedMediaUrl` 本地持久缓存支持，且设置了 `loading="lazy"` 延迟触发；`App.tsx` 预加载链路也遗漏了素材缩略图；
+>    - **根治措施**：
+>      - **后端**：在 `storage-cos-object.ts` 中增加 15 分钟内存热缓存池（`existingKeysCache`），`putFile` 写入时直接标记命中，`hasObject` 命中缓存 0ms 瞬间返回，彻底砍断向腾讯云 COS 发起的耗时网络请求；`createPreviewRedirect` 允许客户端私有缓存 1 小时；
+>      - **前端**：`FilmstripThumbImage` 全面接入 `useCachedMediaUrl`，自动持久化至 `CacheStorage` 实现二次打开 0ms 秒出；移除 `loading="lazy"`；
+>      - **预加载闭环**：`App.tsx` 冷启动挂载与作品拉取时，将素材缩略图与成片封面同步纳入 `preloadMediaUrls` 进行空闲静默预热。
+> 3. **验证结果**：
+>    - `npm run typecheck` 0 错误；全套构建 `npm run build` 100% 成功；
+>    - 核心自动化测试（素材存储、缩略图链路、生命周期、0 Emoji 等）全量 100% 通过；
+>    - 前端全局视觉、排版与黑曜石设计规范 100% 冻结，未篡改任何尺寸与样式。
+
 > **2026-11-24 v4.1.15 正式上线：作品原片直接保存下载修复 · 个人创作 FREE 微光徽章部署（已部署上线；生产环境三容器健康）**：
 > 1. **根治「下载原片 MP4」跳转浏览器播放**：
 >    - **根本原因**：之前使用直接注入 `<a href="/api/v1/works/:id/download" download>` 的方式，但由于后端重定向至腾讯云 CDN 直链，现代浏览器在跨源重定向或视频 mime-type 存在时会自动忽略 a 标签的 `download` 属性，强制在当前标签页打开内置播放器；
