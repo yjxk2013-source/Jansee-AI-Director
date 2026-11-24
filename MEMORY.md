@@ -1,5 +1,12 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 移动端下载与封面预览缺陷修复（分支 `fix/mobile-media-download-and-cover-gestures`；尚未部署）**：
+> 1. **安卓 APK 下载损坏**：确认 `/download/jansee.apk` 在生产端当前回落到 SPA 首页（`text/html`，5031 字节），并非安装包；将仓库内已有 V2 签名 APK发布到 `apps/web/public/download/jansee.apk`，同时为 Nginx 增加精确静态下载路由、APK MIME、附件响应、无缓存与缺包 404，避免再次返回成功形态的 HTML；
+> 2. **iOS 成片下载提示**：作品面板下载回调接收本地状态通知，系统分享结束后在当前面板提示保存结果，避免全局提示被作品弹窗遮挡；
+> 3. **UOS 手机保存到照片**：移动端原生文件分享改为以触屏能力和 `navigator.canShare({files})` 判定，不再依赖 UA 必须识别为 iOS/Android；
+> 4. **封面双指缩放**：将现有预览弹层抽离至 `CoverPreviewModal.tsx`，仅处理弹层内双指缩放（1x–4x），向内缩放可回到 1x；局部禁用浏览器默认触屏缩放，避免整页缩放失控。未改全局 CSS、布局或后台；
+> 5. **验证**：`npm run typecheck`、Web 生产构建、`tests/media-save.test.ts`（2 项）通过；本地 `dist/download/jansee.apk` 与原 V2 签名包字节一致。修复尚未部署，生产下载 URL 仍待发布更新。
+
 > **2026-11-24 v4.1.16 正式发布：全分支合并 · 直存系统相册 · APP开屏秒开零黑屏 · 极速缩略图 · 纯净编译APK（已部署上线；生产环境三容器健康）**：
 > 1. **全分支深度合并与治理**：整合 `fix/app-startup-blackscreen-and-thumbnail-speed`、`feat/save-media-to-photos-album` 及所有未合主线特性，完成分支收敛与单一真实源统一；
 > 2. **移动端与安卓直存系统相册**：集成 `JanseeBridge`，安卓媒体落盘直存 `DCIM/Jansee` 与 `Pictures/Jansee` 并广播扫描；iOS 端接通 Web Share API 原生存入照片胶卷；

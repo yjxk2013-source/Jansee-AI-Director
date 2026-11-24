@@ -598,23 +598,31 @@ function ClientApp() {
     return () => window.removeEventListener("keydown", handleEscape);
   }, []);
 
-  const triggerDownloadFile = useCallback(async (url: string, filename: string) => {
+  const triggerDownloadFile = useCallback(async (
+    url: string,
+    filename: string,
+    onNotice?: (message: string) => void,
+  ) => {
     await saveMediaToDevice({
       url,
       filename,
       mimeType: "video/mp4",
-      onNotice: showNotice,
+      onNotice: onNotice ?? showNotice,
     });
   }, [showNotice]);
 
-  const handleWorkDownload = useCallback((workId: string, filename: string) => {
+  const handleWorkDownload = useCallback((
+    workId: string,
+    filename: string,
+    onNotice?: (message: string) => void,
+  ) => {
     if (!authUser || authUser.isGuest) {
       setPendingDownloadWork({ id: workId, filename });
       setGuestTip("视频制作完成！请登录或注册账号后保存并下载高清原片。");
       setActiveHeaderPanel("login");
       return;
     }
-    void triggerDownloadFile(`/api/v1/works/${workId}/download`, filename);
+    void triggerDownloadFile(`/api/v1/works/${workId}/download`, filename, onNotice);
   }, [authUser, triggerDownloadFile]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {

@@ -5,6 +5,7 @@ import { getLocalCache, getWorksCacheKey, setLocalCache } from "../../utils/offl
 import { getOrCacheMediaUrl, preloadMediaUrls, useCachedMediaUrl } from "../../utils/mediaCache.js";
 import { useCachedVideoSrc } from "../../utils/videoCache.js";
 import { saveMediaToDevice } from "../../utils/mediaSave.js";
+import { CoverPreviewModal } from "./CoverPreviewModal.js";
 import { PublishStudio, type PublishKit } from "./PublishStudio.js";
 
 function resolvePublishForWork(work: WorkItem, conversations: SavedConversation[]): PublishKit | null {
@@ -89,7 +90,7 @@ interface WorkDeliveryCardItemProps {
   cardContainerRefs: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
   coverDataUrls: Record<string, string>;
   setCoverDataUrls: React.Dispatch<React.SetStateAction<Record<string, string>>>;
-  onRequestDownload?: ((workId: string, filename: string) => void) | undefined;
+  onRequestDownload?: ((workId: string, filename: string, onNotice?: (message: string) => void) => void) | undefined;
   setCopyFeedback: (msg: string) => void;
   copiedKey: string | null;
   copyText: (key: string, text: string, label: string) => void;
@@ -274,9 +275,10 @@ function WorkDeliveryCardItem({
           type="button"
           className="work-btn-download"
           onClick={() => {
-            setCopyFeedback("正在启动原片下载…");
-            setTimeout(() => setCopyFeedback(""), 2500);
-            if (onRequestDownload) onRequestDownload(work.id, filename);
+            onRequestDownload?.(work.id, filename, (message) => {
+              setCopyFeedback(message);
+              window.setTimeout(() => setCopyFeedback(""), NOTICE_DURATION_MS);
+            });
           }}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -313,7 +315,7 @@ export function WorksPanel({
   conversations?: SavedConversation[];
   highlightWorkId?: string | null;
   onClearHighlight?: () => void;
-  onRequestDownload?: (workId: string, filename: string) => void;
+  onRequestDownload?: (workId: string, filename: string, onNotice?: (message: string) => void) => void;
 }) {
   const [works, setWorks] = useState<WorkItem[]>(() => {
     if (!user) return [];
@@ -542,65 +544,11 @@ export function WorksPanel({
         </div>
       )}
       {previewingCoverUrl && (
-        <div
-          className="payment-dialog-overlay"
-          onClick={() => setPreviewingCoverUrl(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="查看封面大图"
-        >
-          <div
-            style={{
-              position: "relative",
-              maxWidth: "min(90vw, 420px)",
-              maxHeight: "85vh",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              background: "#141517",
-              borderRadius: "14px",
-              padding: "16px",
-              boxShadow: "0 20px 60px rgba(0, 0, 0, 0.4)",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              aria-label="关闭预览"
-              onClick={() => setPreviewingCoverUrl(null)}
-              style={{
-                position: "absolute",
-                top: "22px",
-                right: "22px",
-                width: "28px",
-                height: "28px",
-                padding: 0,
-                display: "grid",
-                placeItems: "center",
-                background: "transparent",
-                color: "#ffffff",
-                border: "none",
-                fontSize: "24px",
-                lineHeight: 1,
-                cursor: "pointer",
-                zIndex: 10,
-                textShadow: "0 1px 4px rgba(0,0,0,0.8)",
-              }}
-            >
-              ×
-            </button>
-            <img
-              src={previewingCoverUrl}
-              alt="封面预览大图"
-              style={{
-                maxWidth: "100%",
-                maxHeight: "75vh",
-                objectFit: "contain",
-                borderRadius: "8px",
-              }}
-            />
-          </div>
-        </div>
+        <CoverPreviewModal
+          key={previewingCoverUrl}
+          imageUrl={previewingCoverUrl}
+          onClose={() => setPreviewingCoverUrl(null)}
+        />
       )}
       <button className="panel-primary-action" type="button" onClick={onNew}>开始新创作</button>
     </div>

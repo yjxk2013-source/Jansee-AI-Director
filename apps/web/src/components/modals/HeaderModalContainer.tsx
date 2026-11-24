@@ -19,7 +19,7 @@ interface HeaderModalContainerProps {
   startNewConversation: () => void;
   highlightWorkId: string | null;
   setHighlightWorkId: (id: string | null) => void;
-  handleWorkDownload: (workId: string, filename: string) => void;
+  handleWorkDownload: (workId: string, filename: string, onNotice?: (message: string) => void) => void;
   walletCredits: number | null;
   membership: { tierId: string; expiresAt: string; active: boolean } | null;
   refreshWallet: () => Promise<void>;

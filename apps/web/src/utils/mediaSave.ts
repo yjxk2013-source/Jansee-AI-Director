@@ -82,10 +82,22 @@ export async function saveMediaToDevice(options: SaveMediaOptions): Promise<bool
   }
 
   const platform = detectClientPlatform();
-  const isMobile = platform === "ios" || platform === "android";
+  const isTouchDevice =
+    typeof navigator !== "undefined" &&
+    (navigator.maxTouchPoints > 0 ||
+      (typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches));
+  const isMobile = platform === "ios" || platform === "android" || isTouchDevice;
 
-  // 2. 移动端（iOS / Android 浏览器 / PWA）：优先尝试系统级原生保存面板（Web Share API）
-  if (isMobile && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+  // Use native file sharing on touch devices, including UOS browsers that do not
+  // identify themselves as Android or iOS.
+  if (
+    isMobile &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function"
+  ) {
     try {
       if (!blob && url) {
         onNotice?.(isVideo ? "正在准备高清成片…" : "正在准备图片…");
@@ -109,12 +121,17 @@ export async function saveMediaToDevice(options: SaveMediaOptions): Promise<bool
             files: [file],
             title: filename,
           });
-          onNotice?.(isVideo ? "视频保存操作已完成。" : "图片保存操作已完成。");
+          onNotice?.(
+            isVideo
+              ? "视频保存操作已完成，请在照片中查看。"
+              : "图片保存操作已完成，请在照片中查看。"
+          );
           return true;
         }
       }
     } catch (err: any) {
       if (err?.name === "AbortError") {
+        onNotice?.("已取消保存，文件未提交。");
         return false;
       }
       console.warn("[mediaSave] Web Share API failed, falling back to download", err);
