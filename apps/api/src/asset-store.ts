@@ -45,6 +45,19 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         storageKey: r.storage_key,
       }));
     },
+    async findAssetPreviewById(userId, assetId) {
+      const result = await pool.query<{
+        id: string;
+        media_type: "image" | "video";
+        mime_type: string;
+        storage_key: string;
+      }>(
+        "SELECT id, media_type, mime_type, storage_key FROM assets WHERE user_id = $1 AND id = $2 AND created_at >= (now() - interval '7 days') AND status != 'deleted' LIMIT 1",
+        [userId, assetId],
+      );
+      const row = result.rows[0];
+      return row ? { id: row.id, mediaType: row.media_type, mimeType: row.mime_type, storageKey: row.storage_key } : null;
+    },
     async listUserAssets(userId) {
       const result = await pool.query<{
         id: string;
@@ -103,6 +116,20 @@ export function createPgAssetStore(pool: Pool): AssetStore {
     async markAssetsExpired(ids) {
       if (ids.length === 0) return;
       await pool.query("UPDATE assets SET status = 'expired', deleted_at = coalesce(deleted_at, now()) WHERE id = ANY($1::uuid[])", [ids]);
+    },
+    async findExpiredAssetPreviews(cutoff, limit = 100) {
+      const result = await pool.query<{ id: string; user_id: string }>(
+        `SELECT a.id, a.user_id
+         FROM assets a
+         WHERE a.created_at <= $1 AND a.status = 'expired'
+         LIMIT $2`,
+        [cutoff, limit],
+      );
+      return result.rows.map((r) => ({ id: r.id, userId: r.user_id }));
+    },
+    async markAssetPreviewsDeleted(ids) {
+      if (ids.length === 0) return;
+      await pool.query("UPDATE assets SET status = 'deleted', deleted_at = coalesce(deleted_at, now()) WHERE id = ANY($1::uuid[])", [ids]);
     },
   };
 }

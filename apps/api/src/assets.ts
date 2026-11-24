@@ -19,6 +19,7 @@ const MAX_IMAGE_PIXELS = 40_000_000;
 const MAX_IMAGE_DIMENSION = 12_000;
 const IMAGE_LIMIT = 20 * 1024 * 1024, VIDEO_LIMIT = 200 * 1024 * 1024, REQUEST_LIMIT = 500 * 1024 * 1024, MAX_FILES = 9;
 const ASSET_RETENTION_MS = 24 * 60 * 60 * 1000;
+export const PREVIEW_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const ASSET_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SERVABLE_IMAGE_MIME_RE = /^image\/(png|jpeg|gif|webp|bmp|avif|heic|heif|tiff)$/i;
 let activeUploads = 0;
@@ -43,10 +44,13 @@ export interface AssetRecord {
 export interface AssetStore {
   createAssets(userId: string, assets: AssetRecord[]): Promise<void>;
   findUserAssets?(userId: string, assetIds: string[]): Promise<AssetRecord[]>;
+  findAssetPreviewById?(userId: string, assetId: string): Promise<{ id: string; mediaType: "image" | "video"; mimeType: string; storageKey?: string } | null>;
   listUserAssets?(userId: string): Promise<AssetRecord[]>;
   deleteAsset?(userId: string, assetId: string): Promise<{ storageKey: string } | null>;
   findExpiredAssets?(cutoff: Date, limit?: number): Promise<Array<{ id: string; userId: string; storageKey: string }>>;
   markAssetsExpired?(ids: string[]): Promise<void>;
+  findExpiredAssetPreviews?(cutoff: Date, limit?: number): Promise<Array<{ id: string; userId: string }>>;
+  markAssetPreviewsDeleted?(ids: string[]): Promise<void>;
 }
 export interface UploadOptions {
   authStore: AuthStore;
@@ -172,6 +176,27 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
               request.log.warn({ assetId: item.id, err: error }, "Could not pre-generate video preview");
             }
           }
+
+          // 图片素材生成 480P 轻量缩略图，供工作台 7 天内秒读，24 小时后可安全删除高清原图。
+          if (item.detected.mediaType === "image") {
+            try {
+              const cacheDir = join(uploadStagingDir, "thumbs");
+              await mkdir(cacheDir, { recursive: true });
+              const thumbPath = join(cacheDir, `${item.id}.jpg`);
+              await sharp(item.path)
+                .rotate()
+                .resize({ width: 480, height: 480, fit: "inside", withoutEnlargement: true })
+                .jpeg({ quality: 80 })
+                .toFile(thumbPath);
+              if (existsSync(thumbPath)) {
+                const previewKey = previewStorageKey(user.id, item.id);
+                await options.storage.putFile(previewKey, thumbPath);
+                stored.push(previewKey);
+              }
+            } catch (error) {
+              request.log.warn({ assetId: item.id, err: error }, "Could not pre-generate image preview");
+            }
+          }
         }
         await options.assetStore.createAssets(user.id, records);
       } catch (error) {
@@ -211,21 +236,46 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
     if (!ASSET_ID_RE.test(id)) return reply.code(400).send({ error: { code: "INVALID_ASSET_ID", message: "素材 ID 格式无效" } });
     if (!options.assetStore.findUserAssets) return reply.code(501).send({ error: { code: "NOT_IMPLEMENTED" } });
 
-    const [asset] = await options.assetStore.findUserAssets(user.id, [id]);
-    if (!asset || (asset.mediaType !== "image" && asset.mediaType !== "video")
-      || (asset.status && asset.status !== "uploaded" && asset.status !== "ready" && asset.status !== "processing")) {
+    let previewMeta: { id: string; mediaType: "image" | "video"; mimeType: string; storageKey?: string } | null = null;
+    if (options.assetStore.findAssetPreviewById) {
+      previewMeta = await options.assetStore.findAssetPreviewById(user.id, id);
+    }
+    if (!previewMeta) {
+      const [asset] = await options.assetStore.findUserAssets(user.id, [id]);
+      if (asset && (asset.mediaType === "image" || asset.mediaType === "video")
+        && (!asset.status || asset.status === "uploaded" || asset.status === "ready" || asset.status === "processing")) {
+        previewMeta = { id: asset.id, mediaType: asset.mediaType, mimeType: asset.mimeType, storageKey: asset.storageKey };
+      }
+    }
+    if (!previewMeta) {
       return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "素材不存在或无法预览" } });
     }
 
     try {
-      // 若存储支持高速直连（如腾讯云 COS），静态图片直接 302 重定向到对象存储签名直链，
-      // 免去服务器下载中转与 3Mbps 带宽挤占，实现毫秒级加载。
-      if (asset.mediaType === "image" && typeof options.storage.createSignedUrl === "function") {
-        if (!SERVABLE_IMAGE_MIME_RE.test(asset.mimeType)) {
+      const previewKey = previewStorageKey(user.id, previewMeta.id);
+      const sendStoredPreview = async () => withStorageFilePath(options.storage, previewKey, async (previewPath) => {
+        const bytes = await readFile(previewPath);
+        return reply
+          .header("content-type", "image/jpeg")
+          .header("content-length", bytes.length)
+          .header("cache-control", "private, max-age=3600")
+          .header("x-content-type-options", "nosniff")
+          .send(bytes);
+      });
+
+      // 无论图片还是视频素材，若存在轻量 480P 缩略图（7天生命周期），优先走 CDN/COS 直链秒开
+      if (await options.storage.hasObject?.(previewKey)) {
+        if (await createPreviewRedirect(request, reply, options, previewKey, previewMeta.id)) return reply;
+        return sendStoredPreview();
+      }
+
+      // 若未生成独立缩略图（如旧静态图片），且原图尚在 24 小时生命周期内，尝试直接输出原图
+      if (previewMeta.mediaType === "image" && previewMeta.storageKey && typeof options.storage.createSignedUrl === "function") {
+        if (!SERVABLE_IMAGE_MIME_RE.test(previewMeta.mimeType)) {
           return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "图片格式不支持预览" } });
         }
         try {
-          const signedUrl = await options.storage.createSignedUrl(asset.storageKey, { ttlSeconds: 3600 });
+          const signedUrl = await options.storage.createSignedUrl(previewMeta.storageKey, { ttlSeconds: 3600 });
           if (isCdnDeliveryUrl(signedUrl, options.cdnDomain)) {
             reply.header("cache-control", "private, no-cache");
             return reply.redirect(signedUrl, 302);
@@ -242,32 +292,19 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
         }
       }
 
-      if (asset.mediaType === "video") {
-        const previewKey = previewStorageKey(user.id, asset.id);
-        const sendStoredPreview = async () => withStorageFilePath(options.storage, previewKey, async (previewPath) => {
-          const bytes = await readFile(previewPath);
-          return reply
-            .header("content-type", "image/jpeg")
-            .header("content-length", bytes.length)
-            .header("cache-control", "private, max-age=3600")
-            .header("x-content-type-options", "nosniff")
-            .send(bytes);
-        });
-        if (await options.storage.hasObject?.(previewKey)) {
-          if (await createPreviewRedirect(request, reply, options, previewKey, asset.id)) return reply;
-          return sendStoredPreview();
-        }
+      if (!previewMeta.storageKey) {
+        return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "素材原件已按 24 小时生命周期清理" } });
       }
 
-      return await withStorageFilePath(options.storage, asset.storageKey, async (filePath) => {
+      return await withStorageFilePath(options.storage, previewMeta.storageKey, async (filePath) => {
         // 静态图片素材：直接读取返回
-        if (asset.mediaType === "image") {
-          if (!SERVABLE_IMAGE_MIME_RE.test(asset.mimeType)) {
+        if (previewMeta.mediaType === "image") {
+          if (!SERVABLE_IMAGE_MIME_RE.test(previewMeta.mimeType)) {
             return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "图片格式不支持预览" } });
           }
           const bytes = await readFile(filePath);
           return reply
-            .header("content-type", asset.mimeType)
+            .header("content-type", previewMeta.mimeType)
             .header("content-length", bytes.length)
             .header("cache-control", "private, max-age=3600")
             .header("x-content-type-options", "nosniff")
@@ -275,7 +312,7 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
         }
 
         // 视频缩略图属于对象存储资产；仅在生成过程中使用临时工作目录。
-        const previewKey = previewStorageKey(user.id, asset.id);
+        const previewKey = previewStorageKey(user.id, previewMeta.id);
         const previewDir = await mkdtemp(join(tmpdir(), "jansee-video-preview-"));
         try {
           const thumbPath = join(previewDir, "preview.jpg");
@@ -304,7 +341,7 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
             ], { timeout: 8000, stdio: "ignore" });
           }
           await options.storage.putFile(previewKey, thumbPath);
-          if (await createPreviewRedirect(request, reply, options, previewKey, asset.id)) return reply;
+          if (await createPreviewRedirect(request, reply, options, previewKey, previewMeta.id)) return reply;
           const thumbBytes = await readFile(thumbPath);
           return reply
             .header("content-type", "image/jpeg")
@@ -361,7 +398,6 @@ export async function cleanupExpiredAssets(
     for (const item of expired) {
       try {
         await storage.deleteObject(item.storageKey);
-        await storage.deleteObject(previewStorageKey(item.userId, item.id));
         storageDeleted += 1;
         deletedIds.push(item.id);
       } catch {
@@ -374,6 +410,29 @@ export async function cleanupExpiredAssets(
     }
   }
   return { databaseMarked, storageDeleted };
+}
+
+/** 缩略图 7 天生命周期到期物理清理 */
+export async function cleanupExpiredAssetPreviews(
+  assetStore: AssetStore,
+  storage: LocalObjectStorage,
+  cutoff: Date = new Date(Date.now() - PREVIEW_RETENTION_MS),
+): Promise<number> {
+  if (!assetStore.findExpiredAssetPreviews || !assetStore.markAssetPreviewsDeleted) return 0;
+  const expired = await assetStore.findExpiredAssetPreviews(cutoff);
+  const deletedIds: string[] = [];
+  for (const item of expired) {
+    try {
+      await storage.deleteObject(previewStorageKey(item.userId, item.id));
+      deletedIds.push(item.id);
+    } catch {
+      // Keep failed objects eligible for the next cleanup pass.
+    }
+  }
+  if (deletedIds.length > 0) {
+    await assetStore.markAssetPreviewsDeleted(deletedIds);
+  }
+  return deletedIds.length;
 }
 
 async function createPreviewRedirect(

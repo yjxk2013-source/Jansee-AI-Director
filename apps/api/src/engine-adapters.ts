@@ -194,8 +194,9 @@ const storyboardEngine: ProductionEngine = {
     }
 
     // 原声路径使用本地 Whisper；Whisper 不可用时保留原声继续出片，但绝不伪造字幕。
+    // 在 TTS 配音模式下（isTtsMode 为 true），字幕直接由旁白台词均摊生成，无需也严禁对素材调用本地 Whisper。
     const subtitlesEnabled = packagingEnabled(packaging.subtitles, context.prompt, "字幕");
-    const subtitles = !subtitlesEnabled
+    const subtitles = (!subtitlesEnabled || isTtsMode)
       ? shots.map(() => ({ words: [], deleted: [], finalText: "" }))
       : await Promise.all(shots.map(async (shot, index) => {
           try {

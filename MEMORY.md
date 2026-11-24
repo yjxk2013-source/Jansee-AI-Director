@@ -1,5 +1,11 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 分层生命周期实现（大文件 24 小时物理删除 · 略缩图与工作台保留 7 天；已验证；未部署）**：分支 `feat/lifecycle-24h-media-7d-preview` 实现精准分层生命周期，彻底杜绝 COS 存储堆积膨胀：
+> 1. **24 小时生命周期**：成片视频原件（`outputs/...`）与用户上传的原始图片/视频素材在 24 小时到期后通过 `cleanupExpiredOutputs` 与 `cleanupExpiredAssets` 自动从 COS 中彻底物理删除；
+> 2. **7 天生命周期**：素材缩略图（480P）与成片纯净封面（`users/{userId}/covers/...`）生命周期为 7 天（`PREVIEW_RETENTION_MS` / `COVER_RETENTION_MS` = 7天），在 24 小时大文件删除时不连带删除缩略图与封面，用户 7 天内上滑工作台可流畅秒读历史缩略图与封面，满 7 天后通过 `cleanupExpiredAssetPreviews` 与 `cleanupExpiredOutputCovers` 从 COS 物理彻底抹除；
+> 3. **工作台对话生命周期**：会话 `cleanupExpiredConversations` 同样保持 7 天无活动自动清理，与缩略图留存期完美同步；
+> 4. **视觉与文案 100% 冻结**：坚决未改动任何前端视觉、排版、组件尺寸、CSS 样式或界面文案。验证：`npm run typecheck`、`npm run build`、专项生命周期测试 `tests/tiered-lifecycle.test.ts`、零 Emoji 测试全部 100% 通过。
+
 > **分支整合与四仓库同步最新状态**：共享历史且含独有提交的 V4 分支已整合到提交 `fc5254d`。本地仅保留 `main`，工作树干净并跟踪 `gitee-v4/main`；临时审核 refs 已清理。Gitee 全量仓库 `main` 已推送至 `fc5254d`，其余远程分支已清理、tags 保留。GitHub 全量仓库未更新：PAT 缺少 `workflow` scope，原子推送失败且远程未变。两个展示仓按用户选择暂缓，未修改，远程仍有旧分支/历史。未部署、未创建新版本 tag。整合验证：`npm run typecheck`、`npm run build` 通过；全套 331 项测试为 330 通过、0 失败、1 跳过。仅共享历史的分支已合并；未合并的旧展示分支未并入主线。
 > **2026-11-24 COS/CDN 媒体链路改造（已整合并推送至 Gitee；未部署）**：COS 作为云端持久媒体对象存储，不再保留上传后的服务器热副本；生产作品视频、封面及图片/视频素材预览均须重定向到配置的 HTTPS CDN 主机，生产签名失败或主机不匹配时 fail-closed。渲染、规划、预览与质检只在受限临时目录物化 COS 文件并在任务/请求结束后清理；视频缩略图也存入对象存储，移除持续运行的服务器缩略图缓存。保留现有客户端成片缓存，不删除已有服务器历史媒体文件。验证：`npm run typecheck`、`npm run build`、资产/COS/CDN/渲染/Worker/语音精剪/导演接口定向测试通过，`git diff --check` 通过。基线提交：`c666f1e`；最终整合提交：`fc5254d`。
 > **2026-11-24 测试修复（已整合并推送至 Gitee；未部署）**：修复 multipart 测试夹具、Docker 与管理域名测试的过时断言；`coverTitleRequired: false` 现在明确禁止输出封面标题。相关 29 项测试通过；全套 311 项为 310 通过、0 失败、1 跳过；`npm run build`、`npm run typecheck` 通过。

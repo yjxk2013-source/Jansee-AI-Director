@@ -172,6 +172,21 @@ export function createPgOutputStore(pool: Pool): OutputStore {
         [outputId, now],
       );
     },
+
+    async findExpiredOutputCovers(cutoff: Date, limit = 100) {
+      const result = await pool.query<{ id: string; cover_storage_key: string }>(
+        "SELECT id, cover_storage_key FROM generated_outputs WHERE cover_storage_key IS NOT NULL AND created_at <= $1 LIMIT $2",
+        [cutoff, Math.max(1, Math.min(500, Math.trunc(limit)))],
+      );
+      return result.rows.map((row) => ({ id: row.id, coverStorageKey: row.cover_storage_key }));
+    },
+
+    async markOutputCoverDeleted(outputId: string) {
+      await pool.query(
+        "UPDATE generated_outputs SET cover_storage_key = NULL WHERE id = $1",
+        [outputId],
+      );
+    },
   };
 }
 

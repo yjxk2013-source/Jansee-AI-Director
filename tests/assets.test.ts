@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import multipartPlugin from "@fastify/multipart";
-import { registerAssetRoutes, cleanupExpiredAssets, isImageMetadataWithinLimits, resolveUploadConcurrencyLimit, type AssetRecord, type AssetStore } from "../apps/api/src/assets.js";
+import { registerAssetRoutes, cleanupExpiredAssets, cleanupExpiredAssetPreviews, isImageMetadataWithinLimits, resolveUploadConcurrencyLimit, type AssetRecord, type AssetStore } from "../apps/api/src/assets.js";
 import type { AuthStore, AuthUser } from "../apps/api/src/auth.js";
 import type { LocalObjectStorage } from "../apps/api/src/storage-local.js";
 
@@ -47,6 +47,8 @@ function stores() {
    },
    async findExpiredAssets(){return inserted.map(a=>({id:a.id,userId:user.id,storageKey:a.storageKey}));},
    async markAssetsExpired(ids){inserted=inserted.filter(a=>!ids.includes(a.id));},
+   async findExpiredAssetPreviews(){return [{id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",userId:user.id}];},
+   async markAssetPreviewsDeleted(){},
  };
  return {auth,storage,assetStore,saved,get inserted(){return inserted;}};
 }
@@ -318,8 +320,15 @@ test("cleanupExpiredAssets removes storage files and marks database assets", asy
   const res = await cleanupExpiredAssets(s.assetStore, s.storage);
   assert.equal(res.databaseMarked, 1);
   assert.equal(res.storageDeleted, 1);
-  assert.equal(s.saved.size, 0);
+  // 24小时到期只删除原素材，缩略图预览保留供工作台7天内回看
+  assert.equal(s.saved.size, 1);
+  assert.ok(s.saved.has(previewKey));
   assert.equal(s.inserted.length, 0);
+
+  // 7天缩略图到期物理清理
+  const previewRes = await cleanupExpiredAssetPreviews(s.assetStore, s.storage);
+  assert.equal(previewRes, 1);
+  assert.equal(s.saved.size, 0);
 });
 
 test("cleanupExpiredAssets keeps database rows retryable when object deletion fails", async () => {

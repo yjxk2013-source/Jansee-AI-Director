@@ -67,6 +67,8 @@ export interface NewOutput {
   workerId?: string;
 }
 
+export const COVER_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
 export interface OutputStore {
   createOutput(output: NewOutput): Promise<OutputRecord>;
   listUserOutputs(userId: string): Promise<OutputRecord[]>;
@@ -75,6 +77,8 @@ export interface OutputStore {
   incrementDownloadCount?(userId: string, outputId: string): Promise<void>;
   findExpiredOutputs?(now: Date, limit?: number): Promise<Array<{ id: string; storageKey: string }>>;
   markOutputExpired?(outputId: string, now: Date): Promise<void>;
+  findExpiredOutputCovers?(cutoff: Date, limit?: number): Promise<Array<{ id: string; coverStorageKey: string }>>;
+  markOutputCoverDeleted?(outputId: string): Promise<void>;
 }
 
 export async function cleanupExpiredOutputs(
@@ -89,6 +93,27 @@ export async function cleanupExpiredOutputs(
     try {
       await storage.deleteObject(output.storageKey);
       await store.markOutputExpired(output.id, now);
+      removed += 1;
+    } catch {
+      // Keep the row eligible for the next cleanup pass if either operation fails.
+    }
+  }
+  return removed;
+}
+
+/** 封面缩略图 7 天生命周期到期物理清理 */
+export async function cleanupExpiredOutputCovers(
+  store: OutputStore,
+  storage: ObjectStorage,
+  cutoff: Date = new Date(Date.now() - COVER_RETENTION_MS),
+): Promise<number> {
+  if (!store.findExpiredOutputCovers || !store.markOutputCoverDeleted) return 0;
+  const expired = await store.findExpiredOutputCovers(cutoff, 100);
+  let removed = 0;
+  for (const item of expired) {
+    try {
+      await storage.deleteObject(item.coverStorageKey);
+      await store.markOutputCoverDeleted(item.id);
       removed += 1;
     } catch {
       // Keep the row eligible for the next cleanup pass if either operation fails.

@@ -22,8 +22,8 @@ import { createDefaultProductionEngineRegistry } from "./engine-adapters.js";
 import { performAutoQc } from "@jansee/ffmpeg-kit/autoQc.mjs";
 import { createLocalObjectStorage } from "./storage-local.js";
 import { createTencentCosObjectStorage } from "./storage-cos-object.js";
-import { cleanupExpiredAssets } from "./assets.js";
-import { cleanupExpiredOutputs } from "./outputs.js";
+import { cleanupExpiredAssets, cleanupExpiredAssetPreviews } from "./assets.js";
+import { cleanupExpiredOutputs, cleanupExpiredOutputCovers } from "./outputs.js";
 import { cleanupExpiredConversations } from "./conversations.js";
 import { createPgSpeechCutStore } from "./speech-cut-store.js";
 import { loadTencentVoiceHealth, runTencentVoiceHealthCheck } from "./tts-health.js";
@@ -288,10 +288,16 @@ if ((assetStore || outputStore || databasePool) && mediaStorage) {
       cleanupExpiredAssets(assetStore, mediaStorage, new Date()).catch((err) => {
         app.log.error({ err }, "Periodic asset cleanup failed");
       });
+      cleanupExpiredAssetPreviews(assetStore, mediaStorage).catch((err) => {
+        app.log.error({ err }, "Periodic asset preview cleanup failed");
+      });
     }
     if (outputStore) {
       cleanupExpiredOutputs(outputStore, mediaStorage, new Date()).catch((err) => {
         app.log.error({ err }, "Periodic output cleanup failed");
+      });
+      cleanupExpiredOutputCovers(outputStore, mediaStorage).catch((err) => {
+        app.log.error({ err }, "Periodic output cover cleanup failed");
       });
     }
     if (databasePool) {
