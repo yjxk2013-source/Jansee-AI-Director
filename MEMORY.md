@@ -1,5 +1,16 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 移动端定位最新工作台卡片与成片交付秒开零黑屏修复（分支 `fix/mobile-latest-card-pin-and-video-blackscreen`；已验证；提交 `35f69e3`）**：
+> 1. **移动端定位最新工作台卡片根治**：
+>    - **精准聚焦最新工作台卡片**：[App.tsx](file:///f:/Jansee-v4/apps/web/src/App.tsx) 的定位逻辑不再仅靠模糊的 `stage.scrollTop = stage.scrollHeight`，改为通过 `stage.querySelectorAll('.workbench-card')` 精准定位至最后一张最新工作台卡片 `latestCard.scrollIntoView({ block: 'end', inline: 'nearest' })`，确保最新卡片的监视屏与主体完整落入可视视口；
+>    - **覆盖开屏遮罩与异步排版沉降期**：针对移动端开屏 Splash（1.2s）、云端首次同步以及素材图片/视频封面异步加载撑开高度的时间差，设置 `[64, 200, 500, 1250, 1600]` 毫秒有界校准序列（1250ms 紧扣 Splash 淡出瞬间，1600ms 彻底收尾，之后 0 任何持续监听与额外开销）；
+>    - **用户手势绝对优先（触摸中断机制）**：挂载 `touchstart` 与 `wheel` 事件监听，用户一旦主动触摸屏幕或向上滚动翻阅历史卡片，立即将 `userInteracted` 标记为 true，后续所有自动校准瞬时静默失效，彻底杜绝与用户手动滑动打架；
+>    - **根除滚动锚定（Scroll Anchoring）自激微上滑**：[styles.css](file:///f:/Jansee-v4/apps/web/src/styles.css) 在 `.chat-stage` 与 `.chat-stage-active` 将 `overflow-anchor` 设为 `none`，杜绝卡片内打字机台词推进或显影定时器更新时浏览器自动锚定引起的“持续微上滑/抖动”视觉错觉。
+> 2. **成片定影交付秒开零黑屏根治**：
+>    - **首镜素材底图无缝托底**：[JobDeliveryVideoPlayer.tsx](file:///f:/Jansee-v4/apps/web/src/components/video/JobDeliveryVideoPlayer.tsx) 与 [types/client.ts](file:///f:/Jansee-v4/apps/web/src/types/client.ts) 新增 `fallbackCoverUrl` 参数，[Filmstrip.tsx](file:///f:/Jansee-v4/apps/web/src/Filmstrip.tsx) 在任务定影交付时将暗房首镜底图透传给播放器；在异步的 `/api/v1/works/:id/cover` 接口加载前，直接以首镜素材图作为无缝封面底图，消除暗房显影切成片播放器时的黑屏真空期；
+>    - **预加载恢复为 `preload="metadata"`**：将未激活状态下播放器的预加载由 `"none"` 恢复为 `"metadata"`（仅下载几十 KB 头信息，不消耗视频分片流量），浏览器提前就绪首帧画面并解析视频规格尺寸，用户点击播放时立刻起播，不再经历 3~5 秒冷建立黑屏。
+> 3. **验证结果**：`npm run typecheck` 0 错误；全套 333 项测试通过 332 项、0 失败、1 跳过；`npm run build` 成功。全站视觉与黑曜石设计规范 100% 冻结，未篡改任何 DOM 布局。
+
 > **2026-11-24 分层生命周期实现（大文件 24 小时物理删除 · 略缩图与工作台保留 7 天；已验证；未部署）**：分支 `feat/lifecycle-24h-media-7d-preview` 实现精准分层生命周期，彻底杜绝 COS 存储堆积膨胀：
 > 1. **24 小时生命周期**：成片视频原件（`outputs/...`）与用户上传的原始图片/视频素材在 24 小时到期后通过 `cleanupExpiredOutputs` 与 `cleanupExpiredAssets` 自动从 COS 中彻底物理删除；
 > 2. **7 天生命周期**：素材缩略图（480P）与成片纯净封面（`users/{userId}/covers/...`）生命周期为 7 天（`PREVIEW_RETENTION_MS` / `COVER_RETENTION_MS` = 7天），在 24 小时大文件删除时不连带删除缩略图与封面，用户 7 天内上滑工作台可流畅秒读历史缩略图与封面，满 7 天后通过 `cleanupExpiredAssetPreviews` 与 `cleanupExpiredOutputCovers` 从 COS 物理彻底抹除；
