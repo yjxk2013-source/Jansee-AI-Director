@@ -66,7 +66,7 @@ export function ScenePicker({
             onSceneChange();
           }}
         >
-          个人创作 <span className="creation-scene-free-label" title="免费" aria-label="免费">免</span>
+          个人创作 <span className="creation-scene-free-label" title="免费体验" aria-label="免费">FREE</span>
         </button>
       </div>
     </div>
