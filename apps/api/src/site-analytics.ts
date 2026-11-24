@@ -125,9 +125,7 @@ async function pruneOldAnalytics(client: PoolClient, today: string): Promise<voi
 }
 
 export function registerSiteAnalyticsRoutes(app: FastifyInstance, pool: Pool): void {
-  app.post("/api/v1/site-analytics/visit", {
-    config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
-  }, async (request, reply) => {
+  const handler = async (request: any, reply: any) => {
     const ua = String(request.headers["user-agent"] || "");
     if (isBotAnalyticsUserAgent(ua)) return reply.code(202).send({ accepted: false, reason: "bot_ignored" });
     const parsed = VISIT_SCHEMA.safeParse(request.body);
@@ -196,5 +194,12 @@ export function registerSiteAnalyticsRoutes(app: FastifyInstance, pool: Pool): v
       request.log.error({ err: error }, "site analytics event failed");
       return reply.code(503).send({ accepted: false, reason: "storage_unavailable" });
     } finally { client.release(); }
-  });
+  };
+
+  const routeConfig = {
+    config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+  };
+
+  app.post("/api/v1/site-analytics/visit", routeConfig, handler);
+  app.post("/api/v1/site-analytics/track", routeConfig, handler);
 }
