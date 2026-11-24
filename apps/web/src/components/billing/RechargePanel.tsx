@@ -43,7 +43,7 @@ export function RechargePanel({
           if (active && data?.members && data?.boostPacks)
             setPricingCatalog(data as NonNullable<typeof pricingCatalog>);
         })
-        .catch(() => {});
+        .catch(() => { });
     };
     refreshPricing();
     const timer = window.setInterval(refreshPricing, 30_000);

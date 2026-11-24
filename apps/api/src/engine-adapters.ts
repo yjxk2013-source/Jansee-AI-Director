@@ -172,14 +172,14 @@ const storyboardEngine: ProductionEngine = {
       // 合规收束卡是交付硬约束；CTA 文案可变，但不能省略结尾收束。
       const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾");
       const tailed = endingEnabled ? await appendEndingTail({
-          workDir: context.taskDir,
-          videoFile: composed.finalPath,
-          outPath: path.join(context.taskDir, "final_with_ending.mp4"),
-          taskId: context.jobId,
-          scene: sceneForPrompt(context.prompt),
-          brandZh: "简兮",
-          brandEn: "JANSEE",
-        }) : null;
+        workDir: context.taskDir,
+        videoFile: composed.finalPath,
+        outPath: path.join(context.taskDir, "final_with_ending.mp4"),
+        taskId: context.jobId,
+        scene: sceneForPrompt(context.prompt),
+        brandZh: "简兮",
+        brandEn: "JANSEE",
+      }) : null;
       if (endingEnabled && !tailed) warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
       const outputPath = tailed?.output || composed.finalPath;
       const size = probeVideoSize(outputPath);
@@ -257,14 +257,14 @@ const storyboardEngine: ProductionEngine = {
 
     const endingEnabled = packagingEnabled(packaging.ending, context.prompt, "结尾|片尾");
     const tailed = endingEnabled ? await appendEndingTail({
-          workDir: context.taskDir,
-          videoFile: result.output,
-          outPath: path.join(context.taskDir, "final_with_ending.mp4"),
-          taskId: context.jobId,
-          scene: sceneForPrompt(context.prompt),
-          brandZh: "简兮",
-          brandEn: "JANSEE",
-        }) : null;
+      workDir: context.taskDir,
+      videoFile: result.output,
+      outPath: path.join(context.taskDir, "final_with_ending.mp4"),
+      taskId: context.jobId,
+      scene: sceneForPrompt(context.prompt),
+      brandZh: "简兮",
+      brandEn: "JANSEE",
+    }) : null;
     if (endingEnabled && !tailed) {
       warnings.push("ENDING_UNAVAILABLE: 片尾卡生成失败，已保留主体成片");
     }
