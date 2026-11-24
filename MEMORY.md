@@ -1,5 +1,12 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 移动端与安卓 APP 下载直存手机系统相册（图片/视频/推广海报全量闭环；分支 `feat/save-media-to-photos-album`；已验证；未部署）**：
+> 1. **根治移动端下载存入冷僻文件夹/相册找不到问题**：
+>    - **安卓客户端底层原生增强（`MainActivity.java`）**：新增 `JanseeBridge` 原生桥接服务（`saveMedia` 与 `downloadMedia`），将下载存储路径从通用的系统下载目录（`Download/`）升级至安卓媒体标准相册目录（图片存入 `Pictures/Jansee` 与 `DCIM/Jansee`，视频存入 `DCIM/Jansee` 与 `Movies/Jansee`），并在落盘后通过 `MediaScannerConnection.scanFile` 触发系统媒体库扫描广播，成片视频、封面与推广海报在安卓 APP 内点击下载后全自动静默直存系统相册；同时强化通用 `DownloadListener`，拦截其他媒体下载直通相册；
+>    - **iOS 端对齐微信原生体验（Web Share API）**：封装独立模块 `mediaSave.ts`，在 iOS Safari / PWA 移动端点击下载时，自动将二进制文件打包调起 iOS 原生操作面板（Share Sheet），顶部直接呈现苹果官方原生按钮「存储视频」/「存储图像」，用户一键轻点即可将 1080P 视频或高清海报存入苹果「照片」App 相机胶卷；
+>    - **推广海报与封面全量贯通**：`UserGrowthSection.tsx`（专属推广海报）与 `WorksPanel.tsx` / `JobDeliveryCard.tsx`（纯净封面）全面接入 `saveMediaToDevice`，桌面端保持优雅降级为 Blob ObjectURL 下载；
+> 2. **合规与冻结守则**：全站黑曜石视觉规范与前端 DOM 排版 100% 冻结，未改动任何 CSS 或后台管理面板代码。验证：`npm run typecheck` 0 错误；`npm run build` 全套成功；`tests/pwa.test.ts`、`tests/zero-emoji.test.ts` 100% 通过；安卓 APK 重新编译并输出更新至 `apps/android/release/简兮-v4.0.0-debug.apk`。
+
 > **2026-11-24 v4.1.15 正式上线：作品原片直接保存下载修复 · 个人创作 FREE 微光徽章部署（已部署上线；生产环境三容器健康）**：
 > 1. **根治「下载原片 MP4」跳转浏览器播放**：
 >    - **根本原因**：之前使用直接注入 `<a href="/api/v1/works/:id/download" download>` 的方式，但由于后端重定向至腾讯云 CDN 直链，现代浏览器在跨源重定向或视频 mime-type 存在时会自动忽略 a 标签的 `download` 属性，强制在当前标签页打开内置播放器；
