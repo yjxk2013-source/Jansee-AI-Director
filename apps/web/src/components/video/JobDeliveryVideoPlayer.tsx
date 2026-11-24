@@ -3,7 +3,13 @@ import type { JobDeliveryVideoPlayerProps } from "../../types/client";
 import { useCachedMediaUrl } from "../../utils/mediaCache.js";
 import { useCachedVideoSrc } from "../../utils/videoCache.js";
 
-export function JobDeliveryVideoPlayer({ workId, activeId, onPlay, onPause }: JobDeliveryVideoPlayerProps) {
+export function JobDeliveryVideoPlayer({
+  workId,
+  activeId,
+  onPlay,
+  onPause,
+  fallbackCoverUrl,
+}: JobDeliveryVideoPlayerProps) {
   const isPlaying = activeId === workId;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -68,7 +74,9 @@ export function JobDeliveryVideoPlayer({ workId, activeId, onPlay, onPause }: Jo
   const coverUrl = `/api/v1/works/${workId}/cover`;
   const streamUrl = `/api/v1/works/${workId}/stream`;
   const cachedCover = useCachedMediaUrl(coverUrl);
-  const effectiveCover = cachedCover || coverUrl;
+  const effectiveCover = !coverFailed
+    ? (cachedCover || coverUrl)
+    : (capturedCover || fallbackCoverUrl || coverUrl);
 
   // 成片设备端缓存：命中则本地秒开；用户看过一次后自动落盘，后续回看零流量、零卡顿。
   const { videoSrc, persist } = useCachedVideoSrc(streamUrl, isPlaying && isActuallyPlaying);
@@ -109,7 +117,7 @@ export function JobDeliveryVideoPlayer({ workId, activeId, onPlay, onPause }: Jo
         poster={coverFailed && !capturedCover ? undefined : (coverFailed && capturedCover ? capturedCover : effectiveCover)}
         controls={isPlaying && isActuallyPlaying}
         playsInline
-        preload={isPlaying ? "auto" : "none"}
+        preload={isPlaying ? "auto" : "metadata"}
         onLoadedData={handleVideoLoadedData}
         onPause={handleVideoPause}
         onEnded={handleVideoEnded}
@@ -136,19 +144,19 @@ export function JobDeliveryVideoPlayer({ workId, activeId, onPlay, onPause }: Jo
           }
         }}
       >
-        {coverFailed && !capturedCover ? (
+        {coverFailed && !capturedCover && !fallbackCoverUrl ? (
           <div className="job-delivery-cover-placeholder">
             <span>视频成片 (点击播放)</span>
           </div>
         ) : (
           <img
-            src={coverFailed && capturedCover ? capturedCover : effectiveCover}
+            src={coverFailed && capturedCover ? capturedCover : (coverFailed && fallbackCoverUrl ? fallbackCoverUrl : effectiveCover)}
             alt="成片封面"
             loading="lazy"
             decoding="async"
             className="job-delivery-cover-img"
             onError={() => {
-              if (!capturedCover) setCoverFailed(true);
+              if (!capturedCover && !fallbackCoverUrl) setCoverFailed(true);
             }}
           />
         )}

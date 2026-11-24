@@ -10090,7 +10090,7 @@ body,
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  overflow-anchor: auto;
+  overflow-anchor: none;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
@@ -10102,7 +10102,7 @@ body,
 .chat-stage-active {
   min-height: 0;
   overflow-y: auto;
-  overflow-anchor: auto;
+  overflow-anchor: none;
   padding-top: var(--jansee-header-height);
   scroll-padding-top: var(--jansee-header-height);
   padding-bottom: calc(130px + env(safe-area-inset-bottom));

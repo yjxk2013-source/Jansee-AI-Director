@@ -618,29 +618,49 @@ function ClientApp() {
   const activeMessages = conversations.find((c) => c.id === activeConversationId)?.messages ?? [];
   const isEmpty = activeMessages.length === 0;
 
-  // 打开或切到某个对话，以及首次云端历史同步完成时，定位到最新一条。
+  // 打开或切到某个对话，以及首次云端历史同步完成时，定位到最新一张工作台卡片。
   useLayoutEffect(() => {
     const stage = chatStageRef.current;
     if (!stage || isEmpty) return;
 
+    let cancelled = false;
+    let userInteracted = false;
+
     const performScroll = () => {
-      stage.scrollTop = stage.scrollHeight;
+      if (userInteracted || cancelled) return;
+      // 优先聚焦最后一张最新的工作台卡片，使最新卡片完整展示在可视区域内
+      const cards = stage.querySelectorAll<HTMLElement>(".workbench-card");
+      const latestCard = cards.length > 0 ? cards[cards.length - 1] : null;
+      if (latestCard) {
+        latestCard.scrollIntoView({ block: "end", inline: "nearest" });
+      } else {
+        stage.scrollTop = stage.scrollHeight;
+      }
     };
 
-    // 1. 立即执行一次（PC端足够，保证不闪烁）
+    // 1. 立即执行一次（保证初次渲染无白帧）
     performScroll();
 
-    // 2. 针对移动端，在下一帧再补一次，防止 dynamic viewport 或 safe-area 引起的计算偏差
-    const platform = detectClientPlatform();
-    if (platform === "ios" || platform === "android") {
-      const rafId = requestAnimationFrame(performScroll);
-      // 额外兜底一次，应对某些移动端浏览器在图片加载或键盘收起后的渲染延迟
-      const timer = setTimeout(performScroll, 64);
-      return () => {
-        cancelAnimationFrame(rafId);
-        clearTimeout(timer);
-      };
+    // 2. 移动端/触摸设备：一旦用户主动触摸滑动或鼠标滚轮翻看历史，立刻释放定位，不与用户打架
+    const onUserTouch = () => {
+      userInteracted = true;
+    };
+    stage.addEventListener("touchstart", onUserTouch, { passive: true });
+    stage.addEventListener("wheel", onUserTouch, { passive: true });
+
+    // 3. 覆盖移动端开屏 Splash（1.2s）、云端首次同步及图片异步渲染排版期，有限次按节奏校准
+    const timers: number[] = [];
+    const delays = [64, 200, 500, 1250, 1600];
+    for (const delay of delays) {
+      timers.push(window.setTimeout(performScroll, delay));
     }
+
+    return () => {
+      cancelled = true;
+      timers.forEach((t) => clearTimeout(t));
+      stage.removeEventListener("touchstart", onUserTouch);
+      stage.removeEventListener("wheel", onUserTouch);
+    };
   }, [activeConversationId, initialConversationSyncComplete, isEmpty, activeMessages.length]);
 
   // 监听窗口尺寸变化（如移动端键盘弹出、横竖屏切换），确保在必要时保持贴底。

@@ -138,5 +138,6 @@ export interface JobDeliveryVideoPlayerProps {
   activeId: string | null;
   onPlay: (id: string) => void;
   onPause: () => void;
+  fallbackCoverUrl?: string | undefined;
 }
 

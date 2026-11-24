@@ -300,6 +300,7 @@ export function Filmstrip({
               activeId={activePlayingVideoId ?? null}
               onPlay={(id) => setActivePlayingVideoId?.(id)}
               onPause={() => setActivePlayingVideoId?.((curr) => (curr === message.jobWorkId ? null : curr))}
+              fallbackCoverUrl={developingCoverUrl}
             />
           </div>
         ) : (
