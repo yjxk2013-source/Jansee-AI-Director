@@ -1,5 +1,10 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 场景微标视觉修复：个人创作 FREE 胶囊选中态与按钮同色同步（分支 `fix/personal-creation-free-badge-style`；已验证）**：
+> 1. **问题根因**：场景选择器位于浅色磨砂底栏（`ComposerDock`），未选中时文字为 `#777b83`，选中时为 `#202124`；而之前 FREE 胶囊误使用了暗色背景下的白色系样式（选中态设置了 `color: #e8eaed`），导致用户点击「个人创作」后 FREE 变成更亮的白色，在浅色底上完全发飘、难以辨识；
+> 2. **精准修复**：将 `.creation-scene-free-label` 的文字颜色改为 `color: inherit`，未选中时自然与按钮文字保持同等灰度（`#777b83`），选中时自动同步切换为深黑色（`#202124`，加粗 600），与「个人创作」视觉完全一致；边框与微底色对齐文字调色并增加 `text-decoration: none` 消除下划线串扰；
+> 3. **验证结果**：`npm run typecheck` 0 错误；`npm run build` Web 生产构建成功；`tests/zero-emoji.test.ts` 100% 通过；未改动任何 DOM 结构或全局尺寸。
+
 > **2026-11-24 安卓 APK 扫码安装提示“安装包已损坏/167KB”根治修复（分支 `fix/android-apk-install-corrupted`；已验证）**：
 > 1. **根本原因深度排查定位**：
 >    - **缺失 V1 (JAR) 签名**：旧安装包仅有 V2 签名（`v1 scheme: false`），包内 `META-INF/` 缺失 `MANIFEST.MF`、`CERT.SF`、`CERT.RSA`。国内各品牌主流机型（小米澎湃 HyperOS/MIUI、华为鸿蒙 HarmonyOS、OPPO ColorOS、vivo OriginOS）及浏览器下载器解析本地 APK 时调用标准 `PackageParser`，因缺少 V1 签名摘要抛出 `NO_CERTIFICATES` 异常，前端直接显示「安装包已损坏」；
