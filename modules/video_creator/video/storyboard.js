@@ -335,7 +335,7 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
         await fsp.copyFile(t.audioFile, perShot);
         const al = await alignTtsToVideo(taskDir, perShot, baseDur, i);
         audioFile = al.file;
-        cues = buildDubbedCuesFromText(text, al.dur);
+        cues = subtitlesEnabled !== false ? buildDubbedCuesFromText(text, al.dur) : [];
         audioKind = 'tts';
       } else {
         // 写了台词的分镜板里，某镜没写 → 根据 keepOriginalAudio 决定是否保留原音（默认去除原音静音垫底，保证成片纯净）
@@ -344,7 +344,7 @@ export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgm
     } else {
       // asr：字幕来自前端「核对字幕」窗的结果（ASR 词 + 删除集 + 用户改后文本），复用 buildSubtitleCues 重建；原声不动
       const data = Array.isArray(subtitles) && subtitles[i] ? subtitles[i] : null;
-      cues = buildSubtitleCues(data?.words || [], data?.deleted || [], data?.finalText || '');
+      cues = subtitlesEnabled !== false ? buildSubtitleCues(data?.words || [], data?.deleted || [], data?.finalText || '') : [];
       audioKind = shots[i].mediaType === 'image' ? 'none' : 'original';
     }
 

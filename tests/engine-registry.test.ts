@@ -60,4 +60,6 @@ test("storyboard packaging honors structured DirectorPlan opt-outs as well as ex
   assert.equal(packagingEnabled(undefined, "制作一支视频，不要转场", "转场|过渡"), false);
   assert.equal(packagingEnabled(undefined, "保留结尾，不需要字幕", "结尾|片尾"), true);
   assert.equal(packagingEnabled(undefined, "保留结尾，不需要字幕", "字幕"), false);
+  assert.equal(packagingEnabled(false, "制作一支产品短片", "结尾|片尾"), false);
+  assert.equal(packagingEnabled(true, "不要片尾，也不要结尾", "结尾|片尾"), false);
 });

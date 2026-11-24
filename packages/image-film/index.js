@@ -135,8 +135,8 @@ export async function produceImageFilm({ taskId, taskDir, materials, cut, voiceI
         prep 失败不阻断——renderImageFilm 没拿到 prepared 会走自带的全流程内联路径。 —— */
   onStage({ progress: 25, stageText: '正在逐镜合成配音...' });
   const filmWorkDir = path.join(taskDir, '.film-work');
-  // 合规收束卡不是可选营销 CTA：导演模型不得通过 ending_on=false 将其省略。
-  const filmCta = {
+  // 遵循导演层与用户开关：ending_on=false 时关闭收束卡，避免抗命强加片尾
+  const filmCta = cut?.ending_on === false ? null : {
     scene: sceneForEngine(scene),
     endingId: cut?.ending_id || undefined,
     brandZh: String(cut?.title || '').trim() || undefined,

@@ -11,6 +11,7 @@ import { produceImageFilm } from "@jansee/image-film";
 // @ts-expect-error ffmpeg-kit is a JavaScript workspace module
 import { probeDurationSec, probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 import { BGM, XFADE } from "@jansee/domain";
+import { packagingEnabled } from "./engine-adapters.js";
 // @ts-expect-error audio-kit has no bundled type declarations
 import { selectBgmByEmotion, buildDuckFilter } from "@jansee/audio-kit";
 import { buildTtsAudio } from "@jansee/tts-kit";

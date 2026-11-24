@@ -219,9 +219,11 @@ export function planImageFilm({
   });
 
   const totalSec = cursor;
-  /* 片尾：淡黑（吃正文尾巴）+ 黑停 + 结尾卡。后两段的时长口径在 ending-kit
-     （ENDING_TAIL），视频配音复用同一套，两条链路的片尾节奏必须一致。 */
-  const tailSec = FILM_DEFAULTS.fadeBlackSec + ENDING_TAIL.endHoldSec + ENDING_TAIL.ctaSec;
+  /* 片尾：淡黑（吃正文尾巴）+ 黑停 + 结尾卡。若关闭片尾收束卡，仅保留正文淡黑收束。 */
+  const hasEnding = cta !== null && cta !== false;
+  const tailSec = hasEnding
+    ? FILM_DEFAULTS.fadeBlackSec + ENDING_TAIL.endHoldSec + ENDING_TAIL.ctaSec
+    : FILM_DEFAULTS.fadeBlackSec;
   /* —— 口播字幕 ——
      文案就是上游给 TTS 的那句 `line`，不另写一套：同一句话配音念它、字幕显示它，
      两边永远不会不同步。镜内分几屏由字数决定（见 subtitle.js），时间按字数比例切。
@@ -243,8 +245,8 @@ export function planImageFilm({
     }
   });
 
-  /* 合规结尾收束卡：文案与骨架都由同一颗 seed 决定，始终生成。 */
-  const ending = planEnding(rand, cta || {});
+  /* 结尾收束卡：遵循导演层与用户开关；开启时文案与骨架由 seed 决定，关闭时为 null */
+  const ending = hasEnding ? planEnding(rand, cta || {}) : null;
   return {
     slot,
     layout,
@@ -321,7 +323,9 @@ function motionExpr(motion, boxW, boxH, durationSec, overscan, isClimax = false)
   const ampY = Math.max(0, Math.round(boxH * (effOverscan - 1) / 2));
   const cx = `(iw-${boxW})/2`;
   const cy = `(ih-${boxH})/2`;
-  const progress = `min(t/${durationSec.toFixed(3)},1)`;
+  /* 摄影滑轨级平滑缓动（Smoothstep Ease-in-out）：起步平缓加速，临界平稳微缓冲，打破机械匀速感，0 额外算力开销 */
+  const u = `min(t/${durationSec.toFixed(3)},1)`;
+  const progress = `(${u}*${u}*(3-2*${u}))`;
   if (motion === 'sweep_lr') {
     /* 起手在右，向左扫。t 是相对本段输入的秒数，每段都从 0 开始。 */
     return { x: `${cx}+${ampX}*(1-${progress})`, y: `${cy}` };
@@ -340,8 +344,9 @@ function motionExpr(motion, boxW, boxH, durationSec, overscan, isClimax = false)
 }
 
 function textAnimOverlayXY(textAnim, start) {
-  /* 位移只在入场 0.42s 内发生，之后恒为 0。t < start 时 alpha 已是 0，位移量不影响观感。 */
-  const p = `max(0,min((t-${start.toFixed(3)})/${FILM_DEFAULTS.textInSec},1))`;
+  /* 位移只在入场 0.42s 内发生，之后恒为 0。入场升级为 Smoothstep 缓入微阻尼，停驻平稳自然，0 额外算力开销 */
+  const u = `max(0,min((t-${start.toFixed(3)})/${FILM_DEFAULTS.textInSec},1))`;
+  const p = `(${u}*${u}*(3-2*${u}))`;
   if (textAnim === 'fade_up') return { x: '0', y: `'24*(1-${p})'` };
   if (textAnim === 'slide_in') return { x: `'-56*(1-${p})'`, y: '0' };
   return { x: '0', y: '0' };
@@ -779,8 +784,8 @@ export async function renderImageFilm({
 } = {}) {
   if (!outputPath) throw new Error('renderImageFilm: 缺少 outputPath');
   if (!Array.isArray(shots) || !shots.length) throw new Error('renderImageFilm: shots 不能为空');
-  // 合规收束卡始终存在；CTA 参数只提供场景与品牌信息，不承担开关职责。
-  cta = cta || {};
+  // 遵循导演层与用户开关：显式传入 null 或 false 时关闭收束卡
+  cta = cta === null || cta === false ? null : (cta || {});
 
   // 与 V2 图片成片的实测基线保持一致：1080P 固定 24 FPS，不接受调用方覆盖。
   const fps = FILM_DEFAULTS.fps;
