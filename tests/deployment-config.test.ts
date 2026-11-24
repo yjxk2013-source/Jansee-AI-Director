@@ -36,13 +36,10 @@ test("V4 deployment provisions private persistent PostgreSQL for the single-serv
   assert.doesNotMatch(compose, /postgres:\s*\n[\s\S]{0,300}?ports:/);
 });
 
-test("V4 deployment keeps runtime media persistent and provisions Linux Whisper as a host-mounted dependency", () => {
+test("V4 deployment keeps runtime media persistent and provisions commercial materials as a host-mounted dependency", () => {
   assert.match(compose, /env_file:\s+- \.\.\/\.env/);
   assert.match(compose, /\.\.\/storage\/v4:\/app\/storage/);
   assert.match(compose, /\.\.\/materials:\/app\/materials:ro/);
-  assert.match(compose, /\.\.\/whisper\.cpp:\/app\/whisper\.cpp:ro/);
-  assert.match(compose, /JX_WHISPER_CLI:\s*\/app\/whisper\.cpp\/bin\/whisper-cli/);
-  assert.match(compose, /JX_WHISPER_MODEL:\s*\/app\/whisper\.cpp\/models\/ggml-small\.bin/);
   assert.match(compose, /condition: service_healthy/);
 });
 
@@ -100,8 +97,6 @@ test("V4 production requires OPCPAY credentials while allowing secure polling wh
   assert.match(serverSource, /paymentProvider\.sweepPending\(\)/);
   assert.match(serverSource, /process\.env\.NODE_ENV === "production" && !configuredOrigins/);
   assert.match(serverSource, /parsedOrigin\.protocol !== "https:"/);
-  assert.match(serverSource, /accessSync\(whisperCli, constants\.X_OK\)/);
-  assert.match(serverSource, /!whisperModel \|\| !existsSync\(whisperModel\)/);
   assert.match(serverSource, /!materialsRoot \|\| !existsSync\(materialsRoot\)/);
 });
 

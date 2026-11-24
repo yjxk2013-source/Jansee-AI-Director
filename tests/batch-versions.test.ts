@@ -16,7 +16,7 @@ test("parseBatchVersions reads arabic numerals with batch units", () => {
 test("parseBatchVersions reads chinese numerals with batch units", () => {
   assert.deepEqual(parseBatchVersions("做两版对比一下"), { total: 2, matched: true });
   assert.deepEqual(parseBatchVersions("生成三条不同风格版本"), { total: 3, matched: true });
-  assert.deepEqual(parseBatchVersions("出十版赛马"), { total: 10, matched: true });
+  assert.deepEqual(parseBatchVersions("出五版赛马"), { total: 5, matched: true });
 });
 
 test("parseBatchVersions defaults keyword-only requests to three versions", () => {

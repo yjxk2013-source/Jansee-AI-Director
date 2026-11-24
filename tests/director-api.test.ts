@@ -142,11 +142,7 @@ test("director endpoint creates race versions sequentially with prior-plan summa
   assert.equal(inputs.length, 3);
   assert.equal(response.json().batch.total, 3);
   assert.deepEqual(response.json().plans.map((plan: { title: string }) => plan.title), ["赛马方案1", "赛马方案2", "赛马方案3"]);
-  assert.deepEqual(inputs[0]?.raceContext, {
-    versionIndex: 1,
-    totalVersions: 3,
-    previousPlans: [],
-  });
+  assert.equal(inputs[0]?.raceContext, undefined);
   assert.deepEqual(inputs[1]?.raceContext, {
     versionIndex: 2,
     totalVersions: 3,

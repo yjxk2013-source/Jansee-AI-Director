@@ -589,7 +589,9 @@ export function buildApp(config: AppConfig): FastifyInstance {
       const llmLangs = (firstPlan as unknown as { _llmTargetLanguages?: Array<"zh" | "en" | "yue"> })._llmTargetLanguages;
       const batchFallback = parseBatchVersions(planningPrompt, parsed.data.mode);
       const requestedTotal = Math.max(1, Math.min(5, Math.floor(llmTotal ?? batchFallback.total ?? 1)));
-      const affordableTotal = isFreeEntry ? requestedTotal : Math.max(1, Math.min(requestedTotal, Math.floor(availableCredits / GENERATION_COST_CREDITS)));
+      const affordableTotal = (!user || !config.billingStore || isFreeEntry)
+        ? requestedTotal
+        : Math.max(1, Math.min(requestedTotal, Math.floor(availableCredits / GENERATION_COST_CREDITS)));
       const actualTotal = Math.min(requestedTotal, affordableTotal);
 
       const generatedPlans: DirectorPlan[] = [firstPlan];

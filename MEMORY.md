@@ -1,5 +1,12 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 v4.1.16 正式发布：全分支合并 · 直存系统相册 · APP开屏秒开零黑屏 · 极速缩略图 · 纯净编译APK（已部署上线；生产环境三容器健康）**：
+> 1. **全分支深度合并与治理**：整合 `fix/app-startup-blackscreen-and-thumbnail-speed`、`feat/save-media-to-photos-album` 及所有未合主线特性，完成分支收敛与单一真实源统一；
+> 2. **移动端与安卓直存系统相册**：集成 `JanseeBridge`，安卓媒体落盘直存 `DCIM/Jansee` 与 `Pictures/Jansee` 并广播扫描；iOS 端接通 Web Share API 原生存入照片胶卷；
+> 3. **开屏秒开零黑屏与素材缩略图极速加载**：首镜底图无缝垫底消除黑屏；COS 内存热缓存池（15分钟）砍断阻塞网络往返，缩略图二次秒开；
+> 4. **纯净编译 APK**：完成 Gradle 8.4 Clean Rebuild，产出精简 166KB 原生外壳并完成 V2 签名；
+> 5. **生产部署验证**：打包最新静态前端与 API 服务，构建并推送生产服务器平滑热更 `deploy-api-1` 与 `deploy-web-1`；全站三容器 healthy，四仓库全量同步。
+
 > **2026-11-24 APP开屏秒开零黑屏与素材缩略图极速加载根治（分支 `fix/app-startup-blackscreen-and-thumbnail-speed`；已整合）**：
 > 1. **根治 APP 打开视频黑屏等待真空期**：
 >    - **根本原因**：`JobDeliveryVideoPlayer.tsx` 之前设置了 `loading="lazy"`，且首帧底图 `fallbackCoverUrl` 仅在 `coverFailed === true` 时才启用。冷启动时官方封面网络加载期间，`<img>` 为完全透明态，底色为 `#000` 纯黑，导致用户肉眼直面数秒的黑屏；用户点击播放缓冲时也没有明确的加载状态反馈；
