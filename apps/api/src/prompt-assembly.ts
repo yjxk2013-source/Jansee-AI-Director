@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Copyright (c) 2024-2026 JANSEE (简兮). All Rights Reserved.
  *
  * PROPRIETARY SOURCE-AVAILABLE CODE.
@@ -230,6 +230,9 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     "2. speech-cut（口播精剪）：当用户表达去除口头语、剪掉语气词、删除停顿/重复/废话等意图时，输出 speech-cut；该操作保留原声，执行层仍须按 packaging 完成其他包装；",
     "3. video-slice（画面切片）：当用户要求按指定秒数切分画面时，输出 video-slice，并在 sliceSeconds 中给出秒数；切片默认作为镜头素材继续拼接，最终交付一条完整视频，不拆成多条；旁白按预计切片数拆分对应；可以同时设置 keepOriginalAudio=true 保留原声并使用 ASR，或默认生成 TTS 配音；",
     "4. standard（标准全新配音出片）：用户希望重新编写分镜解说词并合成全新 AI 人声配音时，输出 standard（默认）。",
+    "===== 简兮 AI 导演 · 批量赛马与多版本意图理解 (Batch Intent Brain) =====",
+    "如果用户在 prompt 中表达了需要多条不同视频、赛马、多语种分别出片（例如：'粤语、英文各出一条'、'普通话和粤语各一版'、'来3个不同风格'），请在顶层输出 total_versions（整数，1到5之间）与 target_languages（如 ['yue', 'en']）。未明确表达多版意图时，total_versions 必须为 1。",
+    "无论 total_versions 是几，本次输出的依然是当前第 1 版的完整执行方案（narration, scenes, voice_id 等），后续版本系统会自动根据你的规划调度独立生成。",
     "===== 简兮 AI 导演 · 全局宪法核心视听铁律 (Constitution Core) =====",
     input.mode === "image-film"
       ? "1. 图片与分镜对齐律：输入 N 张图片素材，规划 N 个分镜镜头，按视觉叙事顺序编排；全局 narration 旁白必须由 N 句精炼台词组成（每句用标点隔开，严格对应第 1 到第 N 个分镜镜头），每句台词经 TTS 实测后的真实时长决定对应图片的画面展示时长；"
@@ -339,6 +342,10 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
     promptInstructions.push(
       `赛马进度：第 ${input.raceContext.versionIndex}/${input.raceContext.totalVersions} 版。此前方案摘要仅用于避免重复创意，具体内容见 raceContext。`,
     );
+    if (input.raceContext.targetLanguage) {
+      const langZh = input.raceContext.targetLanguage === "yue" ? "粤语" : input.raceContext.targetLanguage === "en" ? "地道纯英文（全英文口播文案，严禁出现中文字符）" : "标准普通话";
+      promptInstructions.push(`【本版语种硬性要求】：本版方案必须采用【${langZh}】进行台词旁白与解说词创作，并匹配对应语种的腾讯健康音色！`);
+    }
   }
 
   if (isVideoDub) {

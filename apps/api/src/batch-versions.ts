@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import type { CreationMode } from "@jansee/contracts";
 import { detectCreationScene } from "./prompt-assembly.js";
 
-/** 多版成片（批量赛马）单次上限：对齐 V2 BATCH_VERSION_LIMIT。 */
-export const BATCH_VERSION_LIMIT = 10;
+/** 多版成片（批量赛马）单次上限：锁定最高 5 条。 */
+export const BATCH_VERSION_LIMIT = 5;
 /** 关键词命中（如“赛马”）但未指明版数时的默认版数。 */
 export const BATCH_DEFAULT_TOTAL = 3;
 
@@ -32,7 +32,7 @@ function clampVersionCount(raw: number): number {
 
 /**
  * 从用户创作文本（语音转写或手打）解析批量赛马版数。
- * 匹配顺序：阿拉伯数字+单位 → 中文数字+单位 → 关键词默认 3 版 → 未命中 1 版。
+ * 匹配顺序：各出X条复合模式 → 阿拉伯数字+单位 → 中文数字+单位 → 关键词默认 3 版 → 未命中 1 版。
  * 场景前缀（"User-selected creation scene: …"）先剥离，避免场景词干扰数字匹配；
  * personal 场景当前保持单版生成。
  */
@@ -46,6 +46,16 @@ export function parseBatchVersions(text: string, mode: CreationMode = "image-fil
     return { total: 1, matched: false };
   }
 
+  // 复合模式检测：如“粤语、英文各出一条”、“普通话、粤语各一条”
+  const eachMatch = cleanText.match(/(?:各出|各来|各要|各做|各自出|各)\s*([0-9一二两三四五六七八九十]+)\s*(?:条|个|版)/);
+  if (eachMatch && eachMatch[1]) {
+    const rawCount = /^[0-9]+$/.test(eachMatch[1]) ? Number(eachMatch[1]) : (CHINESE_NUMERAL_MAP[eachMatch[1]] ?? 1);
+    // 粗测语种/主体数量：粤语/英文/普通话/方言
+    const langCount = (cleanText.match(/粤语|英文|英语|普通话|国语/g) || []).length;
+    const multiplier = Math.max(2, langCount);
+    return { total: clampVersionCount(rawCount * multiplier), matched: true };
+  }
+
   const arabic = cleanText.match(new RegExp(`(\\d{1,3})\\s*${BATCH_UNIT_PATTERN}`));
   if (arabic) {
     return { total: clampVersionCount(Number(arabic[1])), matched: true };
@@ -57,7 +67,7 @@ export function parseBatchVersions(text: string, mode: CreationMode = "image-fil
   }
 
   if (BATCH_KEYWORD_PATTERN.test(cleanText)) {
-    return { total: BATCH_DEFAULT_TOTAL, matched: true };
+    return { total: clampVersionCount(BATCH_DEFAULT_TOTAL), matched: true };
   }
 
   return { total: 1, matched: false };

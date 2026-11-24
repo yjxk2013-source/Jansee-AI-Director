@@ -8,7 +8,7 @@ import helmet from "@fastify/helmet";
 import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import QRCode from "qrcode";
-import { DirectorPlanRequestSchema, summarizeDirectorPlan, type DirectorPlan, type DirectorPlanResolvedInput, type DirectorPlanner } from "./director.js";
+import { DirectorPlanRequestSchema, summarizeDirectorPlan, type DirectorPlan, type DirectorPlanResolvedInput, type DirectorPlanner, type DirectorRaceContext } from "./director.js";
 import { parseBatchVersions } from "./batch-versions.js";
 import { withCreationSceneMarker } from "./prompt-assembly.js";
 import { detectSensitiveTerms } from "./content-safety.js";
@@ -24,7 +24,7 @@ import type { BillingStore } from "./billing.js";
 import type { OpcpayService } from "./opcpay.js";
 import { registerGrowthRoutes } from "./growth.js";
 import type { GrowthStore } from "./growth-store.js";
-import { GENERATION_COST_CREDITS } from "./billing.js";
+import { GENERATION_COST_CREDITS, isFreeCreationEntry } from "./billing.js";
 import { getPricingCatalog } from "./pricing.js";
 import { registerSiteAnalyticsRoutes } from "./site-analytics.js";
 import { registerConversationRoutes } from "./conversations.js";
@@ -550,38 +550,80 @@ export function buildApp(config: AppConfig): FastifyInstance {
     if (assetNameHits.length > 0) {
       request.log.warn({ userId: user?.id ?? null, scene: "director.assets", hitCount: assetNameHits.length }, "blocked asset name by local preflight");
       return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "素材文件名包含平台禁止内容或高风险宣传用语，请调整文件名后重试", requestId: request.id } });
-    } try {
-      const batch = parseBatchVersions(planningPrompt, parsed.data.mode);
-      const generatedPlans: DirectorPlan[] = [];
-      for (let index = 0; index < batch.total; index += 1) {
-        const raceContext = batch.total > 1
-          ? {
-            versionIndex: index + 1,
-            totalVersions: batch.total,
-            previousPlans: generatedPlans.map(summarizeDirectorPlan),
-          }
-          : undefined;
-        const generatedPlan = await config.directorPlanner.createPlan({
-          mode: parsed.data.mode,
-          prompt: planningPrompt,
-          aspectRatio: parsed.data.aspectRatio,
-          assets: resolvedAssets,
-          ...(raceContext ? { raceContext } : {}),
+    }
+
+    const isFreeEntry = isFreeCreationEntry(parsed.data.creationScene);
+    let availableCredits = 0;
+    if (config.billingStore && user && !isFreeEntry) {
+      const wallet = await config.billingStore.getWallet(user.id);
+      availableCredits = wallet.availableCredits;
+      if (availableCredits < GENERATION_COST_CREDITS) {
+        return reply.code(402).send({
+          error: {
+            code: "INSUFFICIENT_CREDITS",
+            message: `积分不足：当前可用 ${availableCredits} 积分，本次制作需要至少 ${GENERATION_COST_CREDITS} 积分`,
+            availableCredits,
+            requiredCredits: GENERATION_COST_CREDITS,
+            requestId: request.id,
+          },
         });
-        const generatedHits = detectSensitiveTerms(generatedPlan);
-        if (generatedHits.length > 0) {
-          request.log.warn({ userId: user?.id ?? null, scene: "director.output", hitCount: generatedHits.length }, "blocked generated content by local preflight");
-          return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "生成内容包含平台禁止内容或高风险宣传用语，已阻止继续制作，请调整要求后重试", requestId: request.id } });
+      }
+    }
+
+    try {
+      // 1. 先生成第 1 版方案（首版兼任意图分析，避免额外调用）
+      const firstPlan = await config.directorPlanner.createPlan({
+        mode: parsed.data.mode,
+        prompt: planningPrompt,
+        aspectRatio: parsed.data.aspectRatio,
+        assets: resolvedAssets,
+      });
+      const firstHits = detectSensitiveTerms(firstPlan);
+      if (firstHits.length > 0) {
+        request.log.warn({ userId: user?.id ?? null, scene: "director.output", hitCount: firstHits.length }, "blocked generated content by local preflight");
+        return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "生成内容包含平台禁止内容或高风险宣传用语，已阻止继续制作，请调整要求后重试", requestId: request.id } });
+      }
+
+      // 2. 结合 LLM 意图与规则确定总版数（单次硬上限锁定 5 条；若为收费场景，受钱包余额约束）
+      const llmTotal = (firstPlan as unknown as { _llmBatchTotal?: number })._llmBatchTotal;
+      const llmLangs = (firstPlan as unknown as { _llmTargetLanguages?: Array<"zh" | "en" | "yue"> })._llmTargetLanguages;
+      const batchFallback = parseBatchVersions(planningPrompt, parsed.data.mode);
+      const requestedTotal = Math.max(1, Math.min(5, Math.floor(llmTotal ?? batchFallback.total ?? 1)));
+      const affordableTotal = isFreeEntry ? requestedTotal : Math.max(1, Math.min(requestedTotal, Math.floor(availableCredits / GENERATION_COST_CREDITS)));
+      const actualTotal = Math.min(requestedTotal, affordableTotal);
+
+      const generatedPlans: DirectorPlan[] = [firstPlan];
+
+      // 3. 逐版定向串行生成剩余方案
+      if (actualTotal > 1) {
+        for (let index = 1; index < actualTotal; index += 1) {
+          const targetLanguage = llmLangs && llmLangs[index] ? llmLangs[index] : undefined;
+          const raceContext: DirectorRaceContext = {
+            versionIndex: index + 1,
+            totalVersions: actualTotal,
+            previousPlans: generatedPlans.map(summarizeDirectorPlan),
+            ...(targetLanguage ? { targetLanguage } : {}),
+          };
+          const nextPlan = await config.directorPlanner.createPlan({
+            mode: parsed.data.mode,
+            prompt: planningPrompt,
+            aspectRatio: parsed.data.aspectRatio,
+            assets: resolvedAssets,
+            raceContext,
+          });
+          const nextHits = detectSensitiveTerms(nextPlan);
+          if (nextHits.length > 0) {
+            request.log.warn({ userId: user?.id ?? null, scene: "director.output", hitCount: nextHits.length }, "blocked generated content by local preflight");
+            return reply.code(422).send({ error: { code: "CONTENT_POLICY_BLOCKED", message: "生成内容包含平台禁止内容或高风险宣传用语，已阻止继续制作，请调整要求后重试", requestId: request.id } });
+          }
+          generatedPlans.push(nextPlan);
         }
-        generatedPlans.push(generatedPlan);
       }
-      if (generatedPlans.length !== batch.total) {
-        throw new Error(`DIRECTOR_BATCH_INCOMPLETE: 生成 ${generatedPlans.length}/${batch.total} 个方案`);
-      }
+
       // 保留服务端导演遥测（_providerTelemetry 随每版方案下传，任务创建后由 Worker 剥离并校验）。
       // plan 字段返回首版，兼容旧客户端；plans 为批量赛马的全量版本。
       const plans = generatedPlans as unknown as Array<Record<string, unknown>>;
-      return reply.send({ plans, plan: plans[0], batch: { total: batch.total } });
+      return reply.send({ plans, plan: plans[0], batch: { total: actualTotal } });
     } catch (error) {
       request.log.error({ err: error }, "director planning failed");
       return reply.code(502).send({ error: { code: "DIRECTOR_PROVIDER_ERROR", message: "导演方案暂时生成失败，请稍后重试", requestId: request.id } });

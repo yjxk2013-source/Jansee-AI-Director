@@ -72,6 +72,8 @@ export interface DirectorRaceContext {
   versionIndex: number;
   totalVersions: number;
   previousPlans: DirectorRacePlanSummary[];
+  targetLanguage?: "zh" | "en" | "yue";
+  targetFocus?: string;
 }
 
 /**
@@ -246,8 +248,9 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       const mode = input.mode;
       const text = input.prompt;
       const route = resolveDirectorRoute(input);
-      const voiceIntent = detectUserVoiceIntent(text) || {};
-      const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
+      const requestedLanguage = input.raceContext?.targetLanguage;
+      const voiceIntent = detectUserVoiceIntent(text, requestedLanguage) || {};
+      const voiceLanguage = requestedLanguage || (voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh");
       const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
       const voiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, preferredTemperament });
       let voiceId: string;
@@ -560,175 +563,206 @@ export function createOpenAICompatiblePlanner(config: {
           fireTimeout(new Error(`Director provider first token timed out after ${firstPacketTimeoutMs}ms`));
         }, firstPacketTimeoutMs);
         try {
-        const response = await Promise.race([fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${config.apiKey}`,
-            "content-type": "application/json",
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model,
-            temperature: 0.8,
-            stream: true,
-            stream_options: { include_usage: true },
-            // 批量赛马：一次调用要吐 N 个完整方案，按版数放大输出预算（单版按配置不变；仍受 8192 硬上限钳制）。
-            ...(Number.isFinite(config.maxTokens) && Number(config.maxTokens) > 0
-              ? {
-                max_tokens: Math.max(128, Math.min(8192, Math.floor(
-                  expectedPlans > 1
-                    ? Math.max(Number(config.maxTokens), Math.ceil(expectedPlans * 1400))
-                    : Number(config.maxTokens),
-                ))),
+          const response = await Promise.race([fetchImpl(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${config.apiKey}`,
+              "content-type": "application/json",
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              model,
+              temperature: 0.8,
+              stream: true,
+              stream_options: { include_usage: true },
+              // 批量赛马：一次调用要吐 N 个完整方案，按版数放大输出预算（单版按配置不变；仍受 8192 硬上限钳制）。
+              ...(Number.isFinite(config.maxTokens) && Number(config.maxTokens) > 0
+                ? {
+                  max_tokens: Math.max(128, Math.min(8192, Math.floor(
+                    expectedPlans > 1
+                      ? Math.max(Number(config.maxTokens), Math.ceil(expectedPlans * 1400))
+                      : Number(config.maxTokens),
+                  ))),
+                }
+                : {}),
+              // thinking_budget 只发给主模型：备选 DeepSeek 收到该参数会只吐残缺 JSON。
+              ...(model === config.model && Number.isFinite(config.thinkingBudget) && Number(config.thinkingBudget) >= 128
+                ? { thinking_budget: Math.max(128, Math.min(32768, Math.floor(Number(config.thinkingBudget)))) }
+                : {}),
+              response_format: { type: "json_object" },
+              messages: [
+                {
+                  role: "system",
+                  content: buildDirectorSystemPrompt(planningInput),
+                },
+                {
+                  role: "user",
+                  content: buildDirectorUserPrompt(planningInput),
+                },
+              ],
+            }),
+          }), timeoutPromise]);
+          if (!response.ok) {
+            const detail = (await Promise.race([response.text(), timeoutPromise])).slice(0, 200).replace(/\s+/g, " ");
+            throw new Error(`Director provider returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
+          }
+          const reader = response.body?.getReader();
+          if (!reader) throw new Error("Director provider returned no stream body");
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let content = "";
+          let streamedModel: string | undefined;
+          let usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
+          const consumeLine = (line: string) => {
+            const raw = line.trim();
+            if (!raw.startsWith("data:")) return;
+            const data = raw.slice(5).trim();
+            if (!data || data === "[DONE]") return;
+            const chunk = JSON.parse(data) as {
+              model?: string;
+              usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+              error?: { message?: string } | string;
+              choices?: Array<{ delta?: { content?: unknown; reasoning_content?: unknown } }>;
+            };
+            if (chunk.error) throw new Error(`Director provider stream error: ${typeof chunk.error === "string" ? chunk.error : (chunk.error.message ?? "unknown")}`);
+            // 思考模型的 reasoning_content 或 content 均代表首包到达：停止首包计时，后续不限时等待完整吐出。
+            if (!firstPacketReceived) {
+              firstPacketReceived = true;
+              if (timer) {
+                clearTimeout(timer);
+                timer = null;
               }
-              : {}),
-            // thinking_budget 只发给主模型：备选 DeepSeek 收到该参数会只吐残缺 JSON。
-            ...(model === config.model && Number.isFinite(config.thinkingBudget) && Number(config.thinkingBudget) >= 128
-              ? { thinking_budget: Math.max(128, Math.min(32768, Math.floor(Number(config.thinkingBudget)))) }
-              : {}),
-            response_format: { type: "json_object" },
-            messages: [
-              {
-                role: "system",
-                content: buildDirectorSystemPrompt(planningInput),
-              },
-              {
-                role: "user",
-                content: buildDirectorUserPrompt(planningInput),
-              },
-            ],
-          }),
-        }), timeoutPromise]);
-        if (!response.ok) {
-          const detail = (await Promise.race([response.text(), timeoutPromise])).slice(0, 200).replace(/\s+/g, " ");
-          throw new Error(`Director provider returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
-        }
-        const reader = response.body?.getReader();
-        if (!reader) throw new Error("Director provider returned no stream body");
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let content = "";
-        let streamedModel: string | undefined;
-        let usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
-        const consumeLine = (line: string) => {
-          const raw = line.trim();
-          if (!raw.startsWith("data:")) return;
-          const data = raw.slice(5).trim();
-          if (!data || data === "[DONE]") return;
-          const chunk = JSON.parse(data) as {
-            model?: string;
-            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-            error?: { message?: string } | string;
-            choices?: Array<{ delta?: { content?: unknown; reasoning_content?: unknown } }>;
+            }
+            if (typeof chunk.model === "string") streamedModel = chunk.model;
+            if (chunk.usage) usage = chunk.usage;
+            const delta = chunk.choices?.[0]?.delta;
+            if (typeof delta?.content === "string") content += delta.content;
           };
-          if (chunk.error) throw new Error(`Director provider stream error: ${typeof chunk.error === "string" ? chunk.error : (chunk.error.message ?? "unknown")}`);
-          // 思考模型的 reasoning_content 或 content 均代表首包到达：停止首包计时，后续不限时等待完整吐出。
-          if (!firstPacketReceived) {
-            firstPacketReceived = true;
-            if (timer) {
-              clearTimeout(timer);
-              timer = null;
+          while (true) {
+            // 首字到达后 timer 已销毁，timeoutPromise 不再触发超时中断，安心等待流完成。
+            const { value, done } = firstPacketReceived
+              ? await reader.read()
+              : await Promise.race([reader.read(), timeoutPromise]);
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) consumeLine(line);
+          }
+          consumeLine(buffer);
+          if (!content.trim()) throw new Error("Director provider returned no structured content");
+          // 解析：批量走 versions 数组契约（容错三档）；单版保持原有单对象解析不变。
+          const rawPlans = expectedPlans > 1
+            ? parseDirectorPlansFromContent(content)
+            : [parseDirectorJsonContent(content)];
+
+          let llmBatchTotal: number | undefined;
+          let llmTargetLanguages: Array<"zh" | "en" | "yue"> | undefined;
+          const firstRaw = rawPlans[0];
+          if (firstRaw && typeof firstRaw === "object") {
+            const rawTotal = Number((firstRaw as Record<string, unknown>).total_versions);
+            if (Number.isInteger(rawTotal) && rawTotal >= 1 && rawTotal <= 5) {
+              llmBatchTotal = rawTotal;
+            }
+            const rawLangs = (firstRaw as Record<string, unknown>).target_languages;
+            if (Array.isArray(rawLangs)) {
+              const validLangs = rawLangs.filter((l): l is "zh" | "en" | "yue" => l === "zh" || l === "en" || l === "yue");
+              if (validLangs.length > 0) llmTargetLanguages = validLangs;
             }
           }
-          if (typeof chunk.model === "string") streamedModel = chunk.model;
-          if (chunk.usage) usage = chunk.usage;
-          const delta = chunk.choices?.[0]?.delta;
-          if (typeof delta?.content === "string") content += delta.content;
-        };
-        while (true) {
-          // 首字到达后 timer 已销毁，timeoutPromise 不再触发超时中断，安心等待流完成。
-          const { value, done } = firstPacketReceived
-            ? await reader.read()
-            : await Promise.race([reader.read(), timeoutPromise]);
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const line of lines) consumeLine(line);
-        }
-        consumeLine(buffer);
-        if (!content.trim()) throw new Error("Director provider returned no structured content");
-        // 解析：批量走 versions 数组契约（容错三档）；单版保持原有单对象解析不变。
-        const rawPlans = expectedPlans > 1
-          ? parseDirectorPlansFromContent(content)
-          : [parseDirectorJsonContent(content)];
-        // 音色健康候选集一次计算，逐版共用（支持全量健康音色池）。
-        const voiceIntent = detectUserVoiceIntent(input.prompt) || {};
-        const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
-        const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
-        const allowedVoiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, preferredTemperament });
-        if (!allowedVoiceCandidates.length) throw new Error(`TTS_VOICE_UNAVAILABLE: 当前没有通过健康探测且符合${voiceLanguage === "yue" ? "粤语" : voiceLanguage === "en" ? "英语" : "普通话"}语言/性别要求的腾讯音色`);
-        // 逐版校验：normalize + strict schema + 音色健康替换，任何一版不合格整包重试（保住"N 版都要能出片"的承诺）。
-        const validatedPlans = rawPlans.map((rawPlan) => {
-          const parsed = { ...rawPlan };
-          normalizeDirectorVoiceId(parsed);
-          if (parsed.operation === "video-slice" && !Number(parsed.sliceSeconds)) {
-            parsed.sliceSeconds = parseSliceSeconds(input.prompt);
+
+          // 音色健康候选集一次计算，逐版共用（支持全量健康音色池）。
+          const requestedLanguage = input.raceContext?.targetLanguage;
+          const voiceIntent = detectUserVoiceIntent(input.prompt, requestedLanguage) || {};
+          const voiceLanguage = requestedLanguage || (voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh");
+          const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
+          const allowedVoiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, preferredTemperament });
+          if (!allowedVoiceCandidates.length) throw new Error(`TTS_VOICE_UNAVAILABLE: 当前没有通过健康探测且符合${voiceLanguage === "yue" ? "粤语" : voiceLanguage === "en" ? "英语" : "普通话"}语言/性别要求的腾讯音色`);
+          // 逐版校验：normalize + strict schema + 音色健康替换，任何一版不合格整包重试（保住"N 版都要能出片"的承诺）。
+          const validatedPlans = rawPlans.map((rawPlan) => {
+            const parsed = { ...rawPlan };
+            delete (parsed as Record<string, unknown>).total_versions;
+            delete (parsed as Record<string, unknown>).target_languages;
+            delete (parsed as Record<string, unknown>).tasks;
+            normalizeDirectorVoiceId(parsed);
+            if (parsed.operation === "video-slice" && !Number(parsed.sliceSeconds)) {
+              parsed.sliceSeconds = parseSliceSeconds(input.prompt);
+            }
+            if (!parsed.packaging || typeof parsed.packaging !== "object") {
+              parsed.packaging = { intro: true, subtitles: true, bgm: true };
+            }
+            ensureValidCoverTitle(parsed, input.prompt);
+            const validatedPlan = DirectorPlanSchema.parse(parsed);
+            // 赛马每条都必须出片（2026-11-20 用户定案）。
+            // 方案是完整真实的 LLM 创作，执行层无条件执行（2026-11-20 用户定案）：
+            // 创作归 LLM，物理可行性静默归一化——LLM 选了不健康/不在候选集的音色时，
+            // 静默替换为健康候选，替换事实记录在遥测 voiceSubstituted 供追溯。
+            const requestedVoiceType = Number(validatedPlan.voice_id);
+            const requestedCandidate = allowedVoiceCandidates.find((candidate: { voiceType: number }) => candidate.voiceType === requestedVoiceType);
+            let finalCandidate = requestedCandidate;
+            if (!finalCandidate || !isTencentVoiceAvailable(requestedVoiceType)) {
+              finalCandidate = allowedVoiceCandidates[0]!;
+            }
+            // 以映射层解析结果为最终事实：候选集与映射目录同源，正常情况恒等。
+            const selectedVoiceType = mapVoiceFor("tencent", String(finalCandidate.voiceType));
+            validatedPlan.voice_id = String(selectedVoiceType);
+            return { plan: validatedPlan, substituted: finalCandidate.voiceType !== requestedVoiceType, selectedVoiceType };
+          });
+          if (validatedPlans.length < expectedPlans) {
+            throw new Error(`DIRECTOR_BATCH_INCOMPLETE: 导演本次只输出了 ${validatedPlans.length}/${expectedPlans} 个版本`);
           }
-          if (!parsed.packaging || typeof parsed.packaging !== "object") {
-            parsed.packaging = { intro: true, subtitles: true, bgm: true };
+          const selectedModel = streamedModel ?? model;
+          const promptTokens = Number(usage?.prompt_tokens ?? 0);
+          const completionTokens = Number(usage?.completion_tokens ?? 0);
+          const totalTokens = Number(usage?.total_tokens ?? (promptTokens + completionTokens));
+          const baseTelemetry = {
+            providerMode: model === config.model ? "primary" as const : "fallback" as const,
+            requestedModel: config.model,
+            selectedModel,
+            modelsAttempted: [...modelsAttempted],
+            modelAttempts: [...modelAttempts, { model, durationMs: Date.now() - attemptStartedAt, ok: true }],
+            fallbackUsed: model !== config.model,
+            promptTokens: Number.isFinite(promptTokens) ? promptTokens : 0,
+            completionTokens: Number.isFinite(completionTokens) ? completionTokens : 0,
+            totalTokens: Number.isFinite(totalTokens) ? totalTokens : 0,
+            usageAvailable: Boolean(usage && (usage.prompt_tokens !== undefined || usage.completion_tokens !== undefined || usage.total_tokens !== undefined)),
+            costUsageAvailable: Boolean(usage && usage.prompt_tokens !== undefined && usage.completion_tokens !== undefined),
+            ...routeTelemetry(route),
+            voiceCandidateIds: allowedVoiceCandidates.map((candidate: { voiceType: number }) => candidate.voiceType),
+          };
+          // 每版携带共享遥测 + 各自的音色事实（批量赛马时 N 版音色由 LLM 统筹、互不相同）。
+          return validatedPlans.slice(0, expectedPlans).map((item, idx) => {
+            const planWithTelemetry = attachTelemetry(item.plan, {
+              ...baseTelemetry,
+              modelAttempts: [...baseTelemetry.modelAttempts],
+              voiceId: item.plan.voice_id,
+              voiceType: item.selectedVoiceType,
+              voiceSubstituted: item.substituted,
+            });
+            if (idx === 0) {
+              if (llmBatchTotal !== undefined) {
+                Object.assign(planWithTelemetry, { _llmBatchTotal: llmBatchTotal });
+              }
+              if (llmTargetLanguages !== undefined) {
+                Object.assign(planWithTelemetry, { _llmTargetLanguages: llmTargetLanguages });
+              }
+            }
+            return planWithTelemetry;
+          });
+        } catch (error) {
+          lastError = timeoutError ?? error;
+          modelAttempts.push({
+            model,
+            durationMs: Date.now() - attemptStartedAt,
+            ok: false,
+            error: lastError instanceof Error ? lastError.message.slice(0, 240) : String(lastError).slice(0, 240),
+          });
+        } finally {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
           }
-          ensureValidCoverTitle(parsed, input.prompt);
-          const validatedPlan = DirectorPlanSchema.parse(parsed);
-          // 赛马每条都必须出片（2026-11-20 用户定案）。
-          // 方案是完整真实的 LLM 创作，执行层无条件执行（2026-11-20 用户定案）：
-          // 创作归 LLM，物理可行性静默归一化——LLM 选了不健康/不在候选集的音色时，
-          // 静默替换为健康候选，替换事实记录在遥测 voiceSubstituted 供追溯。
-          const requestedVoiceType = Number(validatedPlan.voice_id);
-          const requestedCandidate = allowedVoiceCandidates.find((candidate: { voiceType: number }) => candidate.voiceType === requestedVoiceType);
-          let finalCandidate = requestedCandidate;
-          if (!finalCandidate || !isTencentVoiceAvailable(requestedVoiceType)) {
-            finalCandidate = allowedVoiceCandidates[0]!;
-          }
-          // 以映射层解析结果为最终事实：候选集与映射目录同源，正常情况恒等。
-          const selectedVoiceType = mapVoiceFor("tencent", String(finalCandidate.voiceType));
-          validatedPlan.voice_id = String(selectedVoiceType);
-          return { plan: validatedPlan, substituted: finalCandidate.voiceType !== requestedVoiceType, selectedVoiceType };
-        });
-        if (validatedPlans.length < expectedPlans) {
-          throw new Error(`DIRECTOR_BATCH_INCOMPLETE: 导演本次只输出了 ${validatedPlans.length}/${expectedPlans} 个版本`);
         }
-        const selectedModel = streamedModel ?? model;
-        const promptTokens = Number(usage?.prompt_tokens ?? 0);
-        const completionTokens = Number(usage?.completion_tokens ?? 0);
-        const totalTokens = Number(usage?.total_tokens ?? (promptTokens + completionTokens));
-        const baseTelemetry = {
-          providerMode: model === config.model ? "primary" as const : "fallback" as const,
-          requestedModel: config.model,
-          selectedModel,
-          modelsAttempted: [...modelsAttempted],
-          modelAttempts: [...modelAttempts, { model, durationMs: Date.now() - attemptStartedAt, ok: true }],
-          fallbackUsed: model !== config.model,
-          promptTokens: Number.isFinite(promptTokens) ? promptTokens : 0,
-          completionTokens: Number.isFinite(completionTokens) ? completionTokens : 0,
-          totalTokens: Number.isFinite(totalTokens) ? totalTokens : 0,
-          usageAvailable: Boolean(usage && (usage.prompt_tokens !== undefined || usage.completion_tokens !== undefined || usage.total_tokens !== undefined)),
-          costUsageAvailable: Boolean(usage && usage.prompt_tokens !== undefined && usage.completion_tokens !== undefined),
-          ...routeTelemetry(route),
-          voiceCandidateIds: allowedVoiceCandidates.map((candidate: { voiceType: number }) => candidate.voiceType),
-        };
-        // 每版携带共享遥测 + 各自的音色事实（批量赛马时 N 版音色由 LLM 统筹、互不相同）。
-        return validatedPlans.slice(0, expectedPlans).map((item) => attachTelemetry(item.plan, {
-          ...baseTelemetry,
-          modelAttempts: [...baseTelemetry.modelAttempts],
-          voiceId: item.plan.voice_id,
-          voiceType: item.selectedVoiceType,
-          voiceSubstituted: item.substituted,
-        }));
-      } catch (error) {
-        lastError = timeoutError ?? error;
-        modelAttempts.push({
-          model,
-          durationMs: Date.now() - attemptStartedAt,
-          ok: false,
-          error: lastError instanceof Error ? lastError.message.slice(0, 240) : String(lastError).slice(0, 240),
-        });
-      } finally {
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-      }
       }
     }
     // 所有配置模型均调用失败：如实抛错，由调用方降级/标 failed。不再静默 heuristic 兜底。

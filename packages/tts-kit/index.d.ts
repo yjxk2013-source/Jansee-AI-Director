@@ -17,6 +17,7 @@ export interface TencentVoiceIntent {
   isEnglish: boolean;
   englishVoice: unknown | null;
   explicitTemperament: string | null;
+  detectedLanguages?: string[];
 }
 export interface TencentTemperamentOption {
   key: string;
@@ -40,7 +41,7 @@ export function probeTencentVoiceType(voiceType: number, language?: string): Pro
   reason?: string;
   latencyMs: number;
 }>;
-export function detectUserVoiceIntent(text?: string): TencentVoiceIntent;
+export function detectUserVoiceIntent(text?: string, targetLanguage?: "zh" | "en" | "yue" | null): TencentVoiceIntent;
 export function getAvailableEnglishVoice(gender: TencentVoiceGender): number | null;
 export function getAvailableCantoneseVoice(): number | null;
 export function getAvailableTencentVoiceCandidates(options?: { language?: "zh" | "en" | "yue"; gender?: TencentVoiceGender | null; limit?: number | null; preferredTemperament?: string | null }): TencentVoiceCandidate[];

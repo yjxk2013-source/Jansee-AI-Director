@@ -315,11 +315,12 @@ export const ENGLISH_VOICES = Object.freeze({
 /**
  * 从用户描述框文案中探测配音意图（性别、粤语方言、英语外语、音色气质）
  * @param {string} text 用户输入的文案/描述（sellingPoints / prompt）
- * @returns {{ explicitGender: 'male'|'female'|null, isCantonese: boolean, cantoneseDialect: object|null, isEnglish: boolean, englishVoice: object|null, explicitTemperament: string|null }}
+ * @param {string|null} targetLanguage 明确指派的目标语种（'yue'|'en'|'zh'），用于多版本针对性生成
+ * @returns {{ explicitGender: 'male'|'female'|null, isCantonese: boolean, cantoneseDialect: object|null, isEnglish: boolean, englishVoice: object|null, explicitTemperament: string|null, detectedLanguages: string[] }}
  */
-export function detectUserVoiceIntent(text = '') {
+export function detectUserVoiceIntent(text = '', targetLanguage = null) {
   const str = String(text || '').trim();
-  if (!str) return { explicitGender: null, isCantonese: false, cantoneseDialect: null, isEnglish: false, englishVoice: null, explicitTemperament: null };
+  if (!str) return { explicitGender: null, isCantonese: false, cantoneseDialect: null, isEnglish: false, englishVoice: null, explicitTemperament: null, detectedLanguages: [] };
 
   // 1. 性别意图探测（男声 vs 女声）
   let explicitGender = null;
@@ -331,12 +332,29 @@ export function detectUserVoiceIntent(text = '') {
     explicitGender = 'female';
   }
 
-  // 2. 唯一真实方言探测：粤语
-  const isCantonese = CANTONESE_DIALECT.regex.test(str);
-  const cantoneseDialect = isCantonese ? CANTONESE_DIALECT : null;
+  // 2. 语种意图探测
+  const hasCantonese = CANTONESE_DIALECT.regex.test(str);
+  const hasEnglish = ENGLISH_VOICES.regex.test(str);
+  const detectedLanguages = [];
+  if (hasCantonese) detectedLanguages.push('yue');
+  if (hasEnglish) detectedLanguages.push('en');
+  if (/(普通话|国语|标准中文|中文配音)/i.test(str)) detectedLanguages.push('zh');
 
-  // 3. 英文/外语意图探测
-  const isEnglish = !isCantonese && ENGLISH_VOICES.regex.test(str);
+  let isCantonese = false;
+  let isEnglish = false;
+  if (targetLanguage === 'yue') {
+    isCantonese = true;
+  } else if (targetLanguage === 'en') {
+    isEnglish = true;
+  } else if (targetLanguage === 'zh') {
+    isCantonese = false;
+    isEnglish = false;
+  } else {
+    isCantonese = hasCantonese;
+    isEnglish = !isCantonese && hasEnglish;
+  }
+
+  const cantoneseDialect = isCantonese ? CANTONESE_DIALECT : null;
   const englishVoice = isEnglish
     ? (explicitGender === 'male' ? ENGLISH_VOICES.male : ENGLISH_VOICES.female)
     : null;
@@ -352,7 +370,7 @@ export function detectUserVoiceIntent(text = '') {
   else if (/(激情|热烈|激昂|带劲女声)/i.test(str)) explicitTemperament = 'f-passion';
   else if (/(欢快|活泼|俏皮女声|少女音)/i.test(str)) explicitTemperament = 'f-bright';
 
-  return { explicitGender, isCantonese, cantoneseDialect, isEnglish, englishVoice, explicitTemperament };
+  return { explicitGender, isCantonese, cantoneseDialect, isEnglish, englishVoice, explicitTemperament, detectedLanguages };
 }
 
 // 判断是否为合法音色标识（含 8 种抽象气质 key、方言/外语 key 以及官方数字 ID）
