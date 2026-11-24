@@ -60,14 +60,10 @@ services:
       COS_CDN_AUTH_KEY: ${COS_CDN_AUTH_KEY:-}
       CDN_AUTH_KEY: ${CDN_AUTH_KEY:-}
       CDN_BASE_URL: ${CDN_BASE_URL:-https://cdn.jansee.cn}
-      JX_WHISPER_CLI: /app/whisper.cpp/bin/whisper-cli
-      JX_WHISPER_MODEL: /app/whisper.cpp/models/ggml-small.bin
       JX_MATERIALS_ROOT: /app/materials
     volumes:
       - ../storage/v4:/app/storage
       - ../materials:/app/materials:ro
-      # Host must provision a Linux whisper-cli and the model; Windows binaries are not valid here.
-      - ../whisper.cpp:/app/whisper.cpp:ro
       # Dependencies are shared from the host instead of baked into the image
       # (read-write so the startup command can symlink ffmpeg-static).
       - ../node_modules:/app/node_modules
