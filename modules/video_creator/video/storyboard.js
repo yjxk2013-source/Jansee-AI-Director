@@ -271,7 +271,7 @@ async function composeShotWithSubs(cwd, baseVideo, baseDur, audioKind, audioFile
  *   transitionStyle 'cut' | 'slide_down'（旧调用默认 dissolve）
  * @returns {Promise<{output, durationSec}>}
  */
-export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgmPath, subtitles, onProgress, speed = 1, introFile, aspectRatio = '9:16', keepOriginalAudio = false, transitionStyle = 'dissolve' }) {
+export async function composeStoryboard({ taskDir, shots, autoMode, voiceId, bgmPath, subtitles, subtitlesEnabled = true, onProgress, speed = 1, introFile, aspectRatio = '9:16', keepOriginalAudio = false, transitionStyle = 'dissolve' }) {
   const setp = (p, stage) => {
     if (typeof onProgress === 'function') onProgress(Math.max(0, Math.min(100, p)), stage);
   };

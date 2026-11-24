@@ -26,7 +26,6 @@ import { cleanupExpiredAssets } from "./assets.js";
 import { cleanupExpiredOutputs } from "./outputs.js";
 import { cleanupExpiredConversations } from "./conversations.js";
 import { createPgSpeechCutStore } from "./speech-cut-store.js";
-import { MockAuthStore, MockAssetStore, MockJobStore, MockOutputStore, MockSpeechCutStore } from "./mock-store.js";
 import { loadTencentVoiceHealth, runTencentVoiceHealthCheck } from "./tts-health.js";
 // @ts-ignore sms-kit is a JavaScript workspace package
 import { smsStatus } from "@jansee/sms-kit";
@@ -98,7 +97,7 @@ const databaseHost = databaseUrl ? (() => { try { return new URL(databaseUrl).ho
 if (production && databaseUrl && process.env.DATABASE_SSL !== "true" && !(databasePrivateNetwork && databaseHost === "postgres")) {
   throw new Error("Production PostgreSQL must use TLS unless DATABASE_PRIVATE_NETWORK=true and the host is the private compose postgres service");
 }
-const databasePoolMax = Math.max(1, Math.min(50, Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10) || 10));
+const databasePoolMax = Math.max(1, Math.min(20, Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10) || 10));
 const databasePool = databaseUrl ? createDatabasePool({ connectionString: databaseUrl, ssl: process.env.DATABASE_SSL === "true", maxConnections: databasePoolMax }) : undefined;
 if (production && !databasePool) throw new Error("DATABASE_URL is required for production; in-memory persistence is not permitted");
 if (production && adminEmails.length === 0 && adminPhones.length === 0) throw new Error("ADMIN_EMAILS or ADMIN_PHONES must contain at least one administrator identity in production");
@@ -151,9 +150,7 @@ if (databasePool) {
   const applied = await runMigrations(databasePool);
   if (applied.length) console.info(`Applied database migrations: ${applied.join(", ")}`);
 }
-const database = databasePool
-  ? { isHealthy: () => checkDatabase(databasePool), close: () => databasePool.end() }
-  : { isHealthy: async () => true, close: async () => {} };
+const database = databasePool ? { isHealthy: () => checkDatabase(databasePool), close: () => databasePool.end() } : undefined;
 const mediaStorage = mediaDriver === "cos"
   ? (process.env.COS_SECRET_ID && process.env.COS_SECRET_KEY && process.env.COS_BUCKET && process.env.COS_REGION && mediaTempRoot
     ? createTencentCosObjectStorage({
@@ -172,11 +169,11 @@ const mediaStorage = mediaDriver === "cos"
     ? createLocalObjectStorage({ rootDir: mediaRoot, maxObjectBytes: maxMediaObjectBytes, minFreeBytes: minMediaFreeBytes })
     : undefined;
 if (production && !mediaStorage) throw new Error("A persistent MEDIA_STORAGE_DRIVER and its storage configuration are required in production");
-const authStore = databasePool ? createPgAuthStore(databasePool) : new MockAuthStore();
-const assetStore = databasePool ? createPgAssetStore(databasePool) : new MockAssetStore();
-const jobStore = databasePool ? createPgJobStore(databasePool) : new MockJobStore();
-const outputStore = databasePool ? createPgOutputStore(databasePool) : new MockOutputStore();
-const speechCutStore = databasePool ? createPgSpeechCutStore(databasePool) : new MockSpeechCutStore();
+const authStore = databasePool ? createPgAuthStore(databasePool) : undefined;
+const assetStore = databasePool ? createPgAssetStore(databasePool) : undefined;
+const jobStore = databasePool ? createPgJobStore(databasePool) : undefined;
+const outputStore = databasePool ? createPgOutputStore(databasePool) : undefined;
+const speechCutStore = databasePool ? createPgSpeechCutStore(databasePool) : undefined;
 const billingStore = databasePool ? createPgBillingStore(databasePool) : new InMemoryBillingStore();
 const paymentProvider = new OpcpayService({
   ...(opcpayApiKey ? { apiKey: opcpayApiKey } : {}),
@@ -306,9 +303,9 @@ if ((assetStore || outputStore || databasePool) && mediaStorage) {
   cleanupTimer.unref?.();
 }
 
-if (mediaStorage && jobStore && assetStore && outputStore && mediaRenderer) {
+if (databasePool && mediaStorage && jobStore && assetStore && outputStore && mediaRenderer) {
   workerLoop = startJobWorkerLoop({
-    ...(databasePool ? { pool: databasePool } : {}),
+    pool: databasePool,
     storage: mediaStorage,
     renderer: mediaRenderer,
     jobStore,
@@ -333,4 +330,3 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, async ()
   await app.close();
   process.exit(0);
 });
-

@@ -2,9 +2,9 @@
 
 ## Product invariants
 - JANSEE is an AI Director system, not a timeline editor or template marketplace.
-- LLM is the Director with supreme authority: The narrative script, scene lines, titles, typographic ornaments, audio-visual pacing (durations, motions, transitions, layout_id, pairing_id, climax_index, ending_id, pause_after, voice_id, speech_speed, bgm_emotion) and publishing packages planned by the LLM are the creative core. The system, engine, and FFmpeg are the execution layer and must unconditionally execute the LLM's copy and direction.
-- Zero-denial execution policy: The execution layer is strictly forbidden from intercepting, discarding, altering, regex-chopping, or rejecting LLM director decisions in favor of hardcoded defaults or rigid templates.
-- Fallback conditions: Heuristic or rule-based fallback plans may ONLY be triggered when the LLM provider yields no response (network timeout, service offline) or an unrecoverable structural syntax error. As long as the LLM returns creative content, the system must apply resilient normalization to preserve and execute the LLM's plan in full.
+- The LLM is the creative director for narrative, scenes, titles, pacing, and publishing packages, within the shared API contract and implemented engine capabilities.
+- Validate every LLM plan against its schema, supported capabilities, and applicable safety and business rules. Preserve valid creative decisions; never silently replace an invalid or unsupported choice with a success-shaped default.
+- Use only explicitly configured fallbacks for provider unavailability or unrecoverable invalid output; otherwise return a clear, actionable failure.
 - PC and APP expose the same core capabilities and business workflows. Only layout and input ergonomics may adapt to screen size.
 - The three core creation workflows are image-to-video, video dubbing, and multi-video storyboard composition. Keep one shared capability registry and one shared API contract for every client.
 - Reduce cognitive load and duplicate entry points; do not remove capability parity between device classes.

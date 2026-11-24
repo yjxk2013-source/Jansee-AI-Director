@@ -231,14 +231,11 @@ export function registerJobRoutes(app: FastifyInstance, options: JobRoutesOption
       });
     }
 
-    const result = reply.code(201).send({
+    return reply.code(201).send({
       jobs: created.map((item) => jobSummary(item.job)),
       job: jobSummary(created[0]!.job),
       batch: { total: versions },
     });
-    // 批量任务入库成功：立即唤醒后台 Worker 抢单
-    jobSignal.emit("new-job");
-    return result;
   });
 
   const serializeJobPayload = async (job: GenerationJobRecord) => {

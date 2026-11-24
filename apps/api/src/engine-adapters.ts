@@ -11,6 +11,7 @@ import { appendEndingTail } from "@jansee/ending-kit";
 import { renderIntroPng, composePureCover } from "@jansee/intro-kit";
 // @ts-expect-error workspace package is JavaScript with runtime exports
 import { selectBgmByEmotion } from "@jansee/audio-kit/bgm.js";
+// @ts-expect-error workspace package is JavaScript with runtime exports
 import { probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 // @ts-expect-error speech-cut workspace package exposes JavaScript runtime functions
 import { composeSpeechcut } from "@jansee/speech-cut";
@@ -138,8 +139,7 @@ const storyboardEngine: ProductionEngine = {
       const canvas = canvasFor(context.aspectRatio);
       const introPath = path.join(context.taskDir, "intro.png");
       let introFile: string | undefined;
-      const effectiveSite = typeof plan.site === "string" && plan.site.trim() ? plan.site.trim() : "JANSEE";
-      if (packagingEnabled(packaging.intro, context.prompt, "开场|片头") && plan.intro_template_id !== "none") {
+      if (packagingEnabled(packaging.intro, context.prompt, "开场|片头")) {
         try {
           renderIntroPng({
             title: String(plan.title || "JANSEE"),
@@ -193,11 +193,9 @@ const storyboardEngine: ProductionEngine = {
       };
     }
 
-    // 原声保留模式使用本地 Whisper 提取原片字幕；TTS 配音模式由分镜内核根据台词自动生成字幕。
+    // 原声路径使用本地 Whisper；Whisper 不可用时保留原声继续出片，但绝不伪造字幕。
     const subtitlesEnabled = packagingEnabled(packaging.subtitles, context.prompt, "字幕");
-    const ttsConfigured = Boolean(process.env.JX_TTS_TENCENT_SECRET_ID && process.env.JX_TTS_TENCENT_SECRET_KEY);
-    const autoMode = !keepOriginal && rawNarration && (ttsConfigured || process.env.NODE_ENV === "production") ? "tts" : "asr";
-    const subtitles = !subtitlesEnabled || autoMode === "tts"
+    const subtitles = !subtitlesEnabled
       ? shots.map(() => ({ words: [], deleted: [], finalText: "" }))
       : await Promise.all(shots.map(async (shot, index) => {
           try {
@@ -227,14 +225,13 @@ const storyboardEngine: ProductionEngine = {
     const canvas = canvasFor(context.aspectRatio);
     const introPath = path.join(context.taskDir, "intro.png");
     let introFile: string | undefined;
-    const effectiveSite = typeof plan.site === "string" && plan.site.trim() ? plan.site.trim() : "JANSEE";
-    if (packagingEnabled(packaging.intro, context.prompt, "开场|片头") && plan.intro_template_id !== "none") {
+    if (packagingEnabled(packaging.intro, context.prompt, "开场|片头")) {
       try {
         renderIntroPng({
           title: String(plan.title || "JANSEE"),
           brandEn: "JANSEE",
           site: "JANSEE",
-          note: typeof plan.note === "string" && plan.note.trim() ? plan.note.trim().slice(0, 24) : "AI DIRECTOR",
+          note: "AI DIRECTOR",
           idx: "JANSEE FILM",
           width: canvas.width,
           height: canvas.height,
@@ -251,7 +248,7 @@ const storyboardEngine: ProductionEngine = {
 
     const voiceId = typeof plan.voice_id === "string" && /^\d{4,9}$/.test(plan.voice_id) ? plan.voice_id : "";
     const speechSpeed = typeof plan.speech_speed === "number" ? plan.speech_speed : NaN;
-    if (autoMode === "tts" && (!voiceId || !Number.isFinite(speechSpeed) || speechSpeed < 0.85 || speechSpeed > 1.25)) {
+    if (!voiceId || !Number.isFinite(speechSpeed) || speechSpeed < 0.85 || speechSpeed > 1.25) {
       throw new Error("DIRECTOR_VOICE_SPEED_REQUIRED: 分镜导演方案必须明确提供有效腾讯音色和语速");
     }
     console.info(`[VideoEngine-分镜 | 任务:${context.jobId.slice(0, 8)}] 开始分镜合成 (镜头数=${shots.length}, 音色=${voiceId}, 语速=${speechSpeed})`);
@@ -264,6 +261,7 @@ const storyboardEngine: ProductionEngine = {
       speed: speechSpeed,
       bgmPath,
       subtitles,
+      subtitlesEnabled,
       introFile,
       aspectRatio: context.aspectRatio,
       keepOriginalAudio: keepOriginal,

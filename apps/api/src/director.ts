@@ -52,8 +52,7 @@ export interface DirectorPlanResolvedInput {
   prompt: string;
   aspectRatio: "9:16" | "16:9" | "1:1" | "4:3";
   assets: Array<{
-    assetIndex?: number;
-    name?: string;
+    name: string;
     kind: "image" | "video";
     size: number;
     durationSec?: number;
@@ -102,7 +101,7 @@ export const DirectorPlanSchema = z.object({
   soundtrack: z.string().trim().min(2).max(100),
   voice_id: z.string().trim().regex(/^\d{4,9}$/, "voice_id 必须由导演明确选择腾讯云真实 VoiceType 数字 ID"),
   speech_speed: z.number().min(0.85).max(1.25),
-  bgm_emotion: z.string().trim().max(100).default("warm"),
+  bgm_emotion: z.string().trim().min(1).max(50).default("warm"),
   publish: z.object({
     title: z.string().max(100).optional(),
     caption: z.string().max(1000).optional(),
@@ -176,11 +175,7 @@ const KEEP_ORIGINAL_TERMS = [
 ];
 
 function isKeepOriginalRequest(prompt: string): boolean {
-  if (explicitlyDisabled(prompt, "保留原声|原声直出|用我的声音|不用配音")) return false;
-  return KEEP_ORIGINAL_TERMS.some((term) => prompt.includes(term)) ||
-    /(?:保留|用|只要).{0,4}(?:原声|自己的声音|原音|原片声音)/.test(prompt) ||
-    /(?:不用|不需要|不要|别用).{0,4}(?:配音|AI配音|机器配音|TTS)/.test(prompt) ||
-    /(?:删|去|消除|剔除|剪掉).{0,4}(?:语气词|卡顿|停顿|空白|废话|口误|嗯啊)/.test(prompt);
+  return KEEP_ORIGINAL_TERMS.some((term) => prompt.includes(term));
 }
 
 function parseChineseNumber(value: string): number {
@@ -193,42 +188,6 @@ function parseChineseNumber(value: string): number {
     else current = digits[char] ?? 0;
   }
   return total + current;
-}
-
-export function parseCustomTimeRanges(prompt: string): Array<{ start: number; end: number }> {
-  const ranges: Array<{ start: number; end: number }> = [];
-  // 匹配类似 "3-12秒", "3到12秒", "3~12s", "第3-12秒", "0:03-0:12", "01:20至02:30"
-  // 1. 分:秒 格式匹配
-  const timestampRegex = /(?:([0-9]{1,2}):([0-9]{2}))\s*[-~到至与和、,，\s]+\s*(?:([0-9]{1,2}):([0-9]{2}))/g;
-  let match: RegExpExecArray | null;
-  while ((match = timestampRegex.exec(prompt)) !== null) {
-    const start = parseInt(match[1]!, 10) * 60 + parseInt(match[2]!, 10);
-    const end = parseInt(match[3]!, 10) * 60 + parseInt(match[4]!, 10);
-    if (end > start) {
-      ranges.push({ start, end });
-    }
-  }
-
-  // 2. 秒数区间匹配，如 "3-12秒", "18-32秒", "3到12s", "3~12" (当提示词带有秒/切出/剪出等上下文时)
-  const secondRangeRegex = /(?:第)?\s*([0-9]{1,4})\s*(?:秒|s)?\s*[-~到至与和、,，\s]+\s*(?:第)?\s*([0-9]{1,4})\s*(?:秒|s)/gi;
-  while ((match = secondRangeRegex.exec(prompt)) !== null) {
-    const start = parseInt(match[1]!, 10);
-    const end = parseInt(match[2]!, 10);
-    if (end > start && !ranges.some((r) => r.start === start && r.end === end)) {
-      ranges.push({ start, end });
-    }
-  }
-
-  return ranges;
-}
-
-export function isDirectConcatRequest(prompt: string): boolean {
-  return /(?:合并|拼起来|拼接|连成一段|串起来|直接拼|合在一起|接起来|缝合)/.test(prompt) &&
-    !explicitlyDisabled(prompt, "合并|拼接|拼起来");
-}
-
-export function shouldConcatTimeRanges(prompt: string): boolean {
-  return /(?:合并|拼起来|连成|连在一起|串成|接成一段|合为一段|整合成)/.test(prompt);
 }
 
 function parseSliceSeconds(prompt: string): number {
@@ -250,7 +209,6 @@ function parseSliceSeconds(prompt: string): number {
  */
 export function resolveDeterministicOperation(mode: DirectorPlanResolvedInput["mode"], prompt: string): "video-slice" | "keep-original" | null {
   if (mode === "video-dub" && isKeepOriginalRequest(prompt)) return "keep-original";
-  if (mode === "storyboard" && isDirectConcatRequest(prompt)) return "keep-original";
   return null;
 }
 
@@ -315,17 +273,6 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       const sliceSeconds = parseSliceSeconds(text);
       const operation = resolveDeterministicOperation(mode, text) ?? "standard";
 
-      const cleanText = cleanUserPrompt(text);
-      const firstLine = cleanText.split(/[\r\n]+/)[0]?.trim() || cleanText;
-      const titleCandidate = (firstLine.split(/[,，。！？!?;；]/)[0]?.trim() || "精选好物").slice(0, 16);
-      const displayTitle = titleCandidate.length >= 2 ? titleCandidate : "精选商业成片";
-
-      const narration = route.scene === "local"
-        ? `藏在街巷深处的宝藏小店，${titleCandidate}，街坊邻里常常光顾。用料实在、烟火气十足，离得近的朋友千万别错过，进店尝尝看！`
-        : route.isPersonal
-          ? `生活里的每个动人瞬间，都值得被认真记录。用心感受当下，光影流转间，留下专属的美好回忆。`
-          : `实物质感看得见，细节做工超乎预期。贴心设计兼具超高性价比，不管是日常自用还是送人都合适，好品质看细节就知道！`;
-
       return {
         operation,
         sliceSeconds,
@@ -346,22 +293,6 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
         voice_id: voiceId,
         speech_speed: 1.0,
         bgm_emotion: bgmEmotion,
-        publish: {
-          caption: route.scene === "local"
-            ? `${titleCandidate}，同城实在烟火气，好吃又划算，赶紧约上朋友一起来！\n#同城美食探店 #宝藏小店 #本地吃喝玩乐 #地道老味`
-            : route.isPersonal
-              ? `用镜头定格日常，留下最真实的治愈时刻。\n#生活碎片 #日常记录 #光影故事`
-              : `${cleanText || titleCandidate}，超高性价比好物，质感在线不踩雷，早买早享受！\n#好物推荐 #实用好物 #居家日常 #性价比之选`,
-          cover_title: `${titleCandidate}，谁能不心动？`,
-          pinned_comment: route.scene === "local"
-            ? "老店位置与营业时间看这里，周末约上饭搭子冲！"
-            : route.isPersonal
-              ? "感谢大家的喜欢与陪伴，欢迎在评论区分享你的日常～"
-              : "同款好物有任何疑问，欢迎在评论区随时提问交流～",
-          post_time: route.scene === "local"
-            ? "建议傍晚 17:00-18:30 晚餐高峰前发布"
-            : "晚间 19:30-21:30 黄金流量档发布",
-        },
         packaging: {
           intro: !explicitlyDisabled(text, "开场|片头"),
           transition: !explicitlyDisabled(text, "转场|过渡"),
@@ -551,7 +482,6 @@ export function createOpenAICompatiblePlanner(config: {
   apiKey: string;
   model: string;
   fallbackModels?: string[];
-  maxAttemptsPerModel?: number;
   timeoutMs?: number;
   fallbackTimeoutMs?: number;
   streamTimeoutMs?: number;
@@ -602,7 +532,6 @@ export function createOpenAICompatiblePlanner(config: {
     const planningInput = expectedPlans > 1 ? { ...input, batchVersions: expectedPlans } : input;
     const route = resolveDirectorRoute(planningInput);
     const models = [...new Set([config.model, ...(config.fallbackModels ?? [])].map((model) => model.trim()).filter(Boolean))];
-    const maxAttempts = Math.max(1, Math.min(3, config.maxAttemptsPerModel ?? 1));
     const modelsAttempted: string[] = [];
     const modelAttempts: DirectorModelAttempt[] = [];
     let lastError: unknown;
@@ -652,41 +581,53 @@ export function createOpenAICompatiblePlanner(config: {
                     : Number(config.maxTokens),
                 ))),
               }
-            }
-            if (typeof chunk.model === "string") streamedModel = chunk.model;
-            if (chunk.usage) usage = chunk.usage;
-            const delta = chunk.choices?.[0]?.delta;
-            if (typeof delta?.content === "string") content += delta.content;
+              : {}),
+            // thinking_budget 只发给主模型：备选 DeepSeek 收到该参数会只吐残缺 JSON。
+            ...(model === config.model && Number.isFinite(config.thinkingBudget) && Number(config.thinkingBudget) >= 128
+              ? { thinking_budget: Math.max(128, Math.min(32768, Math.floor(Number(config.thinkingBudget)))) }
+              : {}),
+            response_format: { type: "json_object" },
+            messages: [
+              {
+                role: "system",
+                content: buildDirectorSystemPrompt(planningInput),
+              },
+              {
+                role: "user",
+                content: buildDirectorUserPrompt(planningInput),
+              },
+            ],
+          }),
+        }), timeoutPromise]);
+        if (!response.ok) {
+          const detail = (await Promise.race([response.text(), timeoutPromise])).slice(0, 200).replace(/\s+/g, " ");
+          throw new Error(`Director provider returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
+        }
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("Director provider returned no stream body");
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let content = "";
+        let streamedModel: string | undefined;
+        let usage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
+        const consumeLine = (line: string) => {
+          const raw = line.trim();
+          if (!raw.startsWith("data:")) return;
+          const data = raw.slice(5).trim();
+          if (!data || data === "[DONE]") return;
+          const chunk = JSON.parse(data) as {
+            model?: string;
+            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+            error?: { message?: string } | string;
+            choices?: Array<{ delta?: { content?: unknown; reasoning_content?: unknown } }>;
           };
-          while (true) {
-            const { value, done } = firstPacketReceived
-              ? await reader.read()
-              : await Promise.race([reader.read(), timeoutPromise]);
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() ?? "";
-            for (const line of lines) consumeLine(line);
-          }
-          consumeLine(buffer);
-          if (!content.trim()) throw new Error("Director provider returned no structured content");
-          const rawPlans = expectedPlans > 1
-            ? parseDirectorPlansFromContent(content)
-            : [parseDirectorJsonContent(content)];
-          const voiceIntent = detectUserVoiceIntent(input.prompt) || {};
-          const voiceLanguage = voiceIntent.isCantonese ? "yue" : voiceIntent.isEnglish ? "en" : "zh";
-          const preferredTemperament = voiceIntent.explicitTemperament || (route.creationScene === "physical-store" ? "f-soft" : route.creationScene === "online-ecommerce" ? "f-bright" : "f-warm");
-          const allowedVoiceCandidates = getAvailableTencentVoiceCandidates({ language: voiceLanguage, gender: voiceIntent.explicitGender || null, limit: null, preferredTemperament });
-          if (!allowedVoiceCandidates.length) throw new Error(`TTS_VOICE_UNAVAILABLE: 当前没有通过健康探测且符合${voiceLanguage === "yue" ? "粤语" : voiceLanguage === "en" ? "英语" : "普通话"}语言/性别要求的腾讯音色`);
-          const validatedPlans = rawPlans.map((rawPlan) => {
-            const parsed = { ...rawPlan };
-            normalizeDirectorVoiceId(parsed);
-            if (deterministicOperation) {
-              parsed.operation = deterministicOperation;
-            } else {
-              if (parsed.operation === "keep-original") {
-                parsed.operation = "standard";
-              }
+          if (chunk.error) throw new Error(`Director provider stream error: ${typeof chunk.error === "string" ? chunk.error : (chunk.error.message ?? "unknown")}`);
+          // 思考模型的 reasoning_content 或 content 均代表首包到达：停止首包计时，后续不限时等待完整吐出。
+          if (!firstPacketReceived) {
+            firstPacketReceived = true;
+            if (timer) {
+              clearTimeout(timer);
+              timer = null;
             }
           }
           if (typeof chunk.model === "string") streamedModel = chunk.model;

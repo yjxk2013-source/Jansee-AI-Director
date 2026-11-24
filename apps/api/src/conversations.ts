@@ -6,7 +6,7 @@ import { withDatabaseRetry } from "./database.js";
 
 export interface ConversationRoutesOptions {
   authStore: AuthStore;
-  pool?: Pool;
+  pool: Pool;
   allowedOrigins: string[];
 }
 
@@ -50,18 +50,9 @@ function isStoredMessage(value: unknown): value is StoredMessage {
 }
 
 export function registerConversationRoutes(app: FastifyInstance, options: ConversationRoutesOptions): void {
-  // 内存兼容模式：无 PostgreSQL 时的临时对话保存
-  const inMemoryConversations = new Map<string, Array<{ id: string; title: string; updatedAt: number; messages: unknown[] }>>();
-
   app.get("/api/v1/conversations", async (request, reply) => {
     const user = await authenticatedUser(request, options.authStore);
     if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录" } });
-
-    if (!options.pool) {
-      const userConvs = inMemoryConversations.get(user.id) ?? [];
-      return reply.header("cache-control", "no-store").send({ conversations: userConvs });
-    }
-
     try {
       const result = await options.pool.query<{
         id: string;
@@ -115,7 +106,6 @@ export function registerConversationRoutes(app: FastifyInstance, options: Conver
       || !body.messages.every(isStoredMessage)) {
       return reply.code(400).send({ error: { code: "INVALID_CONVERSATION", message: "对话内容格式无效" } });
     }
-    const title = body.title.trim();
     const messages = body.messages as StoredMessage[];
     const serialized = messages.map((message) => JSON.stringify(message));
     if (serialized.some((message) => message.length > 100_000)
@@ -123,60 +113,38 @@ export function registerConversationRoutes(app: FastifyInstance, options: Conver
       return reply.code(413).send({ error: { code: "CONVERSATION_TOO_LARGE", message: "单个对话内容过大，请减少历史内容后重试" } });
     }
 
-    if (!options.pool) {
-      let userList = inMemoryConversations.get(user.id) ?? [];
-      const existingIdx = userList.findIndex((c) => c.id === id);
-      const item = { id, title, updatedAt: Date.now(), messages };
-      if (existingIdx >= 0) {
-        userList[existingIdx] = item;
-      } else {
-        userList.unshift(item);
-      }
-      inMemoryConversations.set(user.id, userList.slice(0, 30));
-      return reply.header("cache-control", "no-store").send({ saved: true, conversationId: id, messageCount: messages.length });
-    }
-
+    const client = await withDatabaseRetry(() => options.pool.connect());
     try {
-      await withDatabaseRetry(async () => {
-        const client = await options.pool.connect();
-        try {
-          await client.query("BEGIN");
-          const saved = await client.query(
-            `INSERT INTO conversations (id, user_id, title)
-             VALUES ($1, $2, $3)
-             ON CONFLICT (id) DO UPDATE
-               SET title = EXCLUDED.title, updated_at = now()
-               WHERE conversations.user_id = EXCLUDED.user_id
-             RETURNING id`,
-            [id, user.id, title],
-          );
-          if (!saved.rowCount) {
-            await client.query("ROLLBACK");
-            throw new Error("CONVERSATION_CONFLICT");
-          }
-          await client.query("DELETE FROM conversation_messages WHERE conversation_id = $1 AND user_id = $2", [id, user.id]);
-          for (let index = 0; index < messages.length; index += 1) {
-            const message = messages[index]!;
-            await client.query(
-              "INSERT INTO conversation_messages (conversation_id, user_id, sequence_no, role, content) VALUES ($1, $2, $3, $4, $5::jsonb)",
-              [id, user.id, index + 1, message.role, serialized[index]],
-            );
-          }
-          await client.query("COMMIT");
-        } catch (err) {
-          await client.query("ROLLBACK").catch(() => undefined);
-          throw err;
-        } finally {
-          client.release();
-        }
-      }, { attempts: 3, delayMs: 150 });
-      return reply.header("cache-control", "no-store").send({ saved: true, conversationId: id, messageCount: messages.length });
-    } catch (error) {
-      if (error instanceof Error && error.message === "CONVERSATION_CONFLICT") {
+      await client.query("BEGIN");
+      const saved = await client.query(
+        `INSERT INTO conversations (id, user_id, title)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (id) DO UPDATE
+           SET title = EXCLUDED.title, updated_at = now()
+           WHERE conversations.user_id = EXCLUDED.user_id
+         RETURNING id`,
+        [id, user.id, body.title.trim()],
+      );
+      if (!saved.rowCount) {
+        await client.query("ROLLBACK");
         return reply.code(409).send({ error: { code: "CONVERSATION_CONFLICT", message: "对话不存在或不属于当前账号" } });
       }
+      await client.query("DELETE FROM conversation_messages WHERE conversation_id = $1 AND user_id = $2", [id, user.id]);
+      for (let index = 0; index < messages.length; index += 1) {
+        const message = messages[index]!;
+        await client.query(
+          "INSERT INTO conversation_messages (conversation_id, user_id, sequence_no, role, content) VALUES ($1, $2, $3, $4, $5::jsonb)",
+          [id, user.id, index + 1, message.role, serialized[index]],
+        );
+      }
+      await client.query("COMMIT");
+      return reply.header("cache-control", "no-store").send({ saved: true, conversationId: id, messageCount: messages.length });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
       request.log.error({ err: error, conversationId: id, userId: user.id }, "conversation save failed");
       return reply.code(503).send({ error: { code: "CONVERSATION_SAVE_FAILED", message: "对话保存失败，请稍后重试", requestId: request.id } });
+      } finally {
+        client.release();
     }
   });
 }
