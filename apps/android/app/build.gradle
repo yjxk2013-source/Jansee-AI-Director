@@ -23,6 +23,17 @@ android {
             keyAlias "androiddebugkey"
             keyPassword "android"
         }
+        release {
+            def ksFile = System.getenv("KS_FILE") ?: "../jansee-release.keystore"
+            storeFile file(ksFile)
+            storePassword System.getenv("KS_PASS") ?: "jansee2026"
+            keyAlias System.getenv("KEY_ALIAS") ?: "jansee"
+            keyPassword System.getenv("KEY_PASS") ?: "jansee2026"
+            v1SigningEnabled true
+            v2SigningEnabled true
+            enableV3Signing = true
+            enableV4Signing = true
+        }
     }
 
     buildTypes {
@@ -30,6 +41,7 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }

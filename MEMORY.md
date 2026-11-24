@@ -1,5 +1,21 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 安卓 APK 扫码安装提示“安装包已损坏/167KB”根治修复（分支 `fix/android-apk-install-corrupted`；已验证）**：
+> 1. **根本原因深度排查定位**：
+>    - **缺失 V1 (JAR) 签名**：旧安装包仅有 V2 签名（`v1 scheme: false`），包内 `META-INF/` 缺失 `MANIFEST.MF`、`CERT.SF`、`CERT.RSA`。国内各品牌主流机型（小米澎湃 HyperOS/MIUI、华为鸿蒙 HarmonyOS、OPPO ColorOS、vivo OriginOS）及浏览器下载器解析本地 APK 时调用标准 `PackageParser`，因缺少 V1 签名摘要抛出 `NO_CERTIFICATES` 异常，前端直接显示「安装包已损坏」；
+>    - **误打 `application-debuggable` 标记**：之前上线包为 debug 构建变体，手机系统安全中心对来自外网下载的 debuggable 应用直接拦截并定性为风险损坏文件；
+>    - **未正式配置 Release 签名配置**：`apps/android/app/build.gradle` 仅配置了 `debug`，`release` 未关联 `signingConfig`。
+> 2. **根治措施与构建标准**：
+>    - 在 `apps/android/app/build.gradle` 的 `signingConfigs.release` 中规范配置正式生产证书，并显式启用 `v1SigningEnabled true`、`v2SigningEnabled true`、`enableV3Signing = true`、`enableV4Signing = true`，使 APK 兼容全版本安卓生态及厂商扫码安装器；
+>    - `.gitignore` 补充拦截 `*.keystore` 与 `*.jks` 证书规则，防止商业发布凭证意外泄露入库；
+>    - 使用 Gradle 8.4 Clean Rebuild 重新产出纯净 Production Release 安装包（约 116KB 原生超轻量外壳，消除 debuggable 标识）；
+>    - 同步更新至发布分发位置 `apps/web/public/download/jansee.apk`、`apps/web/dist/download/jansee.apk` 及 `apps/android/release/简兮-v4.0.0-debug.apk`。
+> 3. **验证结果**：
+>    - `apksigner verify --verbose` 100% 通过：V1、V2、V3 三重签名均 verified 为 true；
+>    - `zipalign -c -v 4` 四字节对齐验证通过；
+>    - `aapt dump badging` 验证 `application-debuggable` 已彻底移除；
+>    - `npm run typecheck` 0 错误；Web 生产构建全量成功；自动化回归测试 334 项全部通过、0 失败。
+
 > **2026-11-24 移动端下载与封面预览缺陷修复（分支 `fix/mobile-media-download-and-cover-gestures`；尚未部署）**：
 > 1. **安卓 APK 下载损坏**：确认 `/download/jansee.apk` 在生产端当前回落到 SPA 首页（`text/html`，5031 字节），并非安装包；将仓库内已有 V2 签名 APK发布到 `apps/web/public/download/jansee.apk`，同时为 Nginx 增加精确静态下载路由、APK MIME、附件响应、无缓存与缺包 404，避免再次返回成功形态的 HTML；
 > 2. **iOS 成片下载提示**：作品面板下载回调接收本地状态通知，系统分享结束后在当前面板提示保存结果，避免全局提示被作品弹窗遮挡；

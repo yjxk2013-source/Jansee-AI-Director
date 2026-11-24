@@ -15,6 +15,8 @@ Thumbs.db
 *.key
 *.p12
 *.pfx
+*.keystore
+*.jks
 /storage/
 /backups/
 /apps/api/storage/
