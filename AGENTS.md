@@ -16,6 +16,11 @@
 - Keep V4 independent: no direct runtime imports from F:\janseeV2 and no shared node_modules.
 - All implementation changes must be made on a non-main feature branch.
 - Never commit credentials, user data, production media, generated outputs, or environment files.
+- **COO, CTO & COS Workspaces Isolation Rule (高管专属工位绝对独门铁律)**:
+  - `Coo/`、`Cto/` 与 `Cos/`（含 `.ai-team/`）为一人公司高管的**本地私有专属工作区**，三者同权独立。
+  - **四大绝对禁止**：**绝对独门、不打包、不构建、不上仓库（Git）、不入 Docker 镜像**。
+  - 仅限在本地机器执行工作与留痕，严禁将目录内的任何私有笔记、推广物料、商业流水账或系统日志打包发布至生产容器或提交至远端代码仓库。
+
 
 ## Architecture and quality
 - Prefer explicit boundaries: apps, contracts, domain, infrastructure adapters, and workers.

@@ -32,8 +32,10 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -54,6 +56,7 @@ public class MainActivity extends Activity {
     private static final int REQ_VOICE_PERMISSION = 1006;
 
     private WebView webView;
+    private String webViewUserAgent;
     private ValueCallback<Uri[]> filePathCallback;
     private boolean voiceStartPending = false;
 
@@ -113,7 +116,8 @@ public class MainActivity extends Activity {
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " JanseeAndroid/4.0");
+        webViewUserAgent = s.getUserAgentString() + " JanseeAndroid/4.0";
+        s.setUserAgentString(webViewUserAgent);
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -238,27 +242,33 @@ public class MainActivity extends Activity {
                 showToast("保存失败：数据解码异常");
                 return;
             }
-            if (TextUtils.isEmpty(filename)) {
-                filename = "jansee-" + System.currentTimeMillis() + (mimeType != null && mimeType.contains("png") ? ".png" : ".jpg");
-            }
-            boolean isVideo = (mimeType != null && mimeType.startsWith("video/")) || filename.toLowerCase().endsWith(".mp4");
+            boolean isVideo = (mimeType != null && mimeType.startsWith("video/"))
+                    || (filename != null && filename.toLowerCase().endsWith(".mp4"));
             if (TextUtils.isEmpty(mimeType)) {
-                mimeType = isVideo ? "video/mp4" : (filename.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg");
+                mimeType = isVideo ? "video/mp4"
+                        : (filename != null && filename.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg");
             }
 
-            boolean success = writeBytesToGallery(data, filename, mimeType, isVideo);
-            if (success) {
-                showToast("已成功保存到系统相册");
-            } else {
-                showToast("保存相册失败，请检查存储权限");
-            }
+            filename = sanitizeMediaFilename(filename, mimeType);
+            writeStreamToGallery(new ByteArrayInputStream(data), filename, mimeType, isVideo);
+            showToast("已成功保存到系统相册");
         } catch (Exception e) {
-            Log.e(TAG, "saveBase64ToGallery failed", e);
-            showToast("保存相册异常：" + e.getMessage());
+            Log.e(TAG, "saveBase64ToGallery failed: " + e.getClass().getSimpleName());
+            showToast("保存相册失败（" + e.getClass().getSimpleName() + "），请重试");
         }
     }
 
-    private boolean writeBytesToGallery(byte[] data, String filename, String mimeType, boolean isVideo) {
+    private String sanitizeMediaFilename(String filename, String mimeType) {
+        String safeName = filename == null ? "" : filename.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        if (TextUtils.isEmpty(safeName) || safeName.equals(".") || safeName.equals("..")) {
+            String extension = "video/mp4".equals(mimeType) ? ".mp4"
+                    : ("image/png".equals(mimeType) ? ".png" : ".jpg");
+            safeName = "jansee-" + System.currentTimeMillis() + extension;
+        }
+        return safeName;
+    }
+
+    private void writeStreamToGallery(InputStream input, String filename, String mimeType, boolean isVideo) throws Exception {
         ContentResolver resolver = getContentResolver();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Uri collectionUri = isVideo ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
@@ -269,53 +279,86 @@ public class MainActivity extends Activity {
             values.put(MediaStore.MediaColumns.IS_PENDING, 1);
 
             Uri uri = resolver.insert(collectionUri, values);
-            if (uri != null) {
-                try {
-                    try (OutputStream os = resolver.openOutputStream(uri)) {
-                        if (os != null) {
-                            os.write(data);
-                            os.flush();
-                        }
-                    }
-                    values.clear();
-                    values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                    resolver.update(uri, values, null, null);
-                    return true;
-                } catch (Exception e) {
-                    Log.e(TAG, "failed writing to media store", e);
-                    try { resolver.delete(uri, null, null); } catch (Exception ignored) {}
-                    return false;
-                }
+            if (uri == null) {
+                throw new IOException("系统媒体库无法创建保存条目");
             }
-            return false;
+            try {
+                OutputStream output = resolver.openOutputStream(uri);
+                if (output == null) {
+                    throw new IOException("系统媒体库无法打开输出流");
+                }
+                long bytesWritten = 0;
+                try (OutputStream os = output) {
+                    byte[] buffer = new byte[32768];
+                    int len;
+                    while ((len = input.read(buffer)) != -1) {
+                        os.write(buffer, 0, len);
+                        bytesWritten += len;
+                    }
+                    os.flush();
+                }
+                if (bytesWritten == 0) {
+                    throw new IOException("下载文件为空");
+                }
+                values.clear();
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                if (resolver.update(uri, values, null, null) <= 0) {
+                    throw new IOException("系统媒体库未能完成保存");
+                }
+                return;
+            } catch (Exception e) {
+                try {
+                    resolver.delete(uri, null, null);
+                } catch (Exception cleanupError) {
+                    Log.w(TAG, "failed to remove incomplete media entry: " + cleanupError.getClass().getSimpleName());
+                }
+                throw e;
+            }
         }
 
-        try {
-            File targetDir = new File(Environment.getExternalStoragePublicDirectory(isVideo ? Environment.DIRECTORY_DCIM : Environment.DIRECTORY_PICTURES), "Jansee");
-            if (!targetDir.exists()) {
-                targetDir.mkdirs();
-            }
-            File destFile = new File(targetDir, filename);
-            try (FileOutputStream fos = new FileOutputStream(destFile)) {
-                fos.write(data);
-                fos.flush();
-            }
-            MediaScannerConnection.scanFile(this, new String[]{ destFile.getAbsolutePath() }, new String[]{ mimeType }, null);
-            return true;
-        } catch (Exception e) {
-            Log.e(TAG, "failed writing directly to file", e);
-            return false;
+        File targetDir = new File(Environment.getExternalStoragePublicDirectory(isVideo ? Environment.DIRECTORY_DCIM : Environment.DIRECTORY_PICTURES), "Jansee");
+        if (!targetDir.isDirectory() && !targetDir.mkdirs()) {
+            throw new IOException("无法创建系统相册目录");
         }
+        File destFile = new File(targetDir, filename);
+        long bytesWritten = 0;
+        boolean existedBeforeWrite = destFile.exists();
+        try (InputStream is = input; FileOutputStream fos = new FileOutputStream(destFile)) {
+            byte[] buffer = new byte[32768];
+            int len;
+            while ((len = is.read(buffer)) != -1) {
+                fos.write(buffer, 0, len);
+                bytesWritten += len;
+            }
+            fos.flush();
+        } catch (Exception e) {
+            if (!existedBeforeWrite && destFile.exists() && !destFile.delete()) {
+                Log.w(TAG, "failed to remove incomplete media file");
+            }
+            throw e;
+        }
+        if (bytesWritten == 0) {
+            if (!existedBeforeWrite && destFile.exists() && !destFile.delete()) {
+                Log.w(TAG, "failed to remove empty media file");
+            }
+            throw new IOException("下载文件为空");
+        }
+        MediaScannerConnection.scanFile(this, new String[]{ destFile.getAbsolutePath() }, new String[]{ mimeType }, null);
     }
 
     private void downloadUrlToGallery(String urlStr, String filename, String mimeType) {
         showToast("正在保存到系统相册…");
         HttpURLConnection conn = null;
         try {
-            if (urlStr.startsWith("/")) {
-                urlStr = "https://jansee.cn" + urlStr;
+            if (TextUtils.isEmpty(urlStr)) {
+                throw new IOException("下载地址为空");
             }
-            String targetUrl = urlStr;
+            URL initialUrl = new URL(urlStr.startsWith("/") ? "https://jansee.cn" + urlStr : urlStr);
+            String protocol = initialUrl.getProtocol();
+            if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
+                throw new IOException("不支持的下载地址类型");
+            }
+            String targetUrl = initialUrl.toExternalForm();
             int redirects = 0;
             while (redirects < 5) {
                 URL u = new URL(targetUrl);
@@ -323,103 +366,67 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(90000);
                 String cookie = CookieManager.getInstance().getCookie(targetUrl);
-                if (TextUtils.isEmpty(cookie) && !targetUrl.contains("jansee.cn")) {
+                if (TextUtils.isEmpty(cookie) && isJanseeHost(u.getHost())) {
                     cookie = CookieManager.getInstance().getCookie("https://jansee.cn");
                 }
                 if (!TextUtils.isEmpty(cookie)) {
                     conn.setRequestProperty("Cookie", cookie);
                 }
-                WebSettings s = webView != null ? webView.getSettings() : null;
-                if (s != null) {
-                    conn.setRequestProperty("User-Agent", s.getUserAgentString());
-                } else {
-                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 JanseeAndroid/4.0");
-                }
+                conn.setRequestProperty("User-Agent", webViewUserAgent != null
+                        ? webViewUserAgent : "Mozilla/5.0 JanseeAndroid/4.0");
                 conn.setInstanceFollowRedirects(false);
                 int status = conn.getResponseCode();
-                if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_MOVED_PERM || status == 307 || status == 308) {
+                if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_MOVED_PERM
+                        || status == HttpURLConnection.HTTP_SEE_OTHER || status == 307 || status == 308) {
                     String newUrl = conn.getHeaderField("Location");
-                    if (newUrl != null) {
-                        if (newUrl.startsWith("/")) {
-                            newUrl = "https://jansee.cn" + newUrl;
-                        }
-                        targetUrl = newUrl;
-                        conn.disconnect();
-                        redirects++;
-                        continue;
+                    if (TextUtils.isEmpty(newUrl)) {
+                        throw new IOException("下载重定向缺少目标地址");
                     }
+                    if (redirects == 4) {
+                        throw new IOException("下载重定向次数过多");
+                    }
+                    targetUrl = new URL(u, newUrl).toExternalForm();
+                    conn.disconnect();
+                    conn = null;
+                    redirects++;
+                    continue;
                 }
                 break;
             }
 
-            if (conn == null || conn.getResponseCode() >= 400) {
-                int code = conn != null ? conn.getResponseCode() : -1;
-                showToast("下载失败：网络或资源响应异常 (" + code + ")");
-                return;
+            if (conn == null) {
+                throw new IOException("无法连接下载地址");
+            }
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw new IOException("资源服务器响应异常 (" + status + ")");
             }
 
-            boolean isVideo = (mimeType != null && mimeType.startsWith("video/")) || filename.toLowerCase().endsWith(".mp4");
+            boolean isVideo = (mimeType != null && mimeType.startsWith("video/"))
+                    || (filename != null && filename.toLowerCase().endsWith(".mp4"));
             if (TextUtils.isEmpty(mimeType)) {
                 mimeType = conn.getContentType();
                 if (TextUtils.isEmpty(mimeType) || mimeType.contains("octet-stream")) {
                     mimeType = isVideo ? "video/mp4" : "image/jpeg";
                 }
             }
-
-            ContentResolver resolver = getContentResolver();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                Uri collectionUri = isVideo ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
-                values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, isVideo ? Environment.DIRECTORY_DCIM + "/Jansee" : Environment.DIRECTORY_PICTURES + "/Jansee");
-                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-
-                Uri uri = resolver.insert(collectionUri, values);
-                if (uri != null) {
-                    try (InputStream is = conn.getInputStream(); OutputStream os = resolver.openOutputStream(uri)) {
-                        if (os != null) {
-                            byte[] buffer = new byte[32768];
-                            int len;
-                            while ((len = is.read(buffer)) != -1) {
-                                os.write(buffer, 0, len);
-                            }
-                            os.flush();
-                        }
-                    }
-                    values.clear();
-                    values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                    resolver.update(uri, values, null, null);
-                    showToast("已成功保存到系统相册：" + filename);
-                    return;
-                }
-                showToast("保存相册失败：系统相册句柄创建失败");
-                return;
+            filename = sanitizeMediaFilename(filename, mimeType);
+            try (InputStream input = conn.getInputStream()) {
+                writeStreamToGallery(input, filename, mimeType, isVideo);
             }
-
-            File targetDir = new File(Environment.getExternalStoragePublicDirectory(isVideo ? Environment.DIRECTORY_DCIM : Environment.DIRECTORY_PICTURES), "Jansee");
-            if (!targetDir.exists()) {
-                targetDir.mkdirs();
-            }
-            File destFile = new File(targetDir, filename);
-            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(destFile)) {
-                byte[] buffer = new byte[32768];
-                int len;
-                while ((len = is.read(buffer)) != -1) {
-                    fos.write(buffer, 0, len);
-                }
-                fos.flush();
-            }
-            MediaScannerConnection.scanFile(this, new String[]{ destFile.getAbsolutePath() }, new String[]{ mimeType }, null);
             showToast("已成功保存到系统相册：" + filename);
         } catch (Exception e) {
-            Log.e(TAG, "downloadUrlToGallery failed", e);
-            showToast("下载保存失败：" + e.getMessage());
+            Log.e(TAG, "downloadUrlToGallery failed: " + e.getClass().getSimpleName());
+            showToast("下载保存失败（" + e.getClass().getSimpleName() + "），请检查网络或重试");
         } finally {
             if (conn != null) {
                 try { conn.disconnect(); } catch (Exception ignored) {}
             }
         }
+    }
+
+    private boolean isJanseeHost(String host) {
+        return host != null && (host.equalsIgnoreCase("jansee.cn") || host.toLowerCase().endsWith(".jansee.cn"));
     }
 
     private void showToast(String message) {
