@@ -4,6 +4,7 @@ import { NOTICE_DURATION_MS, useTimedNotice } from "../../utils/clientPlatform.j
 import { getLocalCache, getWorksCacheKey, setLocalCache } from "../../utils/offlineCache.js";
 import { getOrCacheMediaUrl, preloadMediaUrls, useCachedMediaUrl } from "../../utils/mediaCache.js";
 import { useCachedVideoSrc } from "../../utils/videoCache.js";
+import { saveMediaToDevice } from "../../utils/mediaSave.js";
 import { PublishStudio, type PublishKit } from "./PublishStudio.js";
 
 function resolvePublishForWork(work: WorkItem, conversations: SavedConversation[]): PublishKit | null {
@@ -362,25 +363,17 @@ export function WorksPanel({
       }
       return;
     }
+    const filename = `jansee-cover-${workId.slice(0, 8)}.jpg`;
     if (work.coverUrl) {
-      setCopyFeedback("封面图片已开始下载");
-      setTimeout(() => setCopyFeedback(""), NOTICE_DURATION_MS);
-      try {
-        const cachedUrl = await getOrCacheMediaUrl(work.coverUrl);
-        const a = document.createElement("a");
-        a.href = cachedUrl;
-        a.download = `jansee-cover-${workId}.jpg`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      } catch {
-        const a = document.createElement("a");
-        a.href = work.coverUrl;
-        a.download = `jansee-cover-${workId}.jpg`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      }
+      await saveMediaToDevice({
+        url: work.coverUrl,
+        filename,
+        mimeType: "image/jpeg",
+        onNotice: (msg) => {
+          setCopyFeedback(msg);
+          setTimeout(() => setCopyFeedback(""), NOTICE_DURATION_MS);
+        },
+      });
       return;
     }
 
@@ -394,7 +387,7 @@ export function WorksPanel({
         const ctx = canvas.getContext("2d");
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const generatedUrl = canvas.toDataURL("image/png");
+          const generatedUrl = canvas.toDataURL("image/jpeg", 0.85);
           dataUrl = generatedUrl;
           setCoverDataUrls((prev) => ({ ...prev, [workId]: generatedUrl }));
         }
@@ -406,14 +399,23 @@ export function WorksPanel({
       setCopyFeedback("成片画面正在加载，请稍候再试");
       return;
     }
-    const a = document.createElement("a");
-    a.href = dataUrl;
-    a.download = `jansee-cover-${workId}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setCopyFeedback("封面图片已开始下载");
-    setTimeout(() => setCopyFeedback(""), NOTICE_DURATION_MS);
+
+    try {
+      const res = await fetch(dataUrl);
+      const blob = await res.blob();
+      await saveMediaToDevice({
+        blob,
+        filename,
+        mimeType: "image/jpeg",
+        onNotice: (msg) => {
+          setCopyFeedback(msg);
+          setTimeout(() => setCopyFeedback(""), NOTICE_DURATION_MS);
+        },
+      });
+    } catch {
+      setCopyFeedback("封面图片导出异常，请重试");
+      setTimeout(() => setCopyFeedback(""), NOTICE_DURATION_MS);
+    }
   };
 
   useEffect(() => {

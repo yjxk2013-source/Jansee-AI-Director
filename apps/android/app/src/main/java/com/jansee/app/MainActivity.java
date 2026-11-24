@@ -3,17 +3,22 @@ package com.jansee.app;
 import android.Manifest;
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.util.Log;
 import android.view.KeyEvent;
-import android.speech.RecognizerIntent;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
@@ -27,6 +32,12 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import org.json.JSONObject;
 
@@ -55,6 +66,7 @@ public class MainActivity extends Activity {
         setContentView(webView);
         configureWebView();
         webView.addJavascriptInterface(new VoiceBridge(), "JanseeVoice");
+        webView.addJavascriptInterface(new MediaBridge(), "JanseeBridge");
         webView.loadUrl(APP_URL);
     }
 
@@ -62,6 +74,7 @@ public class MainActivity extends Activity {
         String[] needed = {
                 Manifest.permission.CAMERA,
                 Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
                 Manifest.permission.RECORD_AUDIO
         };
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -166,6 +179,14 @@ public class MainActivity extends Activity {
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
             String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            boolean isVideo = (mimeType != null && mimeType.startsWith("video/")) || fileName.toLowerCase().endsWith(".mp4");
+            boolean isImage = (mimeType != null && mimeType.startsWith("image/")) || fileName.toLowerCase().endsWith(".jpg") || fileName.toLowerCase().endsWith(".png");
+
+            if (isVideo || isImage) {
+                new Thread(() -> downloadUrlToGallery(url, fileName, mimeType)).start();
+                return;
+            }
+
             DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
             String cookie = CookieManager.getInstance().getCookie(url);
             if (!TextUtils.isEmpty(cookie)) req.addRequestHeader("Cookie", cookie);
@@ -183,6 +204,243 @@ public class MainActivity extends Activity {
                 Toast.makeText(MainActivity.this, "下载失败，请用浏览器打开", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    /** 原生相册保存与媒体管理桥接：支持图片、海报、成片视频直接存入系统相册并广播。 */
+    public class MediaBridge {
+        @JavascriptInterface
+        public boolean isNativeApp() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void saveMedia(String base64Data, String filename, String mimeType) {
+            new Thread(() -> saveBase64ToGallery(base64Data, filename, mimeType)).start();
+        }
+
+        @JavascriptInterface
+        public void downloadMedia(String url, String filename, String mimeType) {
+            new Thread(() -> downloadUrlToGallery(url, filename, mimeType)).start();
+        }
+    }
+
+    private void saveBase64ToGallery(String base64Data, String filename, String mimeType) {
+        try {
+            if (TextUtils.isEmpty(base64Data)) {
+                showToast("保存失败：数据为空");
+                return;
+            }
+            if (base64Data.contains(",")) {
+                base64Data = base64Data.substring(base64Data.indexOf(",") + 1);
+            }
+            byte[] data = Base64.decode(base64Data, Base64.DEFAULT);
+            if (data == null || data.length == 0) {
+                showToast("保存失败：数据解码异常");
+                return;
+            }
+            if (TextUtils.isEmpty(filename)) {
+                filename = "jansee-" + System.currentTimeMillis() + (mimeType != null && mimeType.contains("png") ? ".png" : ".jpg");
+            }
+            boolean isVideo = (mimeType != null && mimeType.startsWith("video/")) || filename.toLowerCase().endsWith(".mp4");
+            if (TextUtils.isEmpty(mimeType)) {
+                mimeType = isVideo ? "video/mp4" : (filename.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg");
+            }
+
+            boolean success = writeBytesToGallery(data, filename, mimeType, isVideo);
+            if (success) {
+                showToast("已成功保存到系统相册");
+            } else {
+                showToast("保存相册失败，请检查存储权限");
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "saveBase64ToGallery failed", e);
+            showToast("保存相册异常：" + e.getMessage());
+        }
+    }
+
+    private boolean writeBytesToGallery(byte[] data, String filename, String mimeType, boolean isVideo) {
+        ContentResolver resolver = getContentResolver();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Uri collectionUri = isVideo ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, isVideo ? Environment.DIRECTORY_DCIM + "/Jansee" : Environment.DIRECTORY_PICTURES + "/Jansee");
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+            Uri uri = resolver.insert(collectionUri, values);
+            if (uri != null) {
+                try {
+                    try (OutputStream os = resolver.openOutputStream(uri)) {
+                        if (os != null) {
+                            os.write(data);
+                            os.flush();
+                        }
+                    }
+                    values.clear();
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    resolver.update(uri, values, null, null);
+                    String filePath = getPathFromUri(uri);
+                    if (filePath != null) {
+                        MediaScannerConnection.scanFile(this, new String[]{ filePath }, new String[]{ mimeType }, null);
+                    }
+                    return true;
+                } catch (Exception e) {
+                    Log.e(TAG, "failed writing to media store", e);
+                    resolver.delete(uri, null, null);
+                }
+            }
+        }
+
+        try {
+            File targetDir = new File(Environment.getExternalStoragePublicDirectory(isVideo ? Environment.DIRECTORY_DCIM : Environment.DIRECTORY_PICTURES), "Jansee");
+            if (!targetDir.exists()) {
+                targetDir.mkdirs();
+            }
+            File destFile = new File(targetDir, filename);
+            try (FileOutputStream fos = new FileOutputStream(destFile)) {
+                fos.write(data);
+                fos.flush();
+            }
+            MediaScannerConnection.scanFile(this, new String[]{ destFile.getAbsolutePath() }, new String[]{ mimeType }, null);
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "failed writing directly to file", e);
+            return false;
+        }
+    }
+
+    private void downloadUrlToGallery(String urlStr, String filename, String mimeType) {
+        showToast("正在保存到系统相册…");
+        HttpURLConnection conn = null;
+        try {
+            if (urlStr.startsWith("/")) {
+                urlStr = "https://jansee.cn" + urlStr;
+            }
+            String targetUrl = urlStr;
+            int redirects = 0;
+            while (redirects < 5) {
+                URL u = new URL(targetUrl);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                String cookie = CookieManager.getInstance().getCookie(targetUrl);
+                if (!TextUtils.isEmpty(cookie)) {
+                    conn.setRequestProperty("Cookie", cookie);
+                }
+                WebSettings s = webView != null ? webView.getSettings() : null;
+                if (s != null) {
+                    conn.setRequestProperty("User-Agent", s.getUserAgentString());
+                }
+                conn.setInstanceFollowRedirects(false);
+                int status = conn.getResponseCode();
+                if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_MOVED_PERM || status == 307 || status == 308) {
+                    String newUrl = conn.getHeaderField("Location");
+                    if (newUrl != null) {
+                        if (newUrl.startsWith("/")) {
+                            newUrl = "https://jansee.cn" + newUrl;
+                        }
+                        targetUrl = newUrl;
+                        conn.disconnect();
+                        redirects++;
+                        continue;
+                    }
+                }
+                break;
+            }
+
+            if (conn == null || conn.getResponseCode() >= 400) {
+                showToast("下载失败：网络或资源响应异常");
+                return;
+            }
+
+            boolean isVideo = (mimeType != null && mimeType.startsWith("video/")) || filename.toLowerCase().endsWith(".mp4");
+            if (TextUtils.isEmpty(mimeType)) {
+                mimeType = conn.getContentType();
+                if (TextUtils.isEmpty(mimeType) || mimeType.contains("octet-stream")) {
+                    mimeType = isVideo ? "video/mp4" : "image/jpeg";
+                }
+            }
+
+            ContentResolver resolver = getContentResolver();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Uri collectionUri = isVideo ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, isVideo ? Environment.DIRECTORY_DCIM + "/Jansee" : Environment.DIRECTORY_PICTURES + "/Jansee");
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                Uri uri = resolver.insert(collectionUri, values);
+                if (uri != null) {
+                    try (InputStream is = conn.getInputStream(); OutputStream os = resolver.openOutputStream(uri)) {
+                        if (os != null) {
+                            byte[] buffer = new byte[16384];
+                            int len;
+                            while ((len = is.read(buffer)) != -1) {
+                                os.write(buffer, 0, len);
+                            }
+                            os.flush();
+                        }
+                    }
+                    values.clear();
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    resolver.update(uri, values, null, null);
+                    String filePath = getPathFromUri(uri);
+                    if (filePath != null) {
+                        MediaScannerConnection.scanFile(this, new String[]{ filePath }, new String[]{ mimeType }, null);
+                    }
+                    showToast("已成功保存到系统相册：" + filename);
+                    return;
+                }
+            }
+
+            File targetDir = new File(Environment.getExternalStoragePublicDirectory(isVideo ? Environment.DIRECTORY_DCIM : Environment.DIRECTORY_PICTURES), "Jansee");
+            if (!targetDir.exists()) {
+                targetDir.mkdirs();
+            }
+            File destFile = new File(targetDir, filename);
+            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(destFile)) {
+                byte[] buffer = new byte[16384];
+                int len;
+                while ((len = is.read(buffer)) != -1) {
+                    fos.write(buffer, 0, len);
+                }
+                fos.flush();
+            }
+            MediaScannerConnection.scanFile(this, new String[]{ destFile.getAbsolutePath() }, new String[]{ mimeType }, null);
+            showToast("已成功保存到系统相册：" + filename);
+        } catch (Exception e) {
+            Log.e(TAG, "downloadUrlToGallery failed", e);
+            showToast("下载保存失败：" + e.getMessage());
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void showToast(String message) {
+        runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_SHORT).show());
+    }
+
+    private String getPathFromUri(Uri uri) {
+        if (uri == null) return null;
+        try {
+            android.database.Cursor cursor = getContentResolver().query(uri, new String[]{MediaStore.MediaColumns.DATA}, null, null, null);
+            if (cursor != null) {
+                if (cursor.moveToFirst()) {
+                    int index = cursor.getColumnIndex(MediaStore.MediaColumns.DATA);
+                    if (index >= 0) {
+                        String path = cursor.getString(index);
+                        cursor.close();
+                        return path;
+                    }
+                }
+                cursor.close();
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     /** WebView 中的语音按钮调用系统语音识别，避免依赖 WebView 不稳定支持的 Web Speech API。 */

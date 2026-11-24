@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import type { AuthUser } from "../../types/client.js";
 import { useTimedNotice, withdrawalStatusLabel } from "../../utils/clientPlatform.js";
+import { saveMediaToDevice } from "../../utils/mediaSave.js";
 
 interface UserGrowthSectionProps {
   user: AuthUser;
@@ -494,15 +495,12 @@ export function UserGrowthSection({ user, onWalletRefresh }: UserGrowthSectionPr
       const blob = await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("推广海报导出失败"))), "image/png"),
       );
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "JANSEE-推广海报-" + growth.inviteCode + ".png";
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-      setGrowthNotice("专属推广海报已生成，保存后即可分享");
+      await saveMediaToDevice({
+        blob,
+        filename: "JANSEE-推广海报-" + growth.inviteCode + ".png",
+        mimeType: "image/png",
+        onNotice: setGrowthNotice,
+      });
     } catch (cause) {
       setGrowthNotice(cause instanceof Error ? cause.message : "推广海报生成失败，请稍后重试");
     }

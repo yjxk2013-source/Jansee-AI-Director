@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ChatMessage } from "../../types/client";
 import { JobDeliveryVideoPlayer } from "../video/JobDeliveryVideoPlayer";
+import { saveMediaToDevice } from "../../utils/mediaSave";
 
 interface JobDeliveryCardProps {
   message: ChatMessage;
@@ -49,30 +50,13 @@ export function JobDeliveryCard({
 
   const handleDownloadCover = async (workId: string) => {
     const coverUrl = `/api/v1/works/${workId}/cover`;
-    triggerNotice("正在下载纯净封面…");
-    try {
-      const res = await fetch(coverUrl, { credentials: "include" });
-      if (!res.ok) throw new Error();
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objectUrl;
-      a.download = `jansee-cover-${workId.slice(0, 8)}.jpg`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
-      triggerNotice("纯净封面已保存到本地。");
-    } catch {
-      // 兜底直接导航下载
-      const a = document.createElement("a");
-      a.href = coverUrl;
-      a.download = `jansee-cover-${workId.slice(0, 8)}.jpg`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      triggerNotice("已发起封面下载。");
-    }
+    const filename = `jansee-cover-${workId.slice(0, 8)}.jpg`;
+    await saveMediaToDevice({
+      url: coverUrl,
+      filename,
+      mimeType: "image/jpeg",
+      onNotice: triggerNotice,
+    });
   };
 
   return (
