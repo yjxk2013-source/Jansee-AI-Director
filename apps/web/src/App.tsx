@@ -557,9 +557,27 @@ function ClientApp() {
     return () => window.removeEventListener("keydown", handleEscape);
   }, []);
 
-  const triggerDownloadFile = useCallback((url: string, filename: string) => {
+  const triggerDownloadFile = useCallback(async (url: string, filename: string) => {
     showNotice("正在启动高清成片下载…");
     try {
+      const response = await fetch(url, { credentials: "include" });
+      if (!response.ok) {
+        throw new Error(`Download failed with status ${response.status}`);
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(objectUrl);
+      }, 30_000);
+      showNotice("高清成片已开始下载，请查看浏览器下载列表。");
+    } catch {
+      // 兜底直接打开
       const a = document.createElement("a");
       a.href = url;
       a.download = filename;
@@ -569,9 +587,6 @@ function ClientApp() {
       setTimeout(() => {
         a.remove();
       }, 1000);
-      showNotice("高清成片已开始下载，请查看浏览器下载列表。");
-    } catch {
-      window.location.href = url;
     }
   }, [showNotice]);
 
