@@ -6,8 +6,10 @@
 // 实现范式：用 `ffmpeg -i` 读裸文件信息（不给输出文件时 ffmpeg 正常报错，信息在 stderr）。
 // 不引 ffprobe —— 项目只装了 ffmpeg-static，多一个二进制就多一份部署负担。
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import ffmpegStatic from 'ffmpeg-static';
+const execFileAsync = promisify(execFile);
 
 function readMediaInfo(file) {
   try {
@@ -47,4 +49,39 @@ export function probeVideoSize(file) {
   const m = /Stream #\d+:\d+.*?Video:.*?(\d{2,5})x(\d{2,5})/.exec(out || '');
   if (!m) return null;
   return { width: Number(m[1]), height: Number(m[2]) };
+}
+
+export function probeMedia(file) {
+  const out = readMediaInfo(file);
+  const duration = /Duration:\s*(\d+):(\d{1,2}):(\d{2}(?:\.\d+)?)/.exec(out || '');
+  const size = /Stream #\d+:\d+.*?Video:.*?(\d{2,5})x(\d{2,5})/.exec(out || '');
+  return {
+    durationSec: duration ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) : NaN,
+    width: size ? Number(size[1]) : null,
+    height: size ? Number(size[2]) : null,
+    hasAudio: /Stream #\d+:\s*\d+.*audio/i.test(out || ''),
+  };
+}
+
+// 异步版本供 HTTP 请求使用，避免上传探测时阻塞 Node.js 事件循环。
+export async function probeMediaAsync(file) {
+  let out = '';
+  try {
+    const result = await execFileAsync(ffmpegStatic, ['-i', file], {
+      encoding: 'utf8',
+      timeout: 8000,
+      maxBuffer: 1024 * 1024,
+    });
+    out = result.stderr || '';
+  } catch (error) {
+    out = error?.stderr || '';
+  }
+  const duration = /Duration:\s*(\d+):(\d{1,2}):(\d{2}(?:\.\d+)?)/.exec(out);
+  const size = /Stream #\d+:\d+.*?Video:.*?(\d{2,5})x(\d{2,5})/.exec(out);
+  return {
+    durationSec: duration ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) : NaN,
+    width: size ? Number(size[1]) : null,
+    height: size ? Number(size[2]) : null,
+    hasAudio: /Stream #\d+:\s*\d+.*audio/i.test(out),
+  };
 }

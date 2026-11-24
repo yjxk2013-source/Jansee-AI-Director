@@ -113,6 +113,7 @@ CREATE TABLE generation_job_assets (
   FOREIGN KEY (job_id, user_id) REFERENCES generation_jobs(id, user_id) ON DELETE CASCADE,
   FOREIGN KEY (asset_id, user_id) REFERENCES assets(id, user_id) ON DELETE RESTRICT
 );
+CREATE INDEX generation_job_assets_asset_idx ON generation_job_assets(asset_id, job_id);
 
 CREATE TABLE generated_outputs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

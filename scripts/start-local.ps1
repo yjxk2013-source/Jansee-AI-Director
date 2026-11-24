@@ -10,10 +10,13 @@ function Test-ListeningPort([int]$Port) {
   return [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
 
-function Start-NodeService([string]$Name, [string[]]$Arguments, [string]$LogName) {
+$startedProcesses = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+
+function Start-NodeService([string]$Name, [string[]]$Arguments, [string]$LogName, [string]$WorkDir = $root) {
   $stdout = Join-Path $logRoot "$LogName-$stamp.out.log"
   $stderr = Join-Path $logRoot "$LogName-$stamp.err.log"
-  $process = Start-Process -FilePath $nodeExe -ArgumentList $Arguments -WorkingDirectory $root -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+  $process = Start-Process -FilePath $nodeExe -ArgumentList $Arguments -WorkingDirectory $WorkDir -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+  $startedProcesses.Add($process)
   Write-Host "Started $Name (PID $($process.Id)); logs: $stdout"
 }
 
@@ -65,7 +68,9 @@ if (-not (Test-ApiReady)) {
 }
 
 if (-not (Test-ListeningPort 5173)) {
-  Start-NodeService "Vite web client" @("node_modules/vite/bin/vite.js", "--host", "127.0.0.1") "web"
+  $webDir = Join-Path $root "apps\web"
+  $viteBin = Join-Path $root "node_modules\vite\bin\vite.js"
+  Start-NodeService "Vite web client" @($viteBin, "--host", "127.0.0.1") "web" $webDir
 }
 $webDeadline = (Get-Date).AddSeconds(45)
 $webReady = $false
@@ -90,3 +95,9 @@ Write-Host "Web:      http://127.0.0.1:5173/"
 Write-Host "Admin:    http://127.0.0.1:5173/admin"
 Write-Host "API:      http://127.0.0.1:4100/health/ready"
 Write-Host "Logs:     $logRoot"
+
+if ($startedProcesses.Count -gt 0) {
+  Write-Host "Services are running. Press Ctrl+C in this terminal to stop them."
+  $pids = $startedProcesses | ForEach-Object { $_.Id }
+  Wait-Process -Id $pids
+}

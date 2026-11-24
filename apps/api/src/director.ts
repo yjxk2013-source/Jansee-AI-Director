@@ -52,7 +52,8 @@ export interface DirectorPlanResolvedInput {
   prompt: string;
   aspectRatio: "9:16" | "16:9" | "1:1" | "4:3";
   assets: Array<{
-    name: string;
+    assetIndex?: number;
+    name?: string;
     kind: "image" | "video";
     size: number;
     durationSec?: number;
@@ -101,7 +102,7 @@ export const DirectorPlanSchema = z.object({
   soundtrack: z.string().trim().min(2).max(100),
   voice_id: z.string().trim().regex(/^\d{4,9}$/, "voice_id 必须由导演明确选择腾讯云真实 VoiceType 数字 ID"),
   speech_speed: z.number().min(0.85).max(1.25),
-  bgm_emotion: z.string().trim().min(1).max(50).default("warm"),
+  bgm_emotion: z.string().trim().max(100).default("warm"),
   publish: z.object({
     title: z.string().max(100).optional(),
     caption: z.string().max(1000).optional(),
@@ -273,6 +274,17 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
       const sliceSeconds = parseSliceSeconds(text);
       const operation = resolveDeterministicOperation(mode, text) ?? "standard";
 
+      const cleanText = cleanUserPrompt(text);
+      const firstLine = cleanText.split(/[\r\n]+/)[0]?.trim() || cleanText;
+      const titleCandidate = (firstLine.split(/[,，。！？!?;；]/)[0]?.trim() || "精选好物").slice(0, 16);
+      const displayTitle = titleCandidate.length >= 2 ? titleCandidate : "精选商业成片";
+
+      const narration = route.scene === "local"
+        ? `藏在街巷深处的宝藏小店，${titleCandidate}，街坊邻里常常光顾。用料实在、烟火气十足，离得近的朋友千万别错过，进店尝尝看！`
+        : route.isPersonal
+          ? `生活里的每个动人瞬间，都值得被认真记录。用心感受当下，光影流转间，留下专属的美好回忆。`
+          : `实物质感看得见，细节做工超乎预期。贴心设计兼具超高性价比，不管是日常自用还是送人都合适，好品质看细节就知道！`;
+
       return {
         operation,
         sliceSeconds,
@@ -293,6 +305,22 @@ export function createHeuristicDirectorPlanner(): DirectorPlanner {
         voice_id: voiceId,
         speech_speed: 1.0,
         bgm_emotion: bgmEmotion,
+        publish: {
+          caption: route.scene === "local"
+            ? `${titleCandidate}，同城实在烟火气，好吃又划算，赶紧约上朋友一起来！\n#同城美食探店 #宝藏小店 #本地吃喝玩乐 #地道老味`
+            : route.isPersonal
+              ? `用镜头定格日常，留下最真实的治愈时刻。\n#生活碎片 #日常记录 #光影故事`
+              : `${cleanText || titleCandidate}，超高性价比好物，质感在线不踩雷，早买早享受！\n#好物推荐 #实用好物 #居家日常 #性价比之选`,
+          cover_title: `${titleCandidate}，谁能不心动？`,
+          pinned_comment: route.scene === "local"
+            ? "老店位置与营业时间看这里，周末约上饭搭子冲！"
+            : route.isPersonal
+              ? "感谢大家的喜欢与陪伴，欢迎在评论区分享你的日常～"
+              : "同款好物有任何疑问，欢迎在评论区随时提问交流～",
+          post_time: route.scene === "local"
+            ? "建议傍晚 17:00-18:30 晚餐高峰前发布"
+            : "晚间 19:30-21:30 黄金流量档发布",
+        },
         packaging: {
           intro: !explicitlyDisabled(text, "开场|片头"),
           transition: !explicitlyDisabled(text, "转场|过渡"),

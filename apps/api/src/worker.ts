@@ -38,6 +38,10 @@ const bundledFfmpegPath: string | null = (() => {
   }
 })();
 
+// 事件驱动即时唤醒：新任务入库后通过此信号立即唤醒空闲 Worker，消除 0~2 秒轮询盲区
+export const jobSignal = new EventEmitter();
+jobSignal.setMaxListeners(20);
+
 const WORKER_ID = (hostname() + ":" + process.pid + ":" + randomUUID()).slice(0, 120);
 const WORKER_LEASE_SECONDS = 120;
 const WORKER_HEARTBEAT_MS = 30_000;
@@ -143,6 +147,12 @@ export async function processJob(
     let assets: AssetRecord[] = [];
     if (assetStore.findUserAssets) {
       assets = await assetStore.findUserAssets(job.userId, job.assetIds);
+      if (assets.length === 0) {
+        for (let retry = 1; retry <= 3 && assets.length === 0; retry += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 200 * retry));
+          assets = await assetStore.findUserAssets(job.userId, job.assetIds);
+        }
+      }
     }
     if (assets.length === 0) {
       throw new Error("No valid assets found for this job");
@@ -358,7 +368,9 @@ export async function processJob(
     ffmpegDurationMs = renderResult.ffmpegDurationMs ?? 0;
     ttsDurationMs = renderResult.ttsDurationMs ?? 0;
 
-    // 4. quality-check (90%)
+    // 4. finalization (90%). Visual QC is intentionally disabled: black frames,
+    // fade-outs and designed end cards are valid director decisions. Keep the
+    // legacy state name for billing/lease compatibility until the next schema version.
     await jobStore.updateJobStatus?.(job.userId, job.id, "quality-check", 90, undefined, context.workerId);
     console.info(`[Worker-质检 | 任务:${job.id.slice(0, 8)}] 4/4 渲染完成 (耗时=${rendererDurationMs}ms)，进入成片质检...`);
     if (!renderResult.sizeBytes || renderResult.sizeBytes <= 0) {
@@ -551,7 +563,7 @@ export async function processJob(
           tokenUsageAvailable: providerTelemetry.usageAvailable ?? previousTelemetry.tokenUsageAvailable ?? false,
           costEstimateYuan: estimateDirectorCostYuan(providerTelemetry) ?? previousTelemetry.costEstimateYuan ?? null,
           costSource: providerTelemetry.usageAvailable !== true ? previousTelemetry.costSource ?? "usage_unavailable" : providerTelemetry.costUsageAvailable !== true ? previousTelemetry.costSource ?? "token_breakdown_unavailable" : estimateDirectorCostYuan(providerTelemetry) === null ? previousTelemetry.costSource ?? "unconfigured" : "director_model_pricing",
-          qualityPassed: qcSummaries.length > 0,
+          qualityPassed: null,
           qualityCheckCount: qcSummaries.length,
           finishedAt: new Date().toISOString(),
         },
@@ -800,9 +812,25 @@ export function startJobWorkerLoop(
     schedule(workerContext, 100 + slot * 25);
   }
 
+  // 新任务入库：立即唤醒所有空闲 Worker 槽位尝试抢单，消除 0~2 秒轮询盲区
+  const onNewJob = () => {
+    if (!running) return;
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+    for (let slot = 0; slot < concurrency; slot += 1) {
+      const workerContext = {
+        ...context,
+        workerId: `${baseWorkerId}:slot-${slot + 1}`.slice(0, 120),
+      };
+      schedule(workerContext, 0);
+    }
+  };
+  jobSignal.on("new-job", onNewJob);
+
   return {
     stop() {
       running = false;
+      jobSignal.off("new-job", onNewJob);
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
     },

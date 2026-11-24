@@ -11,7 +11,6 @@ import { appendEndingTail } from "@jansee/ending-kit";
 import { renderIntroPng, composePureCover } from "@jansee/intro-kit";
 // @ts-expect-error workspace package is JavaScript with runtime exports
 import { selectBgmByEmotion } from "@jansee/audio-kit/bgm.js";
-// @ts-expect-error workspace package is JavaScript with runtime exports
 import { probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 // @ts-expect-error speech-cut workspace package exposes JavaScript runtime functions
 import { composeSpeechcut } from "@jansee/speech-cut";
@@ -139,7 +138,8 @@ const storyboardEngine: ProductionEngine = {
       const canvas = canvasFor(context.aspectRatio);
       const introPath = path.join(context.taskDir, "intro.png");
       let introFile: string | undefined;
-      if (packagingEnabled(packaging.intro, context.prompt, "开场|片头")) {
+      const effectiveSite = typeof plan.site === "string" && plan.site.trim() ? plan.site.trim() : "JANSEE";
+      if (packagingEnabled(packaging.intro, context.prompt, "开场|片头") && plan.intro_template_id !== "none") {
         try {
           renderIntroPng({
             title: String(plan.title || "JANSEE"),
@@ -227,7 +227,8 @@ const storyboardEngine: ProductionEngine = {
     const canvas = canvasFor(context.aspectRatio);
     const introPath = path.join(context.taskDir, "intro.png");
     let introFile: string | undefined;
-    if (packagingEnabled(packaging.intro, context.prompt, "开场|片头")) {
+    const effectiveSite = typeof plan.site === "string" && plan.site.trim() ? plan.site.trim() : "JANSEE";
+    if (packagingEnabled(packaging.intro, context.prompt, "开场|片头") && plan.intro_template_id !== "none") {
       try {
         renderIntroPng({
           title: String(plan.title || "JANSEE"),

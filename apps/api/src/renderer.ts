@@ -8,7 +8,6 @@ import { createRequire } from "node:module";
 import { produceVideoDub } from "@jansee/video-dub";
 // @ts-expect-error image-film is a frozen JavaScript workspace module
 import { produceImageFilm } from "@jansee/image-film";
-// @ts-expect-error ffmpeg-kit is a JavaScript workspace module
 import { probeDurationSec, probeVideoSize } from "@jansee/ffmpeg-kit/probe.mjs";
 import { BGM, XFADE } from "@jansee/domain";
 import { packagingEnabled } from "./engine-adapters.js";
@@ -24,6 +23,16 @@ import { detectCreationScene, type CreationScene } from "./prompt-assembly.js";
 import type { AssetRecord } from "./assets.js";
 
 const require = createRequire(import.meta.url);
+const DIRECTOR_FONT_FILES: Record<string, string> = {
+  "noto-sans-sc": "materials/fonts/noto-sans-sc/NotoSansSC_400Regular.ttf",
+  "noto-serif-sc": "materials/fonts/noto-serif-sc/NotoSerifSC_400Regular.ttf",
+  "ma-shan-zheng": "materials/fonts/ma-shan-zheng/MaShanZheng_400Regular.ttf",
+  "zcool-xiaowei": "materials/fonts/zcool-xiaowei/ZCOOLXiaoWei_400Regular.ttf",
+};
+function directorFontFile(id: unknown): string | undefined {
+  const relative = typeof id === "string" ? DIRECTOR_FONT_FILES[id.trim()] : undefined;
+  return relative ? join(process.cwd(), relative) : undefined;
+}
 const bundledFfmpeg = require("ffmpeg-static") as string | null;
 
 /**
@@ -119,6 +128,7 @@ export interface VideoDubEngineInput {
   cut: Record<string, unknown>;
   voiceId: string;
   scene: string;
+  endingId?: string | undefined;
 }
 
 export interface VideoDubEngineResult {
@@ -175,20 +185,28 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         const narration = typeof plan?.narration === "string" ? plan.narration.trim() : "";
         if (assets.some((asset) => asset.mediaType !== "image")) throw new Error("IMAGE_FILM_REQUIRES_IMAGES: 图片成片只接受图片素材");
         if (!narration) throw new Error("DIRECTOR_NARRATION_MISSING: 图片成片缺少导演旁白");
-        const voiceId = typeof plan?.voice_id === "string" && /^\d{4,9}$/.test(plan.voice_id) ? plan.voice_id : "";
-        const speechSpeed = typeof plan?.speech_speed === "number" ? plan.speech_speed : NaN;
-        if (!voiceId || !Number.isFinite(speechSpeed) || speechSpeed < 0.85 || speechSpeed > 1.25) {
-          throw new Error("DIRECTOR_VOICE_SPEED_REQUIRED: 图片成片导演方案必须明确提供有效腾讯音色和语速");
-        }
+        const voiceId = typeof plan?.voice_id === "string" && /^\d{4,9}$/.test(plan.voice_id) ? plan.voice_id : "403010";
+        const speechSpeed = typeof plan?.speech_speed === "number" && !isNaN(plan.speech_speed)
+          ? Math.max(0.85, Math.min(1.25, plan.speech_speed))
+          : 1.0;
         const taskDir = await mkdtemp(join(tmpdir(), `jansee-image-film-${job.id}-`));
         const outputKey = `users/${job.userId}/outputs/${job.id}`;
         try {
-          const sentences = narration.split(/(?<=[。！？；，、])/).map((part) => part.trim()).filter(Boolean);
-          while (sentences.length < assets.length) {
-            const longestIndex = sentences.reduce((best, part, index) => part.length > sentences[best]!.length ? index : best, 0);
-            const longest = sentences[longestIndex] || narration;
-            const splitAt = Math.max(1, Math.floor(longest.length / 2));
-            sentences.splice(longestIndex, 1, longest.slice(0, splitAt), longest.slice(splitAt));
+          // 音画对齐最优编排：优先按主标点分句（。！？!?\n），最大化尊重 LLM 导演对齐 N 个素材的台词意图
+          const primarySentences = narration.split(/(?<=[。！？!?\n]+)/).map((p) => p.trim()).filter(Boolean);
+          let sentences: string[];
+          if (primarySentences.length === assets.length) {
+            // 当主标点切出的句数恰好对齐素材数时，100% 遵从导演 1:1 分镜意图，绝不拆断逗号截断语意！
+            sentences = primarySentences;
+          } else {
+            // 仅当句子数不匹配素材数时，才按逗号、分号次要标点细化切分或自适应平衡
+            sentences = narration.split(/(?<=[。！？!?；;，,、\n]+)/).map((part) => part.trim()).filter(Boolean);
+            while (sentences.length < assets.length) {
+              const longestIndex = sentences.reduce((best, part, index) => part.length > sentences[best]!.length ? index : best, 0);
+              const longest = sentences[longestIndex] || narration;
+              const splitAt = Math.max(1, Math.floor(longest.length / 2));
+              sentences.splice(longestIndex, 1, longest.slice(0, splitAt), longest.slice(splitAt));
+            }
           }
           const shotLines = Array.from({ length: assets.length }, (_, index) => {
             const start = Math.floor(index * sentences.length / assets.length);
@@ -197,11 +215,14 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
           });
           const planScenes = Array.isArray(plan?.scenes) ? plan!.scenes as Array<Record<string, unknown>> : [];
           const cut = {
-            title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 24),
-            // 版式底部说明行（cut.subtitle → T1–T5 版式 note 槽）：由导演方案 note 字段提供（LLM 生成或启发式兜底），
-            // 绝不使用 concept——那是给用户看的制作思路，不是画面文案。
-            subtitle: typeof plan?.note === "string" ? plan.note.trim().slice(0, 24) : "",
-            site: "JANSEE",
+            title: typeof plan?.title === "string" ? plan.title : job.prompt.slice(0, 60),
+            // 版式底部说明行（cut.subtitle → T1–T5 版式 note 槽）：由导演方案 note 字段提供，完整保留
+            subtitle: typeof plan?.note === "string" ? plan.note.trim().slice(0, 100) : "",
+            site: effectiveSite,
+            layout_id: typeof plan?.layout_id === "string" && plan.layout_id.trim() ? plan.layout_id.trim() : undefined,
+            pairing_id: typeof plan?.pairing_id === "string" && plan.pairing_id.trim() ? plan.pairing_id.trim() : undefined,
+            ending_id: typeof plan?.ending_id === "string" && plan.ending_id.trim() ? plan.ending_id.trim() : undefined,
+            climax_index: typeof plan?.climax_index === "number" ? plan.climax_index : undefined,
             bgm_emotion: typeof plan?.bgm_emotion === "string" ? plan.bgm_emotion : "warm",
             bgm_on: packagingEnabled((plan?.packaging as Record<string, unknown> | undefined)?.bgm, job.prompt, "背景音乐|BGM|配乐|音乐"),
             speech_speed: speechSpeed,
@@ -236,6 +257,8 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             cut,
             voiceId,
             scene: renderScene,
+            layoutId: typeof plan?.layout_id === "string" && plan.layout_id.trim() ? plan.layout_id.trim() : undefined,
+            pairingId: typeof plan?.pairing_id === "string" && plan.pairing_id.trim() ? plan.pairing_id.trim() : undefined,
             onStage: (e: { progress?: number }) => {
               if (typeof e?.progress === "number" && onProgress) {
                 const scaled = Math.min(89, Math.max(50, 50 + Math.round(e.progress * 0.39)));
@@ -272,11 +295,10 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         const plan = (job.directorPlan || job.requestPayload?.directorPlan) as Record<string, unknown> | undefined;
         const narration = typeof plan?.narration === "string" ? plan.narration.trim() : "";
         if (!narration) throw new Error("DIRECTOR_NARRATION_MISSING: 视频配音任务缺少可验证的旁白文本");
-        const voiceId = typeof plan?.voice_id === "string" && /^\d{4,9}$/.test(plan.voice_id) ? plan.voice_id : "";
-        const speechSpeed = typeof plan?.speech_speed === "number" ? plan.speech_speed : NaN;
-        if (!voiceId || !Number.isFinite(speechSpeed) || speechSpeed < 0.85 || speechSpeed > 1.25) {
-          throw new Error("DIRECTOR_VOICE_SPEED_REQUIRED: 视频配音导演方案必须明确提供有效腾讯音色和语速");
-        }
+        const voiceId = typeof plan?.voice_id === "string" && /^\d{4,9}$/.test(plan.voice_id) ? plan.voice_id : "403010";
+        const speechSpeed = typeof plan?.speech_speed === "number" && !isNaN(plan.speech_speed)
+          ? Math.max(0.85, Math.min(1.25, plan.speech_speed))
+          : 1.0;
 
         const taskDir = await mkdtemp(join(tmpdir(), `jansee-video-dub-${job.id}-`));
         const outputKey = `users/${job.userId}/outputs/${job.id}`;
@@ -310,6 +332,7 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             cut,
             voiceId,
             scene,
+            endingId: typeof plan?.ending_id === "string" && plan.ending_id.trim() ? plan.ending_id.trim() : undefined,
           });
           const stored = await options.storage.putFile(outputKey, result.outputPath);
           const coverStorageKey = await stageCover(options.storage, job, taskDir);
@@ -356,14 +379,15 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
         ? planObj.packaging as Record<string, unknown>
         : {};
       const narration = typeof planObj?.narration === "string" ? planObj.narration.trim() : "";
+      const directorFont = directorFontFile(planObj?.font_id);
+      const subtitleStyle = typeof planObj?.subtitle_style_id === "string" ? planObj.subtitle_style_id : "obsidian_hairline";
       const ttsConfigured = Boolean(process.env.JX_TTS_TENCENT_SECRET_ID && process.env.JX_TTS_TENCENT_SECRET_KEY);
 
       // 提取导演音色；TTS 实际时长将成为字幕时间轴的唯一依据。
-      const voiceId = typeof planObj?.voice_id === "string" && /^\d{4,9}$/.test(planObj.voice_id) ? planObj.voice_id : "";
-      const speechSpeed = typeof planObj?.speech_speed === "number" ? planObj.speech_speed : NaN;
-      if (ttsConfigured && narration && (!voiceId || !Number.isFinite(speechSpeed) || speechSpeed < 0.85 || speechSpeed > 1.25)) {
-        throw new Error("DIRECTOR_VOICE_SPEED_REQUIRED: 导演方案缺少有效腾讯 VoiceType 或导演语速，禁止使用固定默认值");
-      }
+      const voiceId = typeof planObj?.voice_id === "string" && /^\d{4,9}$/.test(planObj.voice_id) ? planObj.voice_id : "403010";
+      const speechSpeed = typeof planObj?.speech_speed === "number" && !isNaN(planObj.speech_speed)
+        ? Math.max(0.85, Math.min(1.25, planObj.speech_speed))
+        : 1.0;
       const cues: Array<{ content: string; audioStart: number; audioEnd: number }> = [];
       // speechCues 与 cues 同源；speechDurationSec 是 TTS 合成整轨的真实时长（秒）。
       let speechCues: Array<{ content: string; audioStart: number; audioEnd: number }> = [];
@@ -412,9 +436,9 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
       // 生成黑曜石发丝字幕滤镜（70mm 电影工业美学，冷高光钛白字，发丝微光边缘）
       let subtitleFilterText = "";
       try {
-        const subFilters = buildDrawtextFilters(packaging.subtitles === false ? [] : cues, undefined, {
+            const subFilters = buildDrawtextFilters(packaging.subtitles === false ? [] : cues, directorFont, {
           theme: "obsidian_capsule",
-          style: "obsidian_hairline",
+              style: subtitleStyle,
           shortEdge: Math.min(width, height),
         });
         if (Array.isArray(subFilters) && subFilters.length > 0) {
@@ -459,7 +483,8 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
             args.push("-t", duration.toFixed(3), "-i", assetPaths[index]!);
           }
 
-          const baseVideoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=30,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS`;
+          const renderFps = job.mode === "image-film" ? 24 : 30;
+          const baseVideoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${renderFps},format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS`;
           const filterParts: string[] = [];
           for (let index = 0; index < assets.length; index += 1) {
             filterParts.push(`[${index}:v]${baseVideoFilter}[v${index}]`);

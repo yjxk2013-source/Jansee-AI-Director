@@ -39,6 +39,10 @@ export interface AssetRecord {
   status?: string;
   createdAt?: Date;
   expiresAt?: Date | null;
+  width?: number | null;
+  height?: number | null;
+  durationMs?: number | null;
+  hasAudio?: boolean | null;
 }
 export interface AssetStore {
   createAssets(userId: string, assets: AssetRecord[]): Promise<void>;
@@ -96,7 +100,7 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
     if (activeUploads >= MAX_CONCURRENT_UPLOADS) return reply.code(429).send({ error: { code: "UPLOAD_BUSY", message: "\u5f53\u524d\u4e0a\u4f20\u4efb\u52a1\u8f83\u591a\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5" } });
     activeUploads += 1;
     let staging: string | null = null;
-    const staged: Array<{ path: string; name: string; size: number; detected: Detected; id: string; key: string; sha256: string }> = []; let total = 0; let kind: "image" | "video" | null = null;
+    const staged: Array<{ path: string; name: string; size: number; detected: Detected; id: string; key: string; sha256: string; width: number | null; height: number | null; durationMs: number | null; hasAudio: boolean | null }> = []; let total = 0; let kind: "image" | "video" | null = null;
     try {
       const uploadStagingDir = await mkdtemp(join(tmpdir(), "jansee-v4-upload-"));
       staging = uploadStagingDir;
@@ -109,24 +113,39 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
         const handle = await import("node:fs/promises"); const fileHandle = await handle.open(path, "r"); const head = Buffer.alloc(32); try { await fileHandle.read(head, 0, 32, 0); } finally { await fileHandle.close(); }
         const detected = detectFile(head); if (!detected) return reply.code(415).send({ error: { code: "UNSUPPORTED_FILE", message: "\u6587\u4ef6\u683c\u5f0f\u65e0\u6cd5\u8bc6\u522b\u6216\u6682\u4e0d\u652f\u6301" } });
         const limit = detected.mediaType === "image" ? IMAGE_LIMIT : VIDEO_LIMIT; if (info.size > limit) return reply.code(413).send({ error: { code: "FILE_TOO_LARGE", message: detected.mediaType === "image" ? "\u5355\u5f20\u56fe\u7247\u4e0d\u80fd\u8d85\u8fc7 20 MB" : "\u5355\u4e2a\u89c6\u9891\u4e0d\u80fd\u8d85\u8fc7 200 MB" } });
+        let width: number | null = null;
+        let height: number | null = null;
+        let durationMs: number | null = null;
+        let hasAudio: boolean | null = null;
         if (detected.mediaType === "image") {
           try {
             const metadata = await sharp(path, { limitInputPixels: MAX_IMAGE_PIXELS, sequentialRead: true }).metadata();
             if (!isImageMetadataWithinLimits(metadata)) {
               return reply.code(413).send({ error: { code: "IMAGE_PIXEL_LIMIT", message: "图片尺寸或总像素过大，单张图片最多支持 4000 万像素" } });
             }
+            width = Number(metadata.width);
+            height = Number(metadata.height);
           } catch {
             return reply.code(415).send({ error: { code: "INVALID_IMAGE", message: "图片文件损坏或格式无法安全解析" } });
           }
+        } else {
+          const media = await probeMediaAsync(path);
+          if (!Number.isFinite(media.durationSec) || media.durationSec <= 0) {
+            return reply.code(415).send({ error: { code: "INVALID_VIDEO", message: "视频时长无法由 FFmpeg 探测，文件可能已损坏" } });
+          }
+          width = media.width;
+          height = media.height;
+          durationMs = Math.round(media.durationSec * 1000);
+          hasAudio = media.hasAudio;
         }
         if (kind && kind !== detected.mediaType) return reply.code(400).send({ error: { code: "MIXED_MEDIA_TYPES", message: "\u4e00\u6b21\u4e0a\u4f20\u8bf7\u53ea\u9009\u62e9\u56fe\u7247\u6216\u89c6\u9891\u7d20\u6750" } }); kind = detected.mediaType;
         total += info.size; if (total > REQUEST_LIMIT) return reply.code(413).send({ error: { code: "REQUEST_TOO_LARGE", message: "\u672c\u6b21\u4e0a\u4f20\u603b\u5927\u5c0f\u4e0d\u80fd\u8d85\u8fc7 500 MB" } });
         const hash = createHash("sha256"); for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-        const id = randomUUID(); staged.push({ path, name: safeName(part.filename), size: info.size, detected, id, key: "users/" + user.id + "/" + id, sha256: hash.digest("hex") });
+        const id = randomUUID(); staged.push({ path, name: safeName(part.filename), size: info.size, detected, id, key: "users/" + user.id + "/" + id, sha256: hash.digest("hex"), width, height, durationMs, hasAudio });
       }
       if (!staged.length) return reply.code(400).send({ error: { code: "NO_FILES", message: "\u8bf7\u9009\u62e9\u9700\u8981\u4e0a\u4f20\u7684\u7d20\u6750" } });
       const expiresAt = new Date(Date.now() + ASSET_RETENTION_MS);
-      const records: AssetRecord[] = staged.map(x => ({ id: x.id, originalName: x.name, mediaType: x.detected.mediaType, mimeType: x.detected.mimeType, sizeBytes: x.size, sha256: x.sha256, storageKey: x.key, expiresAt }));
+      const records: AssetRecord[] = staged.map(x => ({ id: x.id, originalName: x.name, mediaType: x.detected.mediaType, mimeType: x.detected.mimeType, sizeBytes: x.size, sha256: x.sha256, storageKey: x.key, expiresAt, width: x.width, height: x.height, durationMs: x.durationMs, hasAudio: x.hasAudio }));
       const stored: string[] = [];
       try {
         for (const item of staged) {
@@ -197,6 +216,10 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
         mediaType: a.mediaType,
         mimeType: a.mimeType,
         sizeBytes: a.sizeBytes,
+        width: a.width ?? null,
+        height: a.height ?? null,
+        durationMs: a.durationMs ?? null,
+        hasAudio: a.hasAudio ?? null,
         status: a.status ?? "uploaded",
         createdAt: a.createdAt ? a.createdAt.toISOString() : new Date().toISOString(),
       })),

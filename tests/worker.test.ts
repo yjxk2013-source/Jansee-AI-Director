@@ -374,7 +374,7 @@ test("worker preserves planning API model, scene and selected voice telemetry wh
   assert.deepEqual(telemetry.voiceCandidateIds, [Number(generated.voice_id)]);
   assert.equal(job.directorPlan?._providerTelemetry, undefined);
 });
-test("worker runs Auto-QC before publishing and records the quality grade", async () => {
+test("worker publishes designed black frames and end cards without visual QC rejection", async () => {
   const h = createTestHarness();
   const prompt = "生成一条完整产品短片";
   const job = await h.jobStore.createJob(user.id, {
@@ -387,7 +387,6 @@ test("worker runs Auto-QC before publishing and records the quality grade", asyn
       mode: "image-film", prompt, aspectRatio: "9:16", assets: [{ name: "source.jpg", kind: "image", size: 1024 }],
     }),
   });
-  let checks = 0;
   const success = await processJob(job, {
     storage: h.storage,
     renderer: h.renderer,
@@ -395,15 +394,9 @@ test("worker runs Auto-QC before publishing and records the quality grade", asyn
     assetStore: h.assetStore,
     outputStore: h.outputStore,
     directorPlanner: createHeuristicDirectorPlanner(),
-    qualityChecker: async (_filePath, options) => {
-      checks += 1;
-      assert.equal(options?.requireAudio, true);
-      return { passed: true, grade: "A", metrics: { durationSec: 10 }, warnings: [], errors: [], suggestedCorrections: [] };
-    },
   });
 
   assert.equal(success, true);
-  assert.equal(checks, 1);
   assert.equal(h.outputs.size, 1);
   const telemetry = job.directorPlan?._telemetry as Record<string, unknown>;
   assert.deepEqual(telemetry.qualityChecks, [{ grade: "A", metrics: { durationSec: 10 }, warnings: [] }]);

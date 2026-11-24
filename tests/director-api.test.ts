@@ -277,9 +277,9 @@ test("director endpoint requires authentication when authStore is configured", a
   const authStore: AuthStore = {
     async createUser() { throw new Error("not implemented"); },
     async findUserByEmail() { return null; },
-    async createSession() {},
+    async createSession() { },
     async findSession() { return null; },
-    async revokeSession() {},
+    async revokeSession() { },
   };
   const app = buildApp({
     allowedOrigins: [], logLevel: "silent", production: false,
@@ -299,11 +299,11 @@ test("director endpoint resolves owned assets by assetIds and rejects foreign as
   const authStore: AuthStore = {
     async createUser() { throw new Error("not implemented"); },
     async findUserByEmail() { return null; },
-    async createSession() {},
+    async createSession() { },
     async findSession(hash) {
       return hash === createHash("sha256").update(token).digest("hex") ? { user, expiresAt: new Date(Date.now() + 60_000) } : null;
     },
-    async revokeSession() {},
+    async revokeSession() { },
   };
 
   const asset1Id = "11111111-1111-4111-8111-111111111111";
@@ -311,7 +311,7 @@ test("director endpoint resolves owned assets by assetIds and rejects foreign as
   const foreignAssetId = "99999999-9999-4999-8999-999999999999";
 
   const assetStore: AssetStore = {
-    async createAssets() {},
+    async createAssets() { },
     async findUserAssets(userId, assetIds) {
       if (userId !== "user-abc") return [];
       const owned = [
@@ -794,5 +794,23 @@ test("explicit creation scene selects isolated director routes under the Constit
   assert.match(online, /cut：硬切转场/);
   assert.match(online, /slide_down：下滑转场/);
   assert.match(online, /Constitution Director owns global rules/);
-  assert.doesNotMatch(online, /layout_id/);
+  assert.match(online, /layout_id/);
+});
+
+test("extractJsonFromLlmOutput resiliently extracts structured JSON across reasoning tags, prefixes and mild truncations", () => {
+  // 1. 干净 JSON
+  const clean = extractJsonFromLlmOutput('{"title": "测试"}');
+  assert.equal(clean.title, "测试");
+
+  // 2. 携带思考链标签 <think>...</think>
+  const withThink = extractJsonFromLlmOutput('<think>思考一番...</think>\n```json\n{"title": "思考后方案"}\n```');
+  assert.equal(withThink.title, "思考后方案");
+
+  // 3. 携带自然语言前缀和后缀（曾导致 position 5 语法崩溃的根因）
+  const withPrefix = extractJsonFromLlmOutput('好的，请查收成片方案：\n{"title": "老字号铜锅", "speed": 1.0}\n希望满意！');
+  assert.equal(withPrefix.title, "老字号铜锅");
+
+  // 4. 末尾缺少闭合大括号自动修补
+  const truncated = extractJsonFromLlmOutput('{"title": "修补闭合"');
+  assert.equal(truncated.title, "修补闭合");
 });

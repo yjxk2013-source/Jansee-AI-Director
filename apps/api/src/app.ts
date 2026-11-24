@@ -498,8 +498,19 @@ export function buildApp(config: AppConfig): FastifyInstance {
       if (!config.assetStore?.findUserAssets || !user) {
         return reply.code(400).send({ error: { code: "ASSET_STORE_UNAVAILABLE", message: "资产服务不可用", requestId: request.id } });
       }
-      const ownedAssets = await config.assetStore.findUserAssets(user.id, parsed.data.assetIds);
+      let ownedAssets = await config.assetStore.findUserAssets(user.id, parsed.data.assetIds);
       if (ownedAssets.length !== parsed.data.assetIds.length) {
+        for (let retry = 1; retry <= 3 && ownedAssets.length !== parsed.data.assetIds.length; retry += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 150 * retry));
+          ownedAssets = await config.assetStore.findUserAssets(user.id, parsed.data.assetIds);
+        }
+      }
+      if (ownedAssets.length !== parsed.data.assetIds.length) {
+        request.log.warn({
+          userId: user.id,
+          requestedIds: parsed.data.assetIds,
+          foundIds: ownedAssets.map((a) => a.id),
+        }, "findUserAssets count mismatch in director.plan");
         return reply.code(404).send({ error: { code: "ASSET_NOT_FOUND", message: "部分素材不存在或不属于当前账号", requestId: request.id } });
       }
       const kinds = new Set(ownedAssets.map((a) => a.mediaType));

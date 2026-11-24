@@ -18,6 +18,9 @@ import { AI_BADGE, aiBadgeFontFile } from './aiBadge.js';
  * 彻底禁止使用 msyhbd.ttc (粗黑体)
  */
 export function resolveObsidianFont(fontfileOrDir) {
+  if (typeof fontfileOrDir === 'string' && /\.(ttf|otf|ttc)$/i.test(fontfileOrDir) && fs.existsSync(fontfileOrDir)) {
+    return fontfileOrDir.replace(/\\/g, '/').replace(/:/g, '\\:');
+  }
   // 0. 项目 OFL 字体唯一真源，绝对优先——杜绝任何调用方传歪到系统字体
   const verifiedFallbacks = [
     path.resolve(process.cwd(), 'materials/fonts/noto-sans-sc/NotoSansSC_400Regular.ttf'),

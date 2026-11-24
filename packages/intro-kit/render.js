@@ -24,13 +24,21 @@ export const FONTS_ROOT = path.join(REPO_ROOT, 'materials/fonts');
  * @param {string} p.outPath 输出文件路径
  * @returns {string} outPath
  */
-export function renderIntroPng({ title, brandEn, site, note, idx, width = 1080, height = 1920, outPath }) {
+const FONT_CHOICES = Object.freeze({
+  'noto-sans-sc': { dir: 'noto-sans-sc', file: 'NotoSansSC_400Regular.ttf' },
+  'noto-serif-sc': { dir: 'noto-serif-sc', file: 'NotoSerifSC_400Regular.ttf' },
+  'ma-shan-zheng': { dir: 'ma-shan-zheng', file: 'MaShanZheng_400Regular.ttf' },
+  'zcool-xiaowei': { dir: 'zcool-xiaowei', file: 'ZCOOLXiaoWei_400Regular.ttf' },
+});
+
+export function renderIntroPng({ title, brandEn, site, note, idx, fontId, width = 1080, height = 1920, outPath }) {
   const W = Math.max(320, Math.round(Number(width) || 1080));
   const H = Math.max(240, Math.round(Number(height) || 1920));
 
   const svg = buildIntroSvg({ title, brandEn, site, note, idx, width: W, height: H });
 
-  const zhPath = path.join(FONTS_ROOT, 'noto-sans-sc', INTRO_FONTS.zhFile);
+  const selected = FONT_CHOICES[String(fontId || '').trim()] || FONT_CHOICES['noto-sans-sc'];
+  const zhPath = path.join(FONTS_ROOT, selected.dir, selected.file);
   const enPath = path.join(FONTS_ROOT, 'jost', INTRO_FONTS.enFile);
 
   const png = new Resvg(svg, {

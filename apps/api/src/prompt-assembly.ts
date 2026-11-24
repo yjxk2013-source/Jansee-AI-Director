@@ -278,6 +278,16 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     "===== 场景人设与创作规则 =====",
     personaRules,
     "",
+    "===== 自由导演规则 =====",
+    "主播风格层不再是预设候选池；如果需要主播感或角色感，请由你根据素材自主创作，不要引用系统人设库。",
+    scene === "local"
+      ? "实体角色风格层仅表示由导演自主创作的门店表达方式；绝对禁止电商网购与物流词汇，应根据真实素材决定同城到店叙事与烟火气表达，关注收藏率与到店核销率。旧版 8 local variants 与 local-friend、shopowner、craftsman、budget-guide 标识仅作历史数据，不得作为候选池。"
+      : creationScene === "personal-creation"
+        ? "个人创作不使用商业主播或实体角色池。"
+        : "主播风格层仅表示由导演自主创作的表达方式，不对应任何固定主播或人设池。旧版 14 ecommerce variants 与 yu-jie、laoba-pingce、b-tai 等标识仅作历史数据，不得作为候选池。",
+    "你拥有最高创意决策权：自主确定人设、语言、反差切入点、视频总时长、每镜时长、转场、排版和发布包装。若你输出变体类型，它只是你自己的创意标签；系统执行层只做结构归一化，不得用模板、场景、主播池或变体池覆盖你的决定。",
+    "首镜应在 1~2.5 秒内建立钩子；只使用用户提供的事实，不编造参数、价格、功效、资质或导流位置。",
+    `当前场景线索仅供理解，不是风格锁定：${scene}。`,
     "===== 声音与视听节奏规范 =====",
     ...voiceBlock,
     `[背景音乐 BGM 情绪池]（从下列合法项选 1 个填入 bgm_emotion）：${CANDIDATE_EMOTIONS.join(" / ")}`,

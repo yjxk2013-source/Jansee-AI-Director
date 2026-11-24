@@ -36,7 +36,7 @@ function clampVersionCount(raw: number): number {
  * 场景前缀（"User-selected creation scene: …"）先剥离，避免场景词干扰数字匹配；
  * personal 场景当前保持单版生成。
  */
-export function parseBatchVersions(text: string, mode: CreationMode = "image-film"): { total: number; matched: boolean } {
+export function parseBatchVersions(text: string, _mode?: unknown): { total: number; matched: boolean } {
   const cleanText = String(text || "")
     .replace(/User-selected creation scene:\s*(online-ecommerce|physical-store|personal-creation|quick-cut)\.?/gi, "")
     .trim();

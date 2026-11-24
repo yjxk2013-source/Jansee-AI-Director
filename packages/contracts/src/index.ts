@@ -5,6 +5,60 @@ export type CreationMode = z.infer<typeof CreationModeSchema>;
 export const AspectRatioSchema = z.enum(["9:16", "16:9", "1:1", "4:3"]);
 export type AspectRatio = z.infer<typeof AspectRatioSchema>;
 
+/**
+ * The only creative constraints exposed to the director are physical engine
+ * capabilities.  Keep this contract shared by API, workers and clients so a
+ * capability never exists in one surface only.
+ */
+export const EngineCapabilityRegistrySchema = z.object({
+  visualEffects: z.object({
+    motions: z.array(z.string().min(1)).min(1),
+    transitions: z.array(z.string().min(1)).min(1),
+    aspectRatios: z.array(AspectRatioSchema).min(1),
+    textOverlays: z.array(z.string().min(1)).min(1),
+    layouts: z.array(z.string().min(1)).min(1),
+    fonts: z.array(z.object({ id: z.string().min(1), label: z.string().min(1), license: z.string().min(1) })).min(1),
+    introTemplates: z.array(z.string().min(1)).min(1),
+    endingTemplates: z.array(z.string().min(1)).min(1),
+    subtitleStyles: z.array(z.string().min(1)).min(1),
+  }),
+  audioEffects: z.object({
+    voices: z.array(z.object({
+      id: z.string().min(1),
+      label: z.string().min(1),
+      gender: z.enum(["male", "female"]).optional(),
+      language: z.string().min(1).optional(),
+    })).min(1),
+    speechSpeedRange: z.tuple([z.number().min(0.85), z.number().max(1.25)]),
+    bgmEmotions: z.array(z.string().min(1)).min(1),
+    sidechainDucking: z.boolean(),
+  }),
+});
+export type EngineCapabilityRegistry = z.infer<typeof EngineCapabilityRegistrySchema>;
+
+export const ENGINE_VISUAL_CAPABILITIES = {
+  motions: ["zoom_in", "zoom_out", "pan_left", "pan_right", "static"],
+  transitions: ["fade", "wipe_left", "wipe_right", "zoom_in", "cut"],
+  aspectRatios: ["9:16", "16:9", "1:1", "4:3"],
+  textOverlays: ["main_hook_title", "bullet_point", "subtitles"],
+  layouts: ["layout_t1", "layout_t2", "layout_t3", "layout_t4", "layout_t5"],
+  fonts: [
+    { id: "noto-sans-sc", label: "思源黑体", license: "OFL" },
+    { id: "noto-serif-sc", label: "思源宋体", license: "OFL" },
+    { id: "playfair-display", label: "Playfair Display", license: "OFL" },
+    { id: "jost", label: "Jost", license: "OFL" },
+  ],
+  introTemplates: ["cinematic-title", "minimal-brand", "none"],
+  endingTemplates: ["brand-cta", "quiet-close", "none"],
+  subtitleStyles: ["obsidian-hairline", "minimal-white", "editorial-serif"],
+} as const;
+
+export const ENGINE_BGM_EMOTIONS = [
+  "exciting_fast", "suspenseful_hook", "emotional_warm", "tech_electronic",
+  "warm", "relaxed", "fresh", "cozy", "playful", "energetic",
+  "calm_narrative", "inspirational", "tech_future", "luxury",
+] as const;
+
 export const CreateDirectorRequestSchema = z.object({
   mode: CreationModeSchema,
   prompt: z.string().trim().min(1).max(2_000),

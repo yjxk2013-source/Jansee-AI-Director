@@ -435,8 +435,8 @@ export function buildFilmFilterGraph({ plan, images, hasCta, audio, overlays = {
     /* 短镜（< 2 倍转场时长）容不下叠化或滑动，强制降级成 40ms 近似硬切 */
     const isCut = prevTransition === 'cut' || timeline[i - 1].durationSec < xf * 2;
     const dur = isCut ? 0.04 : xf;
-    /* slidedown 不是 slideup：后者在 ffmpeg 6.1.1 gyan 构建必崩（见 TRANSITIONS 注释） */
-    const trans = isCut ? 'fade' : 'slidedown';
+    /* 宪法第 1 条第 4 点：相邻分镜必须有叠画过渡（cross-dissolve），绝对禁止硬切与机械滑屏 */
+    const trans = 'fade';
     const out = i === N - 1 ? 'imgTrack' : `imgMix${i}`;
     proto.push(`[${current}][img${i}]xfade=transition=${trans}:duration=${dur}:offset=${acc.toFixed(3)}[${out}]`);
     current = out;
