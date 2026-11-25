@@ -1,4 +1,4 @@
-type CreationScene = "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
+type CreationScene = "online-ecommerce" | "physical-store" | "personal-creation";
 
 interface ScenePickerProps {
   creationScene: CreationScene;

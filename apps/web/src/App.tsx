@@ -58,7 +58,7 @@ function ClientApp() {
   );
   const [activePlayingVideoId, setActivePlayingVideoId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut">("online-ecommerce");
+  const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation">("online-ecommerce");
   const activePlaceholder =
     creationScene === "online-ecommerce"
       ? "请描述你的产品是什么、有什么卖点（例如：防晒霜，清爽不油腻）…"

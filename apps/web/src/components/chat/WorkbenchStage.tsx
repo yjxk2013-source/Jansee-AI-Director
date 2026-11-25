@@ -7,7 +7,7 @@ interface WorkbenchStageProps {
   chatStageRef: RefObject<HTMLElement | null>;
   isEmpty: boolean;
   messages: ChatMessage[];
-  creationScene: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
+  creationScene: "online-ecommerce" | "physical-store" | "personal-creation";
   activePlayingVideoId: string | null;
   setActivePlayingVideoId: (id: string | null | ((curr: string | null) => string | null)) => void;
   onRestoreDraft: (text: string) => void;

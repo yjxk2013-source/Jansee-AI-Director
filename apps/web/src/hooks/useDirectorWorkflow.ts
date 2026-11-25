@@ -24,7 +24,7 @@ export interface UseDirectorWorkflowOptions {
   setDraft: React.Dispatch<React.SetStateAction<string>>;
   files: File[];
   setFiles: React.Dispatch<React.SetStateAction<File[]>>;
-  creationScene: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
+  creationScene: "online-ecommerce" | "physical-store" | "personal-creation";
   isAnyFileUploading: boolean;
   isGuestViewer: boolean;
   authUser: AuthUser | null;
@@ -178,8 +178,8 @@ export function useDirectorWorkflow(options: UseDirectorWorkflowOptions) {
     if (textareaRef.current) textareaRef.current.style.height = "auto";
     setIsDirectorThinking(false);
 
-    const isPureCut = submittingScene === "quick-cut";
-    const isFreeScene = submittingScene === "personal-creation" || submittingScene === "quick-cut";
+    const isPureCut = false;
+    const isFreeScene = submittingScene === "personal-creation";
     let intermediateFinished = isPureCut;
     const intermediateTimer1 = isPureCut ? 0 : window.setTimeout(() => {
       if (intermediateFinished) return;

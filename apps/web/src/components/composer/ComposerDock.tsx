@@ -14,8 +14,8 @@ import { ScenePicker } from "./ScenePicker.js";
 import { fileKey, mediaKind } from "../../utils/clientPlatform.js";
 
 interface ComposerDockProps {
-  creationScene: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
-  setCreationScene: Dispatch<SetStateAction<"online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut">>;
+  creationScene: "online-ecommerce" | "physical-store" | "personal-creation";
+  setCreationScene: Dispatch<SetStateAction<"online-ecommerce" | "physical-store" | "personal-creation">>;
   guestTip: string;
   isGuestViewer: boolean;
   guideGuestToRegister: (sceneName: string) => void;

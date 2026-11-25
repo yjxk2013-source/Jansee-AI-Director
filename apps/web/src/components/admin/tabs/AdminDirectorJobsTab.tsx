@@ -67,7 +67,6 @@ export function AdminDirectorJobsTab({
             { value: "online-ecommerce", label: "线上电商" },
             { value: "physical-store", label: "线下商家" },
             { value: "personal-creation", label: "个人创作" },
-            { value: "quick-cut", label: "一句话剪辑" },
           ].map((scene) => (
             <button
               key={scene.value}
