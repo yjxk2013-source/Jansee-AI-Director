@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { UserAnalyticsData, SiteAnalyticsData } from "../../../types/admin";
 
 interface AdminUsersTabProps {
@@ -37,6 +38,7 @@ export function AdminUsersTab({
   maxProvinceUsers,
   openCreditAdjustment,
 }: AdminUsersTabProps) {
+  const [userPage, setUserPage] = useState(1);
   return (
     <div className="admin-users-viewport">
       <section className="admin-users-hero">
@@ -120,12 +122,18 @@ export function AdminUsersTab({
               </tr>
             </thead>
             <tbody>
-              {loading ? (
-                <tr><td colSpan={9} className="admin-users-empty">正在加载名册…</td></tr>
-              ) : visibleUsers.length === 0 ? (
-                <tr><td colSpan={9} className="admin-users-empty">暂无匹配用户</td></tr>
-              ) : (
-                visibleUsers.map((user) => (
+              {(() => {
+                const pageSize = 8;
+                const totalPages = Math.max(1, Math.ceil(visibleUsers.length / pageSize));
+                const currentPage = Math.min(userPage, totalPages);
+                const pagedUsers = visibleUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+                if (loading) {
+                  return <tr><td colSpan={9} className="admin-users-empty">正在加载名册…</td></tr>;
+                }
+                if (pagedUsers.length === 0) {
+                  return <tr><td colSpan={9} className="admin-users-empty">暂无匹配用户</td></tr>;
+                }
+                return pagedUsers.map((user) => (
                   <tr key={user.id}>
                     <td><strong>{user.displayName}</strong></td>
                     <td>{user.contact}</td>
@@ -137,10 +145,36 @@ export function AdminUsersTab({
                     <td><span className={`admin-user-status ${user.status === "active" ? "is-active" : "is-paused"}`}>{user.status === "active" ? "正常" : user.status}</span></td>
                     <td><button type="button" className="admin-user-credit-btn" onClick={() => openCreditAdjustment(user)}>调整积分</button></td>
                   </tr>
-                ))
-              )}
+                ));
+              })()}
             </tbody>
           </table>
+          {visibleUsers.length > 8 && (() => {
+            const pageSize = 8;
+            const totalPages = Math.max(1, Math.ceil(visibleUsers.length / pageSize));
+            const currentPage = Math.min(userPage, totalPages);
+            return (
+              <div className="director-pagination">
+                <button
+                  type="button"
+                  className="admin-user-credit-btn director-page-btn"
+                  disabled={currentPage <= 1}
+                  onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                >
+                  上一页
+                </button>
+                <span className="director-page-info">共 {visibleUsers.length} 条记录 · 第 {currentPage} / {totalPages} 页</span>
+                <button
+                  type="button"
+                  className="admin-user-credit-btn director-page-btn"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setUserPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  下一页
+                </button>
+              </div>
+            );
+          })()}
           {userAnalytics && userAnalytics.users.length < userAnalytics.total && (
             <button
               type="button"
