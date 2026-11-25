@@ -29,6 +29,7 @@ export type { DirectorJobInsight, AdminOverviewStats };
 export interface AdminRoutesOptions {
   authStore: AuthStore;
   pool?: Pool | undefined;
+  storage?: { getSignedDownloadUrl?(key: string, options?: { expiresInSeconds?: number; inline?: boolean }): Promise<string | null> } | undefined;
   billingStore?: BillingStore | undefined;
   paymentProvider?: {
     configured: boolean;
@@ -383,11 +384,15 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOp
     if (!options.pool) return reply.code(503).send({ error: { code: "DB_UNAVAILABLE", message: "数据库未连接" } });
     const { jobId } = request.params as { jobId: string };
     const result = await options.pool.query(
-      "SELECT id FROM generated_outputs WHERE job_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+      "SELECT id, storage_key FROM generated_outputs WHERE job_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
       [jobId],
     );
-    const outputId = result.rows[0]?.id as string | undefined;
-    if (!outputId) return reply.code(404).send({ error: { code: "OUTPUT_NOT_FOUND", message: "未找到该任务的成片文件或已过期清理" } });
-    return reply.redirect(`/api/v1/outputs/${encodeURIComponent(outputId)}/file`);
+    const row = result.rows[0] as { id?: string; storage_key?: string } | undefined;
+    if (!row?.id) return reply.code(404).send({ error: { code: "OUTPUT_NOT_FOUND", message: "未找到该任务的成片文件或已过期清理" } });
+    if (row.storage_key && options.storage?.getSignedDownloadUrl) {
+      const signedUrl = await options.storage.getSignedDownloadUrl(row.storage_key, { inline: true, expiresInSeconds: 1800 });
+      if (signedUrl) return reply.redirect(signedUrl);
+    }
+    return reply.redirect(`/api/v1/outputs/${encodeURIComponent(row.id)}/file`);
   });
 }
