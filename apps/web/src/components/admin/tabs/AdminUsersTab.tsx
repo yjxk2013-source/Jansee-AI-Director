@@ -68,7 +68,7 @@ export function AdminUsersTab({
           <article><span>真实浏览 PV</span><strong>{siteAnalytics ? siteAnalytics.summary.pv.toLocaleString("zh-CN") : "—"}</strong><small>通过 V2 访客过滤后的页面浏览</small></article>
           <article><span>真实访客 UV</span><strong>{siteAnalytics ? siteAnalytics.summary.uv.toLocaleString("zh-CN") : "—"}</strong><small>按匿名访客标识去重</small></article>
           <article><span>日均 PV</span><strong>{siteAnalytics?.summary.days ? Math.round(siteAnalytics.summary.pv / siteAnalytics.summary.days).toLocaleString("zh-CN") : "—"}</strong><small>按已导入的统计日期计算</small></article>
-          <article><span>访问来源</span><strong>{siteAnalytics ? Object.keys(siteAnalytics.dimensions.sources).length : "—"}</strong><small>搜索引擎、外部网站及直接访问</small></article>
+          <article><span>今日真实访客</span><strong>{(() => { const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" }); const item = (siteAnalytics as { daily?: Array<{ day?: string; uv?: number }> } | null)?.daily?.find((d) => String(d.day || "").startsWith(today)); return siteAnalytics ? Number(item?.uv || 0).toLocaleString("zh-CN") : "—"; })()}</strong><small>{(() => { const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" }); const item = (siteAnalytics as { daily?: Array<{ day?: string; pv?: number }> } | null)?.daily?.find((d) => String(d.day || "").startsWith(today)); return siteAnalytics ? `今日浏览 PV ${Number(item?.pv || 0).toLocaleString("zh-CN")}` : "今日实时统计"; })()}</small></article>
         </div>
         <div className="admin-region-list">
           <div className="admin-user-card-heading"><div><span className="admin-eyebrow">TRAFFIC SOURCES</span><h3>访客从哪里来</h3></div></div>
