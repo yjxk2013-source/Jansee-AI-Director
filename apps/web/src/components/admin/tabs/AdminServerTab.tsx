@@ -60,7 +60,14 @@ export function AdminServerTab({
                   <small>{serverHealth ? `${serverHealth.host.platform} · ${serverHealth.host.architecture} · ${serverHealth.host.hostname}` : "主机信息"}</small>
                 </article>
                 <article className="admin-server-metric">
-                  <span>{serverHealth?.mediaStorage?.driver === "cos" ? "腾讯云 COS 占用" : "媒体存储占用"}</span>
+                  <span style={{ display: "flex", justifyContent: "space-between" }}>
+                    {serverHealth?.mediaStorage?.driver === "cos" ? "腾讯云 COS 占用" : "媒体存储占用"}
+                    {serverHealth?.mediaStorage?.driver === "cos" && (
+                      <small style={{ color: "#4ade80" }}>
+                        剩余 {Math.max(0, 100 - serverHealth.mediaStorage.totalBytes / 1024 ** 3).toFixed(1)} GB
+                      </small>
+                    )}
+                  </span>
                   <strong>
                     {serverHealth?.mediaStorage
                       ? serverHealth.mediaStorage.totalBytes >= 1024 ** 3
@@ -68,9 +75,36 @@ export function AdminServerTab({
                         : `${(serverHealth.mediaStorage.totalBytes / 1024 ** 2).toFixed(1)} MB`
                       : "—"}
                   </strong>
-                  <div className="admin-server-meter">
-                    <i style={{ width: serverHealth?.mediaStorage ? "100%" : "0%", background: "#39a68b" }} />
-                  </div>
+                  {serverHealth?.mediaStorage?.driver === "cos" ? (() => {
+                    const totalGb = 100;
+                    const usedGb = serverHealth.mediaStorage.totalBytes / 1024 ** 3;
+                    const remainingGb = Math.max(0, totalGb - usedGb);
+                    const usedPercent = Math.min(100, Math.round((usedGb / totalGb) * 100));
+                    return (
+                      <div style={{ marginTop: "8px", marginBottom: "4px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--admin-muted, #8e8e93)", marginBottom: "4px" }}>
+                          <span>100GB 存储包</span>
+                          <span>已用 {usedPercent}%</span>
+                        </div>
+                        <div className="admin-server-meter" style={{ height: "6px", borderRadius: "3px", background: "rgba(255,255,255,0.08)" }}>
+                          <i
+                            style={{
+                              width: `${Math.max(1, usedPercent)}%`,
+                              background: usedPercent > 80 ? "#f87171" : "#39a68b",
+                              borderRadius: "3px",
+                            }}
+                          />
+                        </div>
+                        <div style={{ fontSize: "10px", color: "var(--admin-muted, #8e8e93)", marginTop: "4px" }}>
+                          已用 {usedGb.toFixed(2)} GB · 剩 {remainingGb.toFixed(2)} GB
+                        </div>
+                      </div>
+                    );
+                  })() : (
+                    <div className="admin-server-meter">
+                      <i style={{ width: serverHealth?.mediaStorage ? "100%" : "0%", background: "#39a68b" }} />
+                    </div>
+                  )}
                   <small>
                     {serverHealth?.mediaStorage
                       ? `${serverHealth.mediaStorage.activeOutputsCount} 个成片 (${(serverHealth.mediaStorage.activeOutputsBytes / 1024 ** 2).toFixed(1)} MB) · ${serverHealth.mediaStorage.activeAssetsCount} 个素材 · ${serverHealth.mediaStorage.driver === "cos" ? (serverHealth.mediaStorage.bucket || "COS 已连接") : "本地存储"}`
