@@ -29,7 +29,7 @@ export type { DirectorJobInsight, AdminOverviewStats };
 export interface AdminRoutesOptions {
   authStore: AuthStore;
   pool?: Pool | undefined;
-  storage?: { createSignedUrl?(key: string, options?: { ttlSeconds?: number; downloadFilename?: string }): string | null | undefined } | undefined;
+  storage?: { createSignedUrl?(key: string, options?: { ttlSeconds?: number; downloadFilename?: string }): Promise<string> | string | null | undefined } | undefined;
   billingStore?: BillingStore | undefined;
   paymentProvider?: {
     configured: boolean;
@@ -390,7 +390,7 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOp
     const row = result.rows[0] as { id?: string; storage_key?: string } | undefined;
     if (!row?.id) return reply.code(404).send({ error: { code: "OUTPUT_NOT_FOUND", message: "未找到该任务的成片文件或已过期清理" } });
     if (row.storage_key && options.storage?.createSignedUrl) {
-      const signedUrl = options.storage.createSignedUrl(row.storage_key, { ttlSeconds: 1800 });
+      const signedUrl = await options.storage.createSignedUrl(row.storage_key, { ttlSeconds: 1800 });
       if (signedUrl) return reply.redirect(signedUrl);
     }
     return reply.redirect(`/api/v1/outputs/${encodeURIComponent(row.id)}/file`);
