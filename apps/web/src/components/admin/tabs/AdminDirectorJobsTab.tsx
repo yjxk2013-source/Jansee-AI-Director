@@ -27,6 +27,7 @@ export function AdminDirectorJobsTab({
   handleCompensate,
 }: AdminDirectorJobsTabProps) {
   const [page, setPage] = useState(1);
+  const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const pageSize = 8;
 
   const totalPages = Math.max(1, Math.ceil(filteredJobs.length / pageSize));
@@ -103,6 +104,15 @@ export function AdminDirectorJobsTab({
                   <span>交付耗时</span>
                   <strong>{job.e2eDurationMs > 0 ? (job.e2eDurationMs / 1000).toFixed(1) + "s" : "\u2014"}</strong>
                 </div>
+                {job.status === "completed" && (
+                  <button
+                    type="button"
+                    className="admin-user-credit-btn"
+                    onClick={() => setPreviewJobId(job.jobId)}
+                  >
+                    预览成片
+                  </button>
+                )}
                 {job.status === "failed" && (
                   <button
                     className="compensate-btn"
@@ -137,6 +147,31 @@ export function AdminDirectorJobsTab({
           >
             下一页
           </button>
+        </div>
+      )}
+      {previewJobId && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPreviewJobId(null)}
+          style={{ position: "fixed", inset: 0, zIndex: 1200, background: "rgba(0,0,0,0.78)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: "#14161a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 14, padding: 16, maxWidth: 460, width: "100%", display: "flex", flexDirection: "column", gap: 12 }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ fontSize: 14, color: "#eef2f6" }}>成片预览 · {previewJobId.slice(0, 8)}</strong>
+              <button type="button" className="admin-user-credit-btn" onClick={() => setPreviewJobId(null)}>关闭</button>
+            </div>
+            <video
+              src={`/api/v1/admin/jobs/${encodeURIComponent(previewJobId)}/preview`}
+              controls
+              autoPlay
+              playsInline
+              style={{ width: "100%", maxHeight: "70vh", borderRadius: 8, background: "#000" }}
+            />
+          </div>
         </div>
       )}
     </div>

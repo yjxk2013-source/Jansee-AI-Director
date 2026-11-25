@@ -376,4 +376,18 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOp
     if (res.code === "FAILED") return reply.code(503).send({ error: { code: "REFUND_RECORD_FAILED", message: "退款登记失败，未确认写入，请刷新账务后重试" } });
     return reply.send({ success: true, orderId, refundRecordId: res.refundRecordId, refundedAmountYuan: res.refundedAmountYuan, remainingRevenueYuan: res.remainingRevenueYuan, orderStatus: res.orderStatus });
   });
+
+  app.get("/api/v1/admin/jobs/:jobId/preview", async (request, reply) => {
+    const operator = await verifyAdminAuth(request, reply);
+    if (!operator) return;
+    if (!options.pool) return reply.code(503).send({ error: { code: "DB_UNAVAILABLE", message: "数据库未连接" } });
+    const { jobId } = request.params as { jobId: string };
+    const result = await options.pool.query(
+      "SELECT id FROM generated_outputs WHERE job_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+      [jobId],
+    );
+    const outputId = result.rows[0]?.id as string | undefined;
+    if (!outputId) return reply.code(404).send({ error: { code: "OUTPUT_NOT_FOUND", message: "未找到该任务的成片文件或已过期清理" } });
+    return reply.redirect(`/api/v1/outputs/${encodeURIComponent(outputId)}/file`);
+  });
 }
