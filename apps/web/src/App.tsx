@@ -59,7 +59,12 @@ function ClientApp() {
   const [activePlayingVideoId, setActivePlayingVideoId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut">("online-ecommerce");
-  const activePlaceholder = "输入创作需求或想法...";
+  const activePlaceholder =
+    creationScene === "online-ecommerce"
+      ? "请描述你的产品是什么、有什么卖点（例如：防晒霜，清爽不油腻）…"
+      : creationScene === "physical-store"
+        ? "请告诉我们你是什么店、在什么位置、主打什么特色或活动…"
+        : "请描述你想拍什么内容、想表达什么故事或情绪…";
 
   const [guestTip, setGuestTip] = useTimedNotice();
   const [fileError, setFileError] = useTimedNotice();
