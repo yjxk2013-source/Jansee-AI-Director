@@ -127,7 +127,7 @@ function useRevealCount(total: number, hasPlan: boolean, status: string | undefi
       const elapsed = Date.now() - (startedAtRef.current ?? Date.now());
       const timeReveal = revealFromTime(total, elapsed, reduced);
       const progressReveal = revealFromProgress(total, hasPlan, currentStatus, progressRef.current);
-      setRevealed(Math.min(total, Math.max(timeReveal, progressReveal)));
+      setRevealed((prev) => Math.max(prev, Math.min(total, Math.max(timeReveal, progressReveal))));
     };
     tick();
     const timer = window.setInterval(tick, 500);
