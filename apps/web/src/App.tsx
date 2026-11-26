@@ -59,12 +59,36 @@ function ClientApp() {
   const [activePlayingVideoId, setActivePlayingVideoId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [creationScene, setCreationScene] = useState<"online-ecommerce" | "physical-store" | "personal-creation">("online-ecommerce");
-  const activePlaceholder =
-    creationScene === "online-ecommerce"
-      ? "请描述你的产品是什么、有什么卖点（例如：防晒霜，清爽不油腻）…"
-      : creationScene === "physical-store"
-        ? "请告诉我们你是什么店、在什么位置、主打什么特色或活动…"
-        : "请描述你想拍什么内容、想表达什么故事或情绪…";
+  const [placeholderTick, setPlaceholderTick] = useState(0);
+  useEffect(() => {
+    if (draft.trim().length > 0) return;
+    const timer = window.setInterval(() => {
+      if (document.activeElement?.id !== "director-message") {
+        setPlaceholderTick((t) => t + 1);
+      }
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [draft]);
+
+  const SCENE_PLACEHOLDERS: Record<"online-ecommerce" | "physical-store" | "personal-creation", string[]> = {
+    "online-ecommerce": [
+      "请描述你的产品和卖点，如：这款防晒霜清爽不油腻、防水防汗，适合夏天通勤，价格实惠…",
+      "请写明商品名称与核心优势，如：四川手工红糖糍粑，外酥里糯、独立小包装，追剧解馋必备…",
+      "请告诉我们产品亮点与适用人群，如：无线便携榨汁杯，30秒鲜榨、一冲即净，上班族健身党都在用…",
+    ],
+    "physical-store": [
+      "请写明店名、位置和特色，如：成都春熙路老火锅，锅底香辣不燥、毛肚脆嫩，周末双人餐很划算…",
+      "请介绍你的门店与招牌项目，如：高新区纯手绘美甲工作室，款式显白耐看、无隐形消费，欢迎预约…",
+      "请描述店铺位置与优惠活动，如：武侯区社区现烤面包房，每天新鲜出炉、低糖健康，到店买一送一…",
+    ],
+    "personal-creation": [
+      "请描述你想拍的内容或情绪，如：记录周末去川西露营的治愈vlog，想要轻松温暖的节奏…",
+      "请告诉我们故事主题与风格，如：分享租房改造的极简小技巧，节奏轻快干货满满…",
+      "请描述画面主题与表达重点，如：探店偶遇的宝藏咖啡馆，阳光和拉花都很治愈，配轻柔旁白…",
+    ],
+  };
+  const activePool = SCENE_PLACEHOLDERS[creationScene] ?? SCENE_PLACEHOLDERS["online-ecommerce"];
+  const activePlaceholder = activePool[placeholderTick % activePool.length] ?? "";
 
   const [guestTip, setGuestTip] = useTimedNotice();
   const [fileError, setFileError] = useTimedNotice();

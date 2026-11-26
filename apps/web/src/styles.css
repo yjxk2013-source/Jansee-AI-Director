@@ -13521,3 +13521,9 @@ body,
     font-size: 13px;
   }
 }
+
+#director-message.composer-textarea:placeholder-shown:not(:focus)::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
