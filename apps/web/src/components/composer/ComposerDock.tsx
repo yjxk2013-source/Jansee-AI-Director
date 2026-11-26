@@ -316,6 +316,16 @@ export function ComposerDock({
             placeholder={activePlaceholder}
             value={draft}
             maxLength={2000}
+            onFocus={(event) => {
+              if (!draft.trim()) {
+                event.currentTarget.style.height = "4.6em";
+              }
+            }}
+            onBlur={(event) => {
+              if (!draft.trim()) {
+                event.currentTarget.style.height = "auto";
+              }
+            }}
             onChange={(event) => {
               setDraft(event.target.value);
               event.currentTarget.style.height = "auto";
