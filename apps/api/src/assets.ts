@@ -368,6 +368,9 @@ export function registerAssetRoutes(app: FastifyInstance, options: UploadOptions
     }
     const user = await authenticatedUser(request, options.authStore);
     if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED" } });
+    if (typeof request.headers.origin !== "string" || !options.allowedOrigins.includes(request.headers.origin)) {
+      return reply.code(403).send({ error: { code: "ORIGIN_NOT_ALLOWED" } });
+    }
     const { id } = request.params as { id: string };
     if (!ASSET_ID_RE.test(id)) {
       return reply.code(400).send({ error: { code: "INVALID_ASSET_ID", message: "素材 ID 格式无效" } });

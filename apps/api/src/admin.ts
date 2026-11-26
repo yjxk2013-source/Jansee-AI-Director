@@ -330,6 +330,7 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOp
   app.post("/api/v1/admin/jobs/:jobId/compensate", async (request, reply) => {
     const operator = await verifyAdminAuth(request, reply);
     if (!operator) return;
+    if (!requireAdminOrigin(request, reply)) return;
     if (!options.pool || !options.billingStore) {
       return reply.code(503).send({ error: { code: "COMPENSATION_NOT_CONFIGURED", message: "积分账本尚未接入持久化存储，当前不能安全执行人工补偿" } });
     }
@@ -383,6 +384,9 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOp
     if (!operator) return;
     if (!options.pool) return reply.code(503).send({ error: { code: "DB_UNAVAILABLE", message: "数据库未连接" } });
     const { jobId } = request.params as { jobId: string };
+    if (!validUuid(jobId)) {
+      return reply.code(400).send({ error: { code: "INVALID_JOB_ID", message: "任务 ID 格式无效" } });
+    }
     const result = await options.pool.query(
       "SELECT id, storage_key FROM generated_outputs WHERE job_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
       [jobId],
