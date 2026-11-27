@@ -10,9 +10,9 @@ const SELF_IP_PREFIXES = String(process.env.JX_ANALYTICS_SELF_IPS || "117.174.,1
   .split(",").map((value) => value.trim()).filter(Boolean);
 const VISIT_SCHEMA = z.object({
   visitorId: z.string().regex(/^[a-zA-Z0-9_-]{16,80}$/),
-  path: z.string().max(512).optional(),
-  referrer: z.string().max(2048).optional(),
-  utmSource: z.string().max(100).optional(),
+  path: z.string().max(512).nullable().optional(),
+  referrer: z.string().max(2048).nullable().optional(),
+  utmSource: z.string().max(100).nullable().optional(),
   verifiedBy: z.enum(["mousemove", "scroll", "touch", "click", "keydown", "dwell_4s", "interval"]),
   dwellMs: z.number().int().min(0).max(60000).optional(),
   event: z.enum(["pageview", "heartbeat"]).optional(),
