@@ -71,7 +71,22 @@ export function WorkbenchStage({
                 bestByJobId.set(m.jobId, { idx, score });
               }
             });
-            return messages.filter((m, idx) => !m.jobId || bestByJobId.get(m.jobId)?.idx === idx);
+            const nowMs = Date.now();
+            const STALE_DEVELOPING_MS = 10 * 60 * 1000;
+            const extractCreatedMs = (id: string): number | null => {
+              const prefix = Number(id.split("-")[0]);
+              return Number.isFinite(prefix) && prefix > 1_600_000_000_000 ? prefix : null;
+            };
+            const isStaleZombieCard = (m: typeof messages[number]) => {
+              if (m.jobWorkId || m.jobStatus === "completed" || m.jobStatus === "failed") return false;
+              const isDeveloping = Boolean(m.isWorkbench || m.jobId || m.jobStatus);
+              if (!isDeveloping) return false;
+              const createdMs = extractCreatedMs(m.id);
+              return createdMs !== null && nowMs - createdMs > STALE_DEVELOPING_MS;
+            };
+            return messages.filter((m, idx) =>
+              (!m.jobId || bestByJobId.get(m.jobId)?.idx === idx) && !isStaleZombieCard(m),
+            );
           })().map((message) => {
             const hasWorkbenchContent = Boolean(
               message.isWorkbench ||
