@@ -144,6 +144,7 @@ function useDarkroomDevelopingState(
   settled: boolean,
 ): { progress: number; opacity: number; label: string } {
   const startedAtRef = useRef<number | null>(null);
+  const maxProgressRef = useRef<number>(0);
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -162,10 +163,20 @@ function useDarkroomDevelopingState(
     return () => window.clearInterval(timer);
   }, [settled]);
 
-  return useMemo(
-    () => calculateDarkroomDeveloping(elapsed, progress, settled, status),
-    [elapsed, progress, settled, status],
-  );
+  return useMemo(() => {
+    const raw = calculateDarkroomDeveloping(elapsed, progress, settled, status);
+    if (settled || status === "completed") {
+      maxProgressRef.current = 100;
+      return raw;
+    }
+    const monotonicProgress = Math.max(maxProgressRef.current, raw.progress);
+    maxProgressRef.current = monotonicProgress;
+    return {
+      ...raw,
+      progress: monotonicProgress,
+      opacity: Math.max(raw.opacity, monotonicProgress / 100),
+    };
+  }, [elapsed, progress, settled, status]);
 }
 
 /** 单镜台词：未揭示时保持“构思中”占位；制作中揭示后逐字打出；已成片直接全显，杜绝无效定时器与重排。 */

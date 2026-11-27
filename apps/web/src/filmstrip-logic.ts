@@ -129,7 +129,7 @@ export function revealFromTime(total: number, elapsedMs: number, reducedMotion: 
  */
 export function calculateDarkroomDeveloping(
   elapsedMs: number,
-  _realProgress: number,
+  realProgress: number,
   settled: boolean,
   status?: string,
 ): {
@@ -164,9 +164,10 @@ export function calculateDarkroomDeveloping(
     timeProgress = 95;
   }
 
-  const effectiveProgress = Math.min(95, Math.max(0, timeProgress));
-  // 透明度与进度严格 0~1.0 物理同步
-  const opacity = Math.max(0, Math.min(1.0, effectiveProgress / 100));
+  const safeReal = Number.isFinite(realProgress) ? Math.max(0, Math.min(95, realProgress)) : 0;
+  const effectiveProgress = Math.min(95, Math.max(0, timeProgress, safeReal));
+  // 透明度与进度同步，最低 0.15 保持暗房底片微光可见，避免 0% 时纯黑屏
+  const opacity = Math.max(0.15, Math.min(1.0, effectiveProgress / 100));
 
   let label = `暗房多轨显影中 (${Math.round(effectiveProgress)}%)`;
   if (status === "queued" && effectiveProgress <= 10) {
