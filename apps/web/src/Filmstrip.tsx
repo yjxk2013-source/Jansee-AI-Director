@@ -137,46 +137,43 @@ function useRevealCount(total: number, hasPlan: boolean, status: string | undefi
   return revealed;
 }
 
-/** 暗房 35 秒平滑显影 Hook：双轨平滑推进 + 软着陆质检定影态 */
+const darkroomStartTimes = new Map<string, number>();
+
+/** 暗房 60 秒平滑显影 Hook：按任务/消息 ID 持久化起始时间，组件重建绝不归零 */
 function useDarkroomDevelopingState(
+  key: string,
   status: string | undefined,
   progress: number,
   settled: boolean,
 ): { progress: number; opacity: number; label: string } {
-  const startedAtRef = useRef<number | null>(null);
-  const maxProgressRef = useRef<number>(0);
-  const [elapsed, setElapsed] = useState(0);
+  const [elapsed, setElapsed] = useState(() => {
+    if (settled) return 60_000;
+    const start = darkroomStartTimes.get(key);
+    return start ? Math.max(0, Date.now() - start) : 0;
+  });
 
   useEffect(() => {
     if (settled) {
-      startedAtRef.current = null;
+      darkroomStartTimes.delete(key);
       return;
     }
-    if (startedAtRef.current === null) {
-      startedAtRef.current = Date.now();
+    let start = darkroomStartTimes.get(key);
+    if (!start) {
+      start = Date.now();
+      darkroomStartTimes.set(key, start);
     }
+    setElapsed(Math.max(0, Date.now() - start));
     const timer = window.setInterval(() => {
-      if (startedAtRef.current !== null) {
-        setElapsed(Date.now() - startedAtRef.current);
-      }
+      const currentStart = darkroomStartTimes.get(key) ?? Date.now();
+      setElapsed(Math.max(0, Date.now() - currentStart));
     }, 250);
     return () => window.clearInterval(timer);
-  }, [settled]);
+  }, [key, settled]);
 
-  return useMemo(() => {
-    const raw = calculateDarkroomDeveloping(elapsed, progress, settled, status);
-    if (settled || status === "completed") {
-      maxProgressRef.current = 100;
-      return raw;
-    }
-    const monotonicProgress = Math.max(maxProgressRef.current, raw.progress);
-    maxProgressRef.current = monotonicProgress;
-    return {
-      ...raw,
-      progress: monotonicProgress,
-      opacity: Math.max(raw.opacity, monotonicProgress / 100),
-    };
-  }, [elapsed, progress, settled, status]);
+  return useMemo(
+    () => calculateDarkroomDeveloping(elapsed, progress, settled, status),
+    [elapsed, progress, settled, status],
+  );
 }
 
 /** 单镜台词：未揭示时保持“构思中”占位；制作中揭示后逐字打出；已成片直接全显，杜绝无效定时器与重排。 */
@@ -217,7 +214,8 @@ export function Filmstrip({
   const { shown: conceptShown, typing: conceptTyping } = useTypewriter(concept, hasPlan && !settled, 42);
 
   const bgmText = bgmLabel(plan?.bgm_emotion);
-  const darkroom = useDarkroomDevelopingState(status, progress, settled);
+  const darkroomKey = String(message.jobId || message.id || "default");
+  const darkroom = useDarkroomDevelopingState(darkroomKey, status, progress, settled);
 
   // 首镜素材底片或封面：用于暗房物理透明度显影
   const firstAtt = attachments.find((att) => {

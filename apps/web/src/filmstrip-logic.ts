@@ -129,7 +129,7 @@ export function revealFromTime(total: number, elapsedMs: number, reducedMotion: 
  */
 export function calculateDarkroomDeveloping(
   elapsedMs: number,
-  realProgress: number,
+  _realProgress: number,
   settled: boolean,
   status?: string,
 ): {
@@ -164,8 +164,7 @@ export function calculateDarkroomDeveloping(
     timeProgress = 95;
   }
 
-  const safeReal = Number.isFinite(realProgress) ? Math.max(0, Math.min(95, realProgress)) : 0;
-  const effectiveProgress = Math.min(95, Math.max(0, timeProgress, safeReal));
+  const effectiveProgress = Math.min(95, Math.max(0, timeProgress));
   // 透明度与进度同步，最低 0.15 保持暗房底片微光可见，避免 0% 时纯黑屏
   const opacity = Math.max(0.15, Math.min(1.0, effectiveProgress / 100));
 

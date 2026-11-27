@@ -57,7 +57,22 @@ export function WorkbenchStage({
         </div>
       ) : (
         <div className="workbench-stream message-thread" aria-live="polite">
-          {messages.map((message) => {
+          {(() => {
+            const bestByJobId = new Map<string, { idx: number; score: number }>();
+            const scoreMessage = (m: typeof messages[number]) =>
+              (m.jobWorkId ? 1000 : 0) +
+              (m.jobStatus === "completed" ? 500 : 0) +
+              (typeof m.jobProgress === "number" ? m.jobProgress : 0);
+            messages.forEach((m, idx) => {
+              if (!m.jobId) return;
+              const score = scoreMessage(m);
+              const prev = bestByJobId.get(m.jobId);
+              if (!prev || score >= prev.score) {
+                bestByJobId.set(m.jobId, { idx, score });
+              }
+            });
+            return messages.filter((m, idx) => !m.jobId || bestByJobId.get(m.jobId)?.idx === idx);
+          })().map((message) => {
             const hasWorkbenchContent = Boolean(
               message.isWorkbench ||
               message.jobId ||
