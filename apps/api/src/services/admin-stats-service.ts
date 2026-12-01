@@ -10,7 +10,7 @@ function maskAdminContact(phone: unknown, email: unknown): string {
   const cleanPhone = String(phone ?? "").trim();
   if (cleanPhone) return cleanPhone.length >= 7 ? `${cleanPhone.slice(0, 3)}****${cleanPhone.slice(-4)}` : cleanPhone;
   const cleanEmail = String(email ?? "").trim();
-  if (!cleanEmail.includes("@")) return "";
+  if (!cleanEmail.includes("@")) return "暂无联系方式";
   const [local, domain] = cleanEmail.split("@");
   return `${(local ?? "").slice(0, 2)}***@${domain ?? ""}`;
 }
@@ -207,7 +207,6 @@ export async function fetchAdminUsersData(pool: Pool, limit: number, offset: num
           FROM generated_outputs WHERE deleted_at IS NULL GROUP BY user_id
         ) o ON o.user_id = u.id
       WHERE u.deleted_at IS NULL
-        AND (coalesce(u.phone, '') <> '' OR coalesce(u.email, '') <> '')
         AND ($3 = '' OR u.id::text ILIKE '%' || $3 || '%' OR coalesce(u.display_name,'') ILIKE '%' || $3 || '%' OR coalesce(u.email,'') ILIKE '%' || $3 || '%' OR coalesce(u.phone,'') ILIKE '%' || $3 || '%' OR coalesce(u.register_region,'') ILIKE '%' || $3 || '%' OR coalesce(u.register_province,'') ILIKE '%' || $3 || '%' OR coalesce(u.register_city,'') ILIKE '%' || $3 || '%')
       ORDER BY u.created_at DESC LIMIT $1 OFFSET $2
     `, [limit, offset, keyword]),
@@ -215,7 +214,7 @@ export async function fetchAdminUsersData(pool: Pool, limit: number, offset: num
 
   const totals = summary.rows[0] ?? {};
   const countResult = await pool.query<{ total: string }>(
-    "SELECT count(*)::text AS total FROM users WHERE deleted_at IS NULL AND (coalesce(phone, '') <> '' OR coalesce(email, '') <> '') AND ($1 = '' OR id::text ILIKE '%' || $1 || '%' OR coalesce(display_name,'') ILIKE '%' || $1 || '%' OR coalesce(email,'') ILIKE '%' || $1 || '%' OR coalesce(phone,'') ILIKE '%' || $1 || '%' OR coalesce(register_region,'') ILIKE '%' || $1 || '%' OR coalesce(register_province,'') ILIKE '%' || $1 || '%' OR coalesce(register_city,'') ILIKE '%' || $1 || '%')",
+    "SELECT count(*)::text AS total FROM users WHERE deleted_at IS NULL AND ($1 = '' OR id::text ILIKE '%' || $1 || '%' OR coalesce(display_name,'') ILIKE '%' || $1 || '%' OR coalesce(email,'') ILIKE '%' || $1 || '%' OR coalesce(phone,'') ILIKE '%' || $1 || '%' OR coalesce(register_region,'') ILIKE '%' || $1 || '%' OR coalesce(register_province,'') ILIKE '%' || $1 || '%' OR coalesce(register_city,'') ILIKE '%' || $1 || '%')",
     [keyword],
   );
 
