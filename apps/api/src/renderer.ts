@@ -441,12 +441,20 @@ export function createMediaRenderer(options: MediaRendererOptions): MediaRendere
           );
           const fadeDuration = assets.length > 1 && transitionsEnabled ? XFADE.duration : 0;
           const fallbackClipDuration = assets.length === 1 ? 10 : Math.min(5, 30 / assets.length);
-          const clipDurations = resolveShotDurations({
+          const rawClipDurations = resolveShotDurations({
             shotCount: assets.length,
             cues: speechCues,
             speechDurationSec,
             fadeDuration,
             fallbackClipDuration,
+          });
+          // 保护实拍视频完整时长：若原视频比口播分配时长更长，保留原视频完整时长（口播结束后由 BGM 平滑收尾），避免因 TTS 语速波动截短原片。
+          const clipDurations = rawClipDurations.map((duration, index) => {
+            if (assets[index]?.mediaType !== "video") return duration;
+            const probedSec = probeDurationSec(assetPaths[index]!);
+            return typeof probedSec === "number" && Number.isFinite(probedSec) && probedSec > duration
+              ? Number(probedSec.toFixed(3))
+              : duration;
           });
           const totalDuration = clipDurations.reduce((sum, duration) => sum + duration, 0) - fadeDuration * Math.max(0, assets.length - 1);
           const args = ["-y", "-threads", "2"];
