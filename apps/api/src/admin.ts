@@ -29,6 +29,7 @@ export type { DirectorJobInsight, AdminOverviewStats };
 export interface AdminRoutesOptions {
   authStore: AuthStore;
   pool?: Pool | undefined;
+  storage?: { createSignedUrl?(key: string, options?: { ttlSeconds?: number; downloadFilename?: string }): Promise<string> | string | null | undefined } | undefined;
   billingStore?: BillingStore | undefined;
   paymentProvider?: {
     configured: boolean;
@@ -329,6 +330,7 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOp
   app.post("/api/v1/admin/jobs/:jobId/compensate", async (request, reply) => {
     const operator = await verifyAdminAuth(request, reply);
     if (!operator) return;
+    if (!requireAdminOrigin(request, reply)) return;
     if (!options.pool || !options.billingStore) {
       return reply.code(503).send({ error: { code: "COMPENSATION_NOT_CONFIGURED", message: "积分账本尚未接入持久化存储，当前不能安全执行人工补偿" } });
     }
@@ -375,5 +377,26 @@ export function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOp
     if (res.code === "REFERENCE_DUPLICATE") return reply.code(409).send({ error: { code: "REFUND_REFERENCE_DUPLICATE", message: "该退款凭证已登记，禁止重复扣减收入" } });
     if (res.code === "FAILED") return reply.code(503).send({ error: { code: "REFUND_RECORD_FAILED", message: "退款登记失败，未确认写入，请刷新账务后重试" } });
     return reply.send({ success: true, orderId, refundRecordId: res.refundRecordId, refundedAmountYuan: res.refundedAmountYuan, remainingRevenueYuan: res.remainingRevenueYuan, orderStatus: res.orderStatus });
+  });
+
+  app.get("/api/v1/admin/jobs/:jobId/preview", async (request, reply) => {
+    const operator = await verifyAdminAuth(request, reply);
+    if (!operator) return;
+    if (!options.pool) return reply.code(503).send({ error: { code: "DB_UNAVAILABLE", message: "数据库未连接" } });
+    const { jobId } = request.params as { jobId: string };
+    if (!validUuid(jobId)) {
+      return reply.code(400).send({ error: { code: "INVALID_JOB_ID", message: "任务 ID 格式无效" } });
+    }
+    const result = await options.pool.query(
+      "SELECT id, storage_key FROM generated_outputs WHERE job_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+      [jobId],
+    );
+    const row = result.rows[0] as { id?: string; storage_key?: string } | undefined;
+    if (!row?.id) return reply.code(404).send({ error: { code: "OUTPUT_NOT_FOUND", message: "未找到该任务的成片文件或已过期清理" } });
+    if (row.storage_key && options.storage?.createSignedUrl) {
+      const signedUrl = await options.storage.createSignedUrl(row.storage_key, { ttlSeconds: 1800 });
+      if (signedUrl) return reply.redirect(signedUrl);
+    }
+    return reply.redirect(`/api/v1/outputs/${encodeURIComponent(row.id)}/file`);
   });
 }

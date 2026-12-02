@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { UserAnalyticsData, SiteAnalyticsData } from "../../../types/admin";
 
 interface AdminUsersTabProps {
@@ -37,6 +38,7 @@ export function AdminUsersTab({
   maxProvinceUsers,
   openCreditAdjustment,
 }: AdminUsersTabProps) {
+  const [userPage, setUserPage] = useState(1);
   return (
     <div className="admin-users-viewport">
       <section className="admin-users-hero">
@@ -68,7 +70,7 @@ export function AdminUsersTab({
           <article><span>真实浏览 PV</span><strong>{siteAnalytics ? siteAnalytics.summary.pv.toLocaleString("zh-CN") : "—"}</strong><small>通过 V2 访客过滤后的页面浏览</small></article>
           <article><span>真实访客 UV</span><strong>{siteAnalytics ? siteAnalytics.summary.uv.toLocaleString("zh-CN") : "—"}</strong><small>按匿名访客标识去重</small></article>
           <article><span>日均 PV</span><strong>{siteAnalytics?.summary.days ? Math.round(siteAnalytics.summary.pv / siteAnalytics.summary.days).toLocaleString("zh-CN") : "—"}</strong><small>按已导入的统计日期计算</small></article>
-          <article><span>访问来源</span><strong>{siteAnalytics ? Object.keys(siteAnalytics.dimensions.sources).length : "—"}</strong><small>搜索引擎、外部网站及直接访问</small></article>
+          <article><span>今日真实访客</span><strong>{(() => { const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" }); const item = (siteAnalytics as { series?: Array<{ day?: string; uv?: number }> } | null)?.series?.find((d) => String(d.day || "").startsWith(today)); return siteAnalytics ? Number(item?.uv || 0).toLocaleString("zh-CN") : "—"; })()}</strong><small>{(() => { const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" }); const item = (siteAnalytics as { series?: Array<{ day?: string; pv?: number }> } | null)?.series?.find((d) => String(d.day || "").startsWith(today)); return siteAnalytics ? `今日浏览 PV ${Number(item?.pv || 0).toLocaleString("zh-CN")}` : "今日实时统计"; })()}</small></article>
         </div>
         <div className="admin-region-list">
           <div className="admin-user-card-heading"><div><span className="admin-eyebrow">TRAFFIC SOURCES</span><h3>访客从哪里来</h3></div></div>
@@ -120,12 +122,18 @@ export function AdminUsersTab({
               </tr>
             </thead>
             <tbody>
-              {loading ? (
-                <tr><td colSpan={9} className="admin-users-empty">正在加载名册…</td></tr>
-              ) : visibleUsers.length === 0 ? (
-                <tr><td colSpan={9} className="admin-users-empty">暂无匹配用户</td></tr>
-              ) : (
-                visibleUsers.map((user) => (
+              {(() => {
+                const pageSize = 8;
+                const totalPages = Math.max(1, Math.ceil(visibleUsers.length / pageSize));
+                const currentPage = Math.min(userPage, totalPages);
+                const pagedUsers = visibleUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+                if (loading) {
+                  return <tr><td colSpan={9} className="admin-users-empty">正在加载名册…</td></tr>;
+                }
+                if (pagedUsers.length === 0) {
+                  return <tr><td colSpan={9} className="admin-users-empty">暂无匹配用户</td></tr>;
+                }
+                return pagedUsers.map((user) => (
                   <tr key={user.id}>
                     <td><strong>{user.displayName}</strong></td>
                     <td>{user.contact}</td>
@@ -137,10 +145,36 @@ export function AdminUsersTab({
                     <td><span className={`admin-user-status ${user.status === "active" ? "is-active" : "is-paused"}`}>{user.status === "active" ? "正常" : user.status}</span></td>
                     <td><button type="button" className="admin-user-credit-btn" onClick={() => openCreditAdjustment(user)}>调整积分</button></td>
                   </tr>
-                ))
-              )}
+                ));
+              })()}
             </tbody>
           </table>
+          {visibleUsers.length > 8 && (() => {
+            const pageSize = 8;
+            const totalPages = Math.max(1, Math.ceil(visibleUsers.length / pageSize));
+            const currentPage = Math.min(userPage, totalPages);
+            return (
+              <div className="director-pagination">
+                <button
+                  type="button"
+                  className="admin-user-credit-btn director-page-btn"
+                  disabled={currentPage <= 1}
+                  onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                >
+                  上一页
+                </button>
+                <span className="director-page-info">共 {visibleUsers.length} 条记录 · 第 {currentPage} / {totalPages} 页</span>
+                <button
+                  type="button"
+                  className="admin-user-credit-btn director-page-btn"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setUserPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  下一页
+                </button>
+              </div>
+            );
+          })()}
           {userAnalytics && userAnalytics.users.length < userAnalytics.total && (
             <button
               type="button"

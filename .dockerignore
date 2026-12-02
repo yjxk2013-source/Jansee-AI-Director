@@ -20,3 +20,10 @@ whisper.cpp
 .tmp-visual-*/
 playwright-report/
 test-results/
+
+# 一人公司高管本地专属工作区（绝对独门，不打包、不构建、纯本地）
+Coo/
+Cto/
+.ai-team/
+.agents/
+

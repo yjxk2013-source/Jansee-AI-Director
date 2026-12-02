@@ -46,7 +46,7 @@ export type ChatMessage = {
   text: string;
   createdAt?: number;
   jobStage?: string;
-  creationScene?: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
+  creationScene?: "online-ecommerce" | "physical-store" | "personal-creation";
   creationMode?: CreationMode;
   attachments?: Attachment[];
   isWorkbench?: boolean;
@@ -84,7 +84,7 @@ export type SavedConversation = {
   title: string;
   updatedAt: number;
   creationMode?: CreationMode;
-  creationScene?: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
+  creationScene?: "online-ecommerce" | "physical-store" | "personal-creation";
   messages: ChatMessage[];
   pendingOrder?: {
     orderId: string;

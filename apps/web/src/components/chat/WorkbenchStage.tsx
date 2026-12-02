@@ -7,7 +7,7 @@ interface WorkbenchStageProps {
   chatStageRef: RefObject<HTMLElement | null>;
   isEmpty: boolean;
   messages: ChatMessage[];
-  creationScene: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
+  creationScene: "online-ecommerce" | "physical-store" | "personal-creation";
   activePlayingVideoId: string | null;
   setActivePlayingVideoId: (id: string | null | ((curr: string | null) => string | null)) => void;
   onRestoreDraft: (text: string) => void;
@@ -57,7 +57,37 @@ export function WorkbenchStage({
         </div>
       ) : (
         <div className="workbench-stream message-thread" aria-live="polite">
-          {messages.map((message) => {
+          {(() => {
+            const bestByJobId = new Map<string, { idx: number; score: number }>();
+            const scoreMessage = (m: typeof messages[number]) =>
+              (m.jobWorkId ? 1000 : 0) +
+              (m.jobStatus === "completed" ? 500 : 0) +
+              (typeof m.jobProgress === "number" ? m.jobProgress : 0);
+            messages.forEach((m, idx) => {
+              if (!m.jobId) return;
+              const score = scoreMessage(m);
+              const prev = bestByJobId.get(m.jobId);
+              if (!prev || score >= prev.score) {
+                bestByJobId.set(m.jobId, { idx, score });
+              }
+            });
+            const nowMs = Date.now();
+            const STALE_DEVELOPING_MS = 10 * 60 * 1000;
+            const extractCreatedMs = (id: string): number | null => {
+              const prefix = Number(id.split("-")[0]);
+              return Number.isFinite(prefix) && prefix > 1_600_000_000_000 ? prefix : null;
+            };
+            const isStaleZombieCard = (m: typeof messages[number]) => {
+              if (m.jobWorkId || m.jobStatus === "completed" || m.jobStatus === "failed") return false;
+              const isDeveloping = Boolean(m.isWorkbench || m.jobId || m.jobStatus);
+              if (!isDeveloping) return false;
+              const createdMs = extractCreatedMs(m.id);
+              return createdMs !== null && nowMs - createdMs > STALE_DEVELOPING_MS;
+            };
+            return messages.filter((m, idx) =>
+              (!m.jobId || bestByJobId.get(m.jobId)?.idx === idx) && !isStaleZombieCard(m),
+            );
+          })().map((message) => {
             const hasWorkbenchContent = Boolean(
               message.isWorkbench ||
               message.jobId ||

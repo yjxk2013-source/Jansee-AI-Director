@@ -1,21 +1,23 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f7f8fa" />
-    <meta name="description" content="简兮 JANSEE 是面向线上商家、线下商家与个人创作者的 AI 智能导演系统，围绕真实素材和创作目标组织完整短视频。" />
-    <meta name="robots" content="index,follow,max-image-preview:large" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="简兮 JANSEE" />
-    <meta property="og:title" content="简兮 JANSEE — AI 智能导演系统" />
-    <meta property="og:description" content="围绕创作目标与真实素材，由 AI 导演统筹视频制作。" />
-    <meta property="og:url" content="https://jansee.cn/" />
-    <link rel="canonical" href="https://jansee.cn/" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="简兮" />
-    <script type="application/ld+json">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f7f8fa" />
+  <meta name="description"
+    content="简兮·JANSEE 是面向个人创作者、电商商家与创业者的全流程 AI 智能导演系统。V4 版本实现两步极速成片，面向个人创作者全面免费，以算力补贴降低视频创作门槛。" />
+  <meta name="robots" content="index,follow,max-image-preview:large" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="简兮·JANSEE" />
+  <meta property="og:title" content="简兮·JANSEE — AI 智能导演系统（个人创作全面免费）" />
+  <meta property="og:description" content="告别繁琐剪辑，两步即成片。面向个人创作者全面免费，围绕真实素材与商业意图由 AI 导演全链路交付。" />
+  <meta property="og:url" content="https://jansee.cn/" />
+  <link rel="canonical" href="https://jansee.cn/" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="简兮" />
+  <script type="application/ld+json">
       [
         {
           "@context": "https://schema.org",
@@ -41,75 +43,98 @@
         }
       ]
     </script>
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/assets/jansee-mark.svg" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/assets/app-icon/jansee-pwa-180.png" />
-    <link rel="alternate" type="text/plain" href="/llms.txt" title="JANSEE AI-readable product information" />
-    <title>简兮 JANSEE — AI 智能导演系统</title>
-    <style>
-      /* 与安卓 SplashActivity 同一套设计：白底 + logo 垂直居中 + slogan 沉底 */
-      #app-splash {
-        position: fixed;
-        inset: 0;
-        z-index: 9999;
-        background: #fff;
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/assets/jansee-mark.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/app-icon/jansee-pwa-180.png" />
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="JANSEE AI-readable product information" />
+  <title>简兮 JANSEE — AI 智能导演系统</title>
+  <style>
+    /* 与安卓 SplashActivity 同一套设计：白底 + logo 垂直居中 + slogan 沉底 */
+    #app-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: #fff;
+    }
+
+    #app-splash .splash-logo {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      display: block;
+      width: 140px;
+      height: auto;
+    }
+
+    #app-splash .splash-slogan {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+      margin: 0;
+      text-align: center;
+      white-space: nowrap;
+      color: #9aa0a6;
+      font-size: 14px;
+      letter-spacing: .08em;
+    }
+
+    #app-splash.is-hidden {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease-out;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #app-splash.is-hidden {
+        transition: none;
       }
-      #app-splash .splash-logo {
-        position: absolute;
-        left: 50%;
-        top: 50%;
-        transform: translate(-50%, -50%);
-        display: block;
-        width: 140px;
-        height: auto;
+    }
+  </style>
+  <script>
+    window.__janseeSplashStart = Date.now();
+    window.__janseeHideSplash = function () {
+      var splash = document.getElementById("app-splash");
+      if (!splash || splash.dataset.hiding) return;
+      splash.dataset.hiding = "1";
+      var isAdmin = false;
+      try {
+        var host = window.location.hostname.toLowerCase();
+        var path = window.location.pathname.replace(/\/+$/, "");
+        var params = new URLSearchParams(window.location.search);
+        isAdmin = host === "admin.jansee.cn" || path === "/admin" || params.get("admin") === "1" || window.location.hash === "#admin";
+      } catch (e) { }
+      if (isAdmin) {
+        splash.remove();
+        return;
       }
-      #app-splash .splash-slogan {
-        position: absolute;
-        left: 0;
-        right: 0;
-        bottom: calc(72px + env(safe-area-inset-bottom, 0px));
-        margin: 0;
-        text-align: center;
-        white-space: nowrap;
-        color: #9aa0a6;
-        font-size: 14px;
-        letter-spacing: .08em;
-      }
-      #app-splash.is-hidden { opacity: 0; pointer-events: none; transition: opacity 160ms ease-out; }
-      @media (prefers-reduced-motion: reduce) { #app-splash.is-hidden { transition: none; } }
-    </style>
-    <script>
-      window.__janseeSplashStart = Date.now();
-      window.__janseeHideSplash = function () {
-        var splash = document.getElementById("app-splash");
-        if (!splash || splash.dataset.hiding) return;
-        splash.dataset.hiding = "1";
-        var isAdmin = false;
-        try {
-          var host = window.location.hostname.toLowerCase();
-          var path = window.location.pathname.replace(/\/+$/, "");
-          var params = new URLSearchParams(window.location.search);
-          isAdmin = host === "admin.jansee.cn" || path === "/admin" || params.get("admin") === "1" || window.location.hash === "#admin";
-        } catch (e) {}
-        if (isAdmin) {
-          splash.remove();
-          return;
-        }
-        var wait = Math.max(0, 1200 - (Date.now() - window.__janseeSplashStart));
-        setTimeout(function () {
-          splash.classList.add("is-hidden");
-          setTimeout(function () { splash.remove(); }, 200);
-        }, wait);
-      };
-      setTimeout(window.__janseeHideSplash, 5000);
-    </script>
-  </head>
-  <body>
-    <div id="app-splash" aria-hidden="true">
-      <img class="splash-logo" src="/assets/splash-logo.png" alt="" />
-      <p class="splash-slogan">行至简处 见光影 见山海 见简兮</p>
-    </div>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+      var wait = Math.max(0, 1200 - (Date.now() - window.__janseeSplashStart));
+      setTimeout(function () {
+        splash.classList.add("is-hidden");
+        setTimeout(function () { splash.remove(); }, 200);
+      }, wait);
+    };
+    setTimeout(window.__janseeHideSplash, 5000);
+  </script>
+</head>
+
+<body>
+  <div id="app-splash" aria-hidden="true">
+    <img class="splash-logo" src="/assets/splash-logo.png" alt="" />
+    <p class="splash-slogan">行至简处 见光影 见山海 见简兮</p>
+  </div>
+  <div id="root"></div>
+  <noscript>
+    <main style="max-width:720px;margin:40px auto;padding:20px;font-family:sans-serif;line-height:1.7">
+      <h1>简兮·JANSEE — AI 智能导演系统</h1>
+      <p>简兮·JANSEE 是面向个人创作者、电商商家与创业者的全流程 AI 智能导演系统（非传统多轨时间线剪辑软件），坚持真实素材所见即所得，两步极速成片，直出商业交付五件套。</p>
+      <p>核心创作能力：图片成片、视频配音重制、多视频分镜合成。V4 版本已正式上线生产环境运行，面向个人创作者全面免费。</p>
+      <p>官方品牌 IP：简小兮（学徒大熊猫，代表栏目《简小兮学徒记》）。</p>
+      <p><a href="/about-jansee.html">关于简兮</a> · <a href="/features.html">产品能力</a> · <a href="/faq.html">常见问题</a> · <a href="/llms.txt">产品白皮书</a></p>
+    </main>
+  </noscript>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
 </html>

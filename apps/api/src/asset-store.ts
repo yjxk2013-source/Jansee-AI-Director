@@ -35,7 +35,11 @@ export function createPgAssetStore(pool: Pool): AssetStore {
         "SELECT id, original_name, media_type, mime_type, size_bytes, sha256, storage_key FROM assets WHERE user_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
         [userId, assetIds],
       );
-      return result.rows.map((r) => ({
+      const orderMap = new Map(assetIds.map((id, idx) => [id, idx]));
+      const sortedRows = [...result.rows].sort(
+        (a, b) => (orderMap.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (orderMap.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+      );
+      return sortedRows.map((r) => ({
         id: r.id,
         originalName: r.original_name,
         mediaType: r.media_type,

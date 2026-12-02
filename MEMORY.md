@@ -1,5 +1,12 @@
 # JANSEE V4 核心业务与最新系统现状（单一真实记忆源）
 
+> **2026-11-24 安卓媒体保存失败回归加固（分支 `fix/android-gallery-write-failure`；APK 已单独部署）**：
+> - 修复下载后台线程读取 `WebView.getSettings()` 导致的线程异常：User-Agent 改在 UI 线程初始化并缓存，下载线程仅读取缓存；
+> - 统一图片、海报和视频的相册写入流程；MediaStore 输出流无效、文件为空或 `IS_PENDING` 发布失败时明确报错并删除未完成条目，禁止误报保存成功；
+> - 校验并清理保存文件名；完善相对/绝对重定向解析与重定向上限，站点 Cookie 仅发送至 `jansee.cn` 域名，不向 CDN 等外部主机穿透；
+> - 发布：Gradle `:app:assembleRelease` 成功，签名与原线上 APK 一致；只更新 `/srv/jansee-v4/apps/web/dist/download/jansee.apk` 和 `deploy-web-1` 容器中的 APK 文件，未重启容器，未更新 Web/API；
+> - 验证：公网 `/download/jansee.apk` 返回 200、APK MIME 与附件头正确，下载内容 SHA-256 与构建包一致；Android Java 编译、`npm run typecheck` 与 `tests/media-save.test.ts` 通过。
+
 > **2026-11-24 安卓客户端（APK）封面、视频与海报保存失败根治（分支 `fix/android-media-save-scoped-storage`；已上线）**：
 > 1. **问题根因定位**：
 >    - **Scoped Storage（分区存储）废弃字段异常**：Android 10+ (API 29+) 强制开启 Scoped Storage，在通过 `ContentResolver.insert` 保存媒体后，旧代码尝试调用 `getPathFromUri(uri)` 查询 `MediaStore.MediaColumns.DATA` 并调用 `MediaScannerConnection.scanFile`。在 Android 11/12+（如用户手机 PFGM00）上，该操作会导致非预期空指针或权限异常；在 Scoped Storage 下只需将 `IS_PENDING` 从 1 改为 0 即可由系统媒体库自动索引入库；
@@ -23,7 +30,9 @@
 > 1. **架构彻底精简**：清理原有冗余繁杂的旧版子角色，建立适合一人公司（Solopreneur）的高效敏捷架构，零会议成本、零繁琐流程；
 > 2. **COO (Chief Operating Officer)**：主外。全权负责全网推广、IP打造（简小兮）、爆款文案、获客增长与运营分析，专属工位 `Coo/`；
 > 3. **CTO (Chief Technology Officer)**：主内。全权负责日常修Bug、前后端联调、功能微调、系统稳定与快速排障，小步敏捷迭代，专属工位 `Cto/`；
-> 4. **执行铁律**：严守视觉冻结底线，最小修改原则，二人极简配合，快速业务变现。
+> 4. **绝对独门纪律（核心铁律）**：`Coo/` 与 `Cto/`（含 `.ai-team/`）文件夹**绝对独门**，**不打包、不构建、不上仓库、不入Docker镜像，仅限本地私有工作**；已写入 `.gitignore` 与 `.dockerignore` 彻底物理隔离；
+> 5. **执行底线**：严守视觉冻结底线，最小修改原则，二人极简配合，快速业务变现。
+
 
 
 > **2026-11-24 场景微标视觉修复：个人创作 FREE 胶囊选中态与按钮同色同步（分支 `fix/personal-creation-free-badge-style`；已验证）**：

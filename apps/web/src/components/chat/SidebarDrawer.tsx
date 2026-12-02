@@ -63,12 +63,6 @@ export function SidebarDrawer({
             </svg>
           </button>
         </div>
-        <button className="drawer-new-chat" type="button" onClick={startNewConversation}>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-          <span>新的创作</span>
-        </button>
         <nav className="drawer-utility-links" aria-label="工具导航">
           <button
             className="drawer-credit-link"

@@ -172,6 +172,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
     registerAdminRoutes(app, {
       authStore: config.authStore,
       pool: config.adminPool,
+      storage: config.mediaStorage,
       billingStore: config.billingStore,
       paymentProvider: config.paymentProvider,
       allowedOrigins: config.allowedOrigins,

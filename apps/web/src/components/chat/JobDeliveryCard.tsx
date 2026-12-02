@@ -5,7 +5,7 @@ import { saveMediaToDevice } from "../../utils/mediaSave";
 
 interface JobDeliveryCardProps {
   message: ChatMessage;
-  fallbackScene: "online-ecommerce" | "physical-store" | "personal-creation" | "quick-cut";
+  fallbackScene: "online-ecommerce" | "physical-store" | "personal-creation";
   activePlayingVideoId?: string | null | undefined;
   setActivePlayingVideoId?: ((id: string | null | ((curr: string | null) => string | null)) => void) | undefined;
   onRestoreDraft?: ((text: string) => void) | undefined;

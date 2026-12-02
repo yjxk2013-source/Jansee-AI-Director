@@ -18,6 +18,8 @@ export interface CloudStorageMetrics {
   isDirectCosLeak: boolean;
   isCurrentlyLeaking: boolean;
   cdnPackage?: CdnTrafficPackageInfo | null;
+  cosPackageTotalGb?: number;
+  cosPackageNextExpireAt?: string | null;
   sampledAt: string;
 }
 
@@ -30,6 +32,45 @@ export interface CloudStorageServiceConfig {
 }
 
 let cachedMetrics: { data: CloudStorageMetrics; expiresAt: number } | null = null;
+
+let cachedCosQuota: { totalGb: number; nextExpireAtMs: number; nextExpireIso: string | null } | null = null;
+
+async function resolveCosPackageQuota(billingClient: any): Promise<{ totalGb: number; nextExpireIso: string | null }> {
+  const now = Date.now();
+  if (cachedCosQuota && now < cachedCosQuota.nextExpireAtMs) {
+    return { totalGb: cachedCosQuota.totalGb, nextExpireIso: cachedCosQuota.nextExpireIso };
+  }
+  try {
+    if (typeof billingClient?.DescribeResourcePackage === "function") {
+      const res = await billingClient.DescribeResourcePackage({ Offset: 0, Limit: 50 });
+      const list = Array.isArray(res?.ResourcePackageSet) ? res.ResourcePackageSet : [];
+      const activeCos = list.filter((p: any) => String(p?.ProductCode || "").toLowerCase().includes("cos") && Number(p?.Status) === 1);
+      if (activeCos.length > 0) {
+        let sumGb = 0;
+        let minExpireMs = Number.MAX_SAFE_INTEGER;
+        let minExpireIso: string | null = null;
+        for (const pkg of activeCos) {
+          const cap = Number(pkg?.Capacity || pkg?.TotalSpec || 0);
+          if (Number.isFinite(cap) && cap > 0) sumGb += cap;
+          const expMs = pkg?.ExpireTime ? Date.parse(String(pkg.ExpireTime)) : NaN;
+          if (Number.isFinite(expMs) && expMs > now && expMs < minExpireMs) {
+            minExpireMs = expMs;
+            minExpireIso = new Date(expMs).toISOString();
+          }
+        }
+        if (sumGb > 0) {
+          const nextCheck = minExpireMs < Number.MAX_SAFE_INTEGER ? minExpireMs : now + 24 * 60 * 60 * 1000;
+          cachedCosQuota = { totalGb: sumGb, nextExpireAtMs: nextCheck, nextExpireIso: minExpireIso };
+          return { totalGb: sumGb, nextExpireIso: minExpireIso };
+        }
+      }
+    }
+  } catch {
+    // 子账号无权或接口未开通时静默降级
+  }
+  cachedCosQuota = { totalGb: 100, nextExpireAtMs: now + 24 * 60 * 60 * 1000, nextExpireIso: null };
+  return { totalGb: 100, nextExpireIso: null };
+}
 
 export async function fetchCloudStorageMetrics(config: CloudStorageServiceConfig): Promise<CloudStorageMetrics> {
   const now = Date.now();
@@ -51,6 +92,8 @@ export async function fetchCloudStorageMetrics(config: CloudStorageServiceConfig
   let recent1hDirectCosBytes = 0;
   let todayCdnOriginBytes = 0;
   let accountBalanceYuan: number | null = null;
+  let cosPackageTotalGb = 100;
+  let cosPackageNextExpireAt: string | null = null;
   let cdnPackage: CdnTrafficPackageInfo | null = null;
 
   // 1. 获取腾讯云账户现金可用余额 (Billing API)
@@ -64,6 +107,9 @@ export async function fetchCloudStorageMetrics(config: CloudStorageServiceConfig
     if (typeof billingRes.Balance === "number" || typeof billingRes.Balance === "string") {
       accountBalanceYuan = Number((Number(billingRes.Balance) / 100).toFixed(2));
     }
+    const cosQuota = await resolveCosPackageQuota(billingClient);
+    cosPackageTotalGb = cosQuota.totalGb;
+    cosPackageNextExpireAt = cosQuota.nextExpireIso;
   } catch (err) {
     console.warn("[admin-metrics] 查询腾讯云账户余额失败:", err instanceof Error ? err.message : String(err));
   }
@@ -182,6 +228,8 @@ export async function fetchCloudStorageMetrics(config: CloudStorageServiceConfig
     isDirectCosLeak,
     isCurrentlyLeaking,
     cdnPackage,
+    cosPackageTotalGb,
+    cosPackageNextExpireAt,
     sampledAt: new Date().toISOString(),
   };
 

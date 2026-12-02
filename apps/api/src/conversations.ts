@@ -89,7 +89,7 @@ export function registerConversationRoutes(app: FastifyInstance, options: Conver
     }
   });
 
-  app.put("/api/v1/conversations/:id", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {
+  app.put("/api/v1/conversations/:id", { bodyLimit: 10 * 1024 * 1024, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (request, reply) => {
     if (typeof request.headers.origin !== "string" || !options.allowedOrigins.includes(request.headers.origin)) {
       return reply.code(403).send({ error: { code: "ORIGIN_NOT_ALLOWED" } });
     }
