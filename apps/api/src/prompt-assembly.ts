@@ -372,9 +372,22 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
       `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材。请规划恰好 ${assetCount} 个分镜镜头（scenes 数组长度为 ${assetCount}）；全局 narration 旁白必须恰好由 ${assetCount} 句口播台词组成（用标点隔开），按顺序严格对应每个分镜镜头，严禁跨镜头长句。`,
     );
     if (videoAssets.length > 0) {
-      promptInstructions.push(
-        "以下 videoAssets 按用户上传顺序逐镜列出真实时长。每句对应镜头的台词长度必须适配该条视频时长；不得把不同镜头的时长混用，也不要编造或输出时长字段。",
-      );
+      const knownDurations = videoAssets.filter((v) => typeof v.durationSec === "number" && v.durationSec > 0);
+      if (knownDurations.length > 0) {
+        const totalVideoDurationSec = Number(knownDurations.reduce((sum, v) => sum + (v.durationSec ?? 0), 0).toFixed(2));
+        const shotSummary = knownDurations.map((v) => `第${v.shot}镜 ${v.durationSec}秒`).join("、");
+        const voiceTimeSec = Math.max(3, totalVideoDurationSec - 2.0);
+        const minChars = Math.max(18, Math.round(voiceTimeSec * 2.6));
+        const maxChars = Math.max(minChars + 15, Math.round(voiceTimeSec * 3.2));
+        promptInstructions.push(
+          `【多视频分镜时长铁律】：用户上传的视频素材真实时长分别为：${shotSummary}，合计总时长约 ${totalVideoDurationSec} 秒。`,
+          `为保证用户实拍视频完整播放、不被过早裁切，全局 narration 口播总字数应控制在 ${minChars}~${maxChars} 字左右，且每句台词长度需贴合对应镜头的实际秒数（长镜头配较丰富解说，短镜头配精炼短句）；不要编造或输出时长字段。`,
+        );
+      } else {
+        promptInstructions.push(
+          "以下 videoAssets 按用户上传顺序列出视频素材。每句对应镜头的台词长度必须适配该条视频时长；不得把不同镜头的时长混用，也不要编造或输出时长字段。",
+        );
+      }
     }
   }
 
