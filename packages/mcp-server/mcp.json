@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "jansee-ai-director": {
+      "transport": "streamable-http",
+      "url": "https://mcp.jansee.cn/mcp",
+      "sseUrl": "https://mcp.jansee.cn/sse",
+      "auth": {
+        "type": "oauth2",
+        "authorizationUrl": "https://mcp.jansee.cn/oauth/authorize",
+        "tokenUrl": "https://mcp.jansee.cn/oauth/token"
+      }
+    }
+  }
+}
+

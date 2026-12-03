@@ -1,0 +1,34 @@
+{
+  "source": "jansee-ai-director",
+  "name": "简兮·JANSEE AI 智能导演",
+  "name_en": "JANSEE AI Director",
+  "displayName": "简兮·JANSEE AI 智能导演",
+  "version": "1.0.0",
+  "description": "简兮·JANSEE AI 智能导演系统：支持上传商品/门店实拍素材自动生成商业短视频、查询成片直链及对话内扫码充值。",
+  "description_zh": "简兮·JANSEE AI 智能导演系统：支持上传商品/门店实拍素材自动生成商业短视频、查询成片直链及对话内扫码充值。",
+  "description_en": "JANSEE AI Director: Upload real product or store photos/videos to automatically direct, voiceover, and render commercial short videos, retrieve CDN links, and pay via QR code.",
+  "examples_zh": [
+    "帮我用这几张门店实拍图生成一条9:16抖音引流短视频",
+    "查询刚才出片任务的进度和成片下载直链",
+    "我想充值积分套餐，请生成扫码支付二维码"
+  ],
+  "examples_en": [
+    "Create a 9:16 commercial short video from these store photos",
+    "Check the rendering status and CDN download link of my video job",
+    "Generate a payment QR code to top up my credits"
+  ],
+  "icon": "icon.svg",
+  "author": "JANSEE",
+  "homepage": "https://jansee.cn",
+  "transport": {
+    "type": "streamable-http",
+    "url": "https://mcp.jansee.cn/mcp",
+    "sseUrl": "https://mcp.jansee.cn/sse"
+  },
+  "auth": {
+    "type": "oauth2",
+    "authorizationUrl": "https://mcp.jansee.cn/oauth/authorize",
+    "tokenUrl": "https://mcp.jansee.cn/oauth/token"
+  },
+  "entry": "dist/index.js"
+}
