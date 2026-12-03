@@ -351,25 +351,19 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
 
   if (isVideoDub) {
     if (videoDurationSec) {
-      // 中文自然口播语速约为 3.0~3.3 字/秒，且必须为片头留出约 1 秒淡入、为片尾留出约 1.5 秒收束空间。
-      // 可用口播净时长 = Math.max(3, videoDurationSec - 2.5) 秒
-      const voiceTimeSec = Math.max(3, videoDurationSec - 2.5);
-      const minChars = Math.max(15, Math.round(voiceTimeSec * 2.5));
-      const maxChars = Math.max(minChars + 10, Math.round(voiceTimeSec * 3.1));
       promptInstructions.push(
         `【视频配音专属时长铁律】：当前用户提供了一段实拍视频，视频真实时长恰好为 ${videoDurationSec} 秒。`,
-        `【字数绝对上限】：成片视频总长不会变长。为了保证台词能在视频结束前从容念完并留出片尾余韵，全局 narration 口播台词总字数必须严格控制在 ${minChars}~${maxChars} 字以内（严禁超过 ${maxChars} 字，否则台词没念完视频画面就会结束）！`,
-        `请为全片规划自然流畅、有呼吸感且字数适中的精炼口播解说，分成 2~4 句简练台词（由句号、感叹号或问号隔开），节奏紧凑，精准贴合 ${videoDurationSec} 秒画面节奏。`,
+        "口播语速上限为每分钟 280 字，具体台词字数、句数与节奏由你结合视频真实时长自行决策，确保音画同步、在视频结束前自然收束。",
         "台词需包含抓人的黄金3秒钩子、核心看点/卖点阐述与收尾行动引导，去播音腔，字字珠玑，绝不臃肿赘述！",
       );
     } else {
       promptInstructions.push(
-        "【视频配音专属指令】：当前用户提供了一段实拍视频进行配音。请为整段视频创作完整精炼、有起承转合的口播旁白，分句输出（用标点清晰隔开），字数严格控制在 35~60 字以内，避免台词过长超出视频画面。",
+        "【视频配音专属指令】：当前用户提供了一段实拍视频进行配音。请为整段视频创作完整精炼、有起承转合的口播旁白，口播语速上限为每分钟 280 字，避免台词过长超出视频画面。",
       );
     }
   } else {
     promptInstructions.push(
-      `分镜与台词精准对齐：本次任务共有 ${assetCount} 个实拍素材。请规划恰好 ${assetCount} 个分镜镜头（scenes 数组长度为 ${assetCount}）；全局 narration 旁白必须恰好由 ${assetCount} 句口播台词组成（用标点隔开），按顺序严格对应每个分镜镜头，严禁跨镜头长句。`,
+      `分镜镜头规划：本次任务共有 ${assetCount} 个实拍素材。请规划恰好 ${assetCount} 个分镜镜头（scenes 数组长度为 ${assetCount}）。`,
     );
     if (videoAssets.length > 0) {
       const knownDurations = videoAssets.filter((v) => typeof v.durationSec === "number" && v.durationSec > 0);
@@ -378,11 +372,11 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
         const shotSummary = knownDurations.map((v) => `第${v.shot}镜 ${v.durationSec}秒`).join("、");
         promptInstructions.push(
           `【多视频分镜时长铁律】：用户上传的视频素材真实时长分别为：${shotSummary}，合计总时长约 ${totalVideoDurationSec} 秒。`,
-          "口播语速上限为每分钟 280 字，具体台词字数与节奏由你结合各镜头实际秒数自行决策，确保音画同步一致；不要编造或输出时长字段。",
+          "口播语速上限为每分钟 280 字，具体台词字数、句数与节奏由你结合各镜头实际秒数和全片总时长自行决策，确保音画同步一致；不要编造或输出时长字段。",
         );
       } else {
         promptInstructions.push(
-          "以下 videoAssets 按用户上传顺序列出视频素材。每句对应镜头的台词长度必须适配该条视频时长；不得把不同镜头的时长混用，也不要编造或输出时长字段。",
+          "以下 videoAssets 按用户上传顺序列出视频素材。口播语速上限为每分钟 280 字，具体台词字数与节奏由你结合视频时长自行决策；不要编造或输出时长字段。",
         );
       }
     }
