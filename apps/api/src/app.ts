@@ -26,7 +26,7 @@ import { registerGrowthRoutes } from "./growth.js";
 import type { GrowthStore } from "./growth-store.js";
 import { GENERATION_COST_CREDITS, isFreeCreationEntry } from "./billing.js";
 import { getPricingCatalog } from "./pricing.js";
-import { registerSiteAnalyticsRoutes } from "./site-analytics.js";
+import { registerSiteAnalyticsRoutes, recordVerifiedUserVisit } from "./site-analytics.js";
 import { registerConversationRoutes } from "./conversations.js";
 import { registerVoiceTranscribeRoutes } from "./voice-transcribe.js";
 // @ts-expect-error ffmpeg-kit probe module is ESM
@@ -483,6 +483,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
     if (config.authStore) {
       user = await authenticatedUser(request, config.authStore);
       if (!user) return reply.code(401).send({ error: { code: "AUTH_REQUIRED", message: "请先登录后再进行创作规划", requestId: request.id } });
+      if (config.adminPool) void recordVerifiedUserVisit(config.adminPool, user.id);
     }
     const parsed = DirectorPlanRequestSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: { code: "INVALID_DIRECTOR_REQUEST", message: "创作需求或素材信息不符合要求", requestId: request.id } });

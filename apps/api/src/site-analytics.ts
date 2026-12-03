@@ -203,3 +203,37 @@ export function registerSiteAnalyticsRoutes(app: FastifyInstance, pool: Pool): v
   app.post("/api/v1/site-analytics/visit", routeConfig, handler);
   app.post("/api/v1/site-analytics/track", routeConfig, handler);
 }
+
+/** 已登录真实用户保底计入今日真人访客（按 userId 每日去重，覆盖 App 端或未触发前端埋点的访问）。 */
+export async function recordVerifiedUserVisit(pool: Pool, userId: string, region = "地区待识别"): Promise<void> {
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+  const visitorHash = createHash("sha256").update(`user:${userId}`).digest("hex");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const inserted = await client.query(
+      `INSERT INTO site_daily_analytics_visitors (day,visitor_hash,region,last_seen_at)
+       VALUES ($1,$2,$3,now())
+       ON CONFLICT (day,visitor_hash) DO NOTHING
+       RETURNING visitor_hash`,
+      [day, visitorHash, region || "地区待识别"],
+    );
+    if ((inserted.rowCount ?? 0) > 0) {
+      await client.query(
+        `INSERT INTO site_daily_analytics (day,pv,uv,breakdown,source)
+         VALUES ($1,1,1,$2::jsonb,'v4-human-verified')
+         ON CONFLICT (day) DO UPDATE SET
+           pv=site_daily_analytics.pv+1,
+           uv=site_daily_analytics.uv+1,
+           source='v4-human-verified',
+           imported_at=now()`,
+        [day, JSON.stringify(emptyBreakdown())],
+      );
+    }
+    await client.query("COMMIT");
+  } catch {
+    await client.query("ROLLBACK").catch(() => undefined);
+  } finally {
+    client.release();
+  }
+}

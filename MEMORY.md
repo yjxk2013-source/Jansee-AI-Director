@@ -302,6 +302,7 @@
   - 后果：`docker compose build api` 会在 `apt-get update`（安装 `ca-certificates`/`libgomp1`）的大包下载处无限卡死。
   - 解决：api 镜像改用**宿主网络构建**：`sudo docker build --network host --target api -t deploy-api:latest -f deploy/Dockerfile.v4 .`；web 镜像不含 apt，正常 `docker compose build web` 即可；随后 `up -d --no-deps --no-build api web`。
 - **发布后自检**：确认仅 `deploy-api-1`/`deploy-web-1`/`deploy-postgres-1` 三容器健康；`curl -I https://jansee.cn/sw.js` 必须返回 `Cache-Control: no-cache`（PWA 铁律）。
+- **版本发布自动打 Tag 铁律**：每次完成功能更新、Bug 修复并上线生效后，必须主动查询当前最新 Git Tag 并自动递增打上新版本号 Tag（如 `v4.1.21` -> `v4.1.22`）推送至远端，无需创始人提醒。
 
 ---
 
