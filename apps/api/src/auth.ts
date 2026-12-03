@@ -53,6 +53,7 @@ export interface AuthOptions {
   allowedOrigins: string[];
   production: boolean;
   now?: () => Date;
+  onVerifiedVisit?: (userId: string) => void;
 }
 
 function hashToken(token: string): string {
@@ -246,6 +247,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: AuthOptions): 
     if (!token) return reply.code(401).send({ error: { code: "AUTH_REQUIRED" } });
     const session = await options.store.findSession(hashToken(token));
     if (!session || session.expiresAt <= now()) return reply.code(401).send({ error: { code: "AUTH_REQUIRED" } });
+    options.onVerifiedVisit?.(session.user.id);
     return reply.header("cache-control", "no-store").send({
       user: {
         ...session.user,

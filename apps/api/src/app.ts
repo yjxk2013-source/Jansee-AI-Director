@@ -135,7 +135,7 @@ export function buildApp(config: AppConfig): FastifyInstance {
     };
   });
   app.addHook("onClose", async () => { await config.database?.close(); });
-  if (config.authStore) registerAuthRoutes(app, { store: config.authStore, allowedOrigins: config.allowedOrigins, production: config.production });
+  if (config.authStore) registerAuthRoutes(app, { store: config.authStore, allowedOrigins: config.allowedOrigins, production: config.production, onVerifiedVisit: (userId) => { if (config.adminPool) void recordVerifiedUserVisit(config.adminPool, userId); } });
   if (config.authStore && config.assetStore && config.mediaStorage) {
     registerAssetRoutes(app, {
       authStore: config.authStore,
