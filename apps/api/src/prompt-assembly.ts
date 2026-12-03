@@ -378,7 +378,7 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
         const shotSummary = knownDurations.map((v) => `第${v.shot}镜 ${v.durationSec}秒`).join("、");
         promptInstructions.push(
           `【多视频分镜时长铁律】：用户上传的视频素材真实时长分别为：${shotSummary}，合计总时长约 ${totalVideoDurationSec} 秒。`,
-          "请按每分钟约 280 字的自然口播语速由你自主规划台词，确保每一镜的旁白都能贴合对应镜头的实际秒数、全片音画同步一致，避免念完后画面长时间留白；不要编造或输出时长字段。",
+          "口播语速上限为每分钟 280 字，具体台词字数与节奏由你结合各镜头实际秒数自行决策，确保音画同步一致；不要编造或输出时长字段。",
         );
       } else {
         promptInstructions.push(
