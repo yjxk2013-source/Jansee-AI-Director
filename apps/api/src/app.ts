@@ -13,6 +13,7 @@ import { parseBatchVersions } from "./batch-versions.js";
 import { withCreationSceneMarker } from "./prompt-assembly.js";
 import { detectSensitiveTerms } from "./content-safety.js";
 import { registerAuthRoutes, type AuthStore } from "./auth.js";
+import { registerOAuthRoutes } from "./routes/oauth.js";
 import { registerAssetRoutes, authenticatedUser, type AssetStore } from "./assets.js";
 import { registerJobRoutes, type JobStore } from "./jobs.js";
 import { registerOutputRoutes, type OutputStore } from "./outputs.js";
@@ -135,7 +136,10 @@ export function buildApp(config: AppConfig): FastifyInstance {
     };
   });
   app.addHook("onClose", async () => { await config.database?.close(); });
-  if (config.authStore) registerAuthRoutes(app, { store: config.authStore, allowedOrigins: config.allowedOrigins, production: config.production, onVerifiedVisit: (userId) => { if (config.adminPool) void recordVerifiedUserVisit(config.adminPool, userId); } });
+  if (config.authStore) {
+    registerAuthRoutes(app, { store: config.authStore, allowedOrigins: config.allowedOrigins, production: config.production, onVerifiedVisit: (userId) => { if (config.adminPool) void recordVerifiedUserVisit(config.adminPool, userId); } });
+    registerOAuthRoutes(app, { authStore: config.authStore });
+  }
   if (config.authStore && config.assetStore && config.mediaStorage) {
     registerAssetRoutes(app, {
       authStore: config.authStore,

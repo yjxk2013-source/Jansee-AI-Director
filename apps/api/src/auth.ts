@@ -61,12 +61,19 @@ function hashToken(token: string): string {
 }
 function parseCookie(request: FastifyRequest): string | null {
   const header = request.headers.cookie;
-  if (!header) return null;
-  for (const part of header.split(";")) {
-    const index = part.indexOf("=");
-    if (index < 0 || part.slice(0, index).trim() !== SESSION_COOKIE) continue;
-    const value = part.slice(index + 1).trim();
-    return /^[A-Za-z0-9_-]{40,100}$/.test(value) ? value : null;
+  if (header) {
+    for (const part of header.split(";")) {
+      const index = part.indexOf("=");
+      if (index < 0 || part.slice(0, index).trim() !== SESSION_COOKIE) continue;
+      const value = part.slice(index + 1).trim();
+      if (/^[A-Za-z0-9_-]{40,100}$/.test(value)) return value;
+    }
+  }
+  // 支持 MCP 连接器通过 Authorization: Bearer <token> 传入 OAuth 访问令牌
+  const authHeader = request.headers.authorization;
+  if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (/^[A-Za-z0-9_-]{40,100}$/.test(bearer)) return bearer;
   }
   return null;
 }

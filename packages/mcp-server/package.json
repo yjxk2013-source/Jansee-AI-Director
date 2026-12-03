@@ -1,0 +1,12 @@
+{
+  "name": "@jansee/mcp-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "node scripts/smoke-test.mjs"
+  }
+}
