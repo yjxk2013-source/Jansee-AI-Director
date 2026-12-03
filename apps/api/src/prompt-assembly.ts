@@ -247,8 +247,8 @@ export function buildDirectorSystemPrompt(input: DirectorPlanResolvedInput): str
     creationScene === "quick-cut"
       ? "[ROUTE] Quick-cut editing: combine supported editing and packaging modules from the user's intent; do not apply ecommerce or local-store sales persona."
       : creationScene === "personal-creation"
-      ? "[ROUTE] Personal creator path: Constitution Director directs knowledge, lifestyle, personal expression or personal IP."
-      : (scene === "local" ? "[ROUTE] Local store visit path." : "[ROUTE] Ecommerce product sales path."),
+        ? "[ROUTE] Personal creator path: Constitution Director directs knowledge, lifestyle, personal expression or personal IP."
+        : (scene === "local" ? "[ROUTE] Local store visit path." : "[ROUTE] Ecommerce product sales path."),
     `简兮总导演。Mode: ${input.mode === "image-film" ? "image film" : input.mode === "video-dub" ? "single video dub" : "storyboard"}. Scene: ${creationScene === "quick-cut" ? "quick-cut editing" : input.prompt.includes("online-ecommerce") ? "product sales" : input.prompt.includes("physical-store") ? "store attraction" : input.prompt.includes("personal-creation") ? "personal creation" : scene === "local" ? "local business" : "ecommerce"}.`,
     input.prompt.includes("personal-creation") ? "[SCENE] Personal: focus on creator expression, not selling." : "",
     input.prompt.includes("online-ecommerce") ? "[SCENE] Ecommerce: only use supplied product facts." : "",
@@ -376,12 +376,9 @@ export function buildDirectorUserPrompt(input: DirectorPlanResolvedInput): strin
       if (knownDurations.length > 0) {
         const totalVideoDurationSec = Number(knownDurations.reduce((sum, v) => sum + (v.durationSec ?? 0), 0).toFixed(2));
         const shotSummary = knownDurations.map((v) => `第${v.shot}镜 ${v.durationSec}秒`).join("、");
-        const voiceTimeSec = Math.max(3, totalVideoDurationSec - 2.0);
-        const minChars = Math.max(18, Math.round(voiceTimeSec * 2.6));
-        const maxChars = Math.max(minChars + 15, Math.round(voiceTimeSec * 3.2));
         promptInstructions.push(
           `【多视频分镜时长铁律】：用户上传的视频素材真实时长分别为：${shotSummary}，合计总时长约 ${totalVideoDurationSec} 秒。`,
-          `为保证用户实拍视频完整播放、不被过早裁切，全局 narration 口播总字数应控制在 ${minChars}~${maxChars} 字左右，且每句台词长度需贴合对应镜头的实际秒数（长镜头配较丰富解说，短镜头配精炼短句）；不要编造或输出时长字段。`,
+          "请按每分钟约 280 字的自然口播语速由你自主规划台词，确保每一镜的旁白都能贴合对应镜头的实际秒数、全片音画同步一致，避免念完后画面长时间留白；不要编造或输出时长字段。",
         );
       } else {
         promptInstructions.push(
