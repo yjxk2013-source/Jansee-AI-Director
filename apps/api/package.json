@@ -12,8 +12,8 @@
   "dependencies": {
     "@fastify/cors": "^11.1.0",
     "@fastify/helmet": "^13.0.2",
-    "@fastify/multipart": "^10.1.8",
-    "@fastify/rate-limit": "^10.3.0",
+    "@fastify/multipart": "^10.1.9",
+    "@fastify/rate-limit": "^11.3.0",
     "@jansee/audio-kit": "*",
     "@jansee/contracts": "*",
     "@jansee/domain": "*",
@@ -31,10 +31,10 @@
     "fastify": "^5.6.2",
     "ffmpeg-static": "5.3.0",
     "ip2region": "^4.0.1",
-    "opcpay": "^0.3.4",
+    "opcpay": "^0.3.5",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "zod": "^4.1.12"
   },
   "devDependencies": {
