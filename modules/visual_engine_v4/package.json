@@ -14,6 +14,6 @@
     "@jansee/ending-kit": "*",
     "@jansee/subtitle-kit": "*",
     "ffmpeg-static": "^5.2.0",
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   }
 }
